@@ -5,6 +5,7 @@ import {
   ScrollView,
   TouchableOpacity,
   StyleSheet,
+  Dimensions,
 } from 'react-native';
 
 export interface CalendarDayItem {
@@ -36,9 +37,10 @@ export const CalendarWeekStrip: React.FC<CalendarWeekStripProps> = ({
   useEffect(() => {
     if (stripScrollViewRef.current) {
       // Each day card has width 52px + 8px gap = 60px
-      // Keep selected day comfortably centered in view so surrounding days (e.g. Min 25) are not clipped
-      const cardCenter = (selectedDateNum - 1) * 60 + 26;
-      const targetX = Math.max(0, cardCenter - 160);
+      // Dynamically center the selected day card on any screen width
+      const windowWidth = Dimensions.get('window').width;
+      const cardCenter = 20 + (selectedDateNum - 1) * 60 + 26; // 20px edge padding + card middle
+      const targetX = Math.max(0, cardCenter - windowWidth / 2);
       const timer = setTimeout(() => {
         stripScrollViewRef.current?.scrollTo({ x: targetX, animated: true });
       }, 120);
@@ -109,8 +111,8 @@ const styles = StyleSheet.create({
     marginHorizontal: -20,
   },
   weekStripScrollContent: {
-    paddingHorizontal: 24, // wider edge padding prevents first item clipping
-    paddingVertical: 4,    // vertical room for card shadow
+    paddingHorizontal: 20, // aligns with safe screen margins and prevents edge card clipping
+    paddingVertical: 6,    // vertical room for card shadow
     flexDirection: 'row',
     gap: 8,
   },

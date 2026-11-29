@@ -1,0 +1,566 @@
+import React, { useState, useEffect, useCallback } from 'react';
+import {
+  View,
+  Text,
+  Image,
+  TouchableOpacity,
+  StyleSheet,
+  ScrollView,
+  KeyboardAvoidingView,
+  Platform,
+  Alert,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ShieldCheck } from 'lucide-react-native';
+import { useAppDispatch } from '../../store/store';
+import { setAuthenticatedUser } from './authSlice';
+import { setUserProfile, updateProfile } from '../user/userSlice';
+import { setSubjects, setSchedules, setExams } from '../schedule/scheduleSlice';
+import { setTasks } from '../tasks/taskSlice';
+import { setNotes } from '../notes/noteSlice';
+import { LocalDataRepository } from '../../db/repository';
+import { LoginForm } from './components/LoginForm';
+import { RegisterForm } from './components/RegisterForm';
+import { CompleteCredentialsModal } from './components/CompleteCredentialsModal';
+import { VerifyOtpModal } from './components/VerifyOtpModal';
+import { SupabaseAuthService, isSupabaseConfigured } from './services/supabaseAuth';
+import { GoogleOAuthFlow, GoogleOAuthResult } from './services/googleOAuthFlow';
+import { GoogleIntegrationService } from './services/googleIntegrationService';
+import { GoogleDriveSyncOrchestrator } from '../storage/services/googleDriveSyncOrchestrator';
+
+export const AuthScreen: React.FC = () => {
+  const insets = useSafeAreaInsets();
+  const dispatch = useAppDispatch();
+
+  const [activeTab, setActiveTab] = useState<'login' | 'register'>('login');
+  const [hasExistingAccount, setHasExistingAccount] = useState<boolean>(false);
+  const [completeModalVisible, setCompleteModalVisible] = useState<boolean>(false);
+  const [needsCredentialsUserId, setNeedsCredentialsUserId] = useState<number | null>(null);
+  const [lockoutSecondsLeft, setLockoutSecondsLeft] = useState<number>(0);
+  const [showOtpModal, setShowOtpModal] = useState<boolean>(false);
+  const [googleLoading, setGoogleLoading] = useState<boolean>(false);
+  const [googleError, setGoogleError] = useState<string | null>(null);
+  const [pendingRegistration, setPendingRegistration] = useState<{
+    name: string;
+    email: string;
+    pass: string;
+  } | null>(null);
+
+  // Check if an account already exists on device
+  useEffect(() => {
+    const exists = LocalDataRepository.hasExistingAccount();
+    setHasExistingAccount(exists);
+    // Default to login if account exists, otherwise to register
+    setActiveTab(exists ? 'login' : 'register');
+  }, []);
+
+  // Timer countdown for lockout
+  useEffect(() => {
+    if (lockoutSecondsLeft <= 0) return;
+    const interval = setInterval(() => {
+      setLockoutSecondsLeft((prev) => (prev > 1 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [lockoutSecondsLeft]);
+
+  const handleTabPress = (tab: 'login' | 'register') => {
+    if (tab === 'register' && hasExistingAccount) {
+      const existingAccount = LocalDataRepository.getFirstAccount();
+      if (existingAccount && existingAccount.needsCredentials) {
+        setNeedsCredentialsUserId(existingAccount.id);
+        setCompleteModalVisible(true);
+        return;
+      }
+
+      Alert.alert(
+        'Akun Sudah Terdaftar',
+        'Perangkat ini sudah terhubung dengan akun siswa. Untuk menjaga keamanan data belajar, silakan masuk menggunakan akun tersebut.',
+        [{ text: 'Mengerti', style: 'default' }]
+      );
+      return;
+    }
+    setActiveTab(tab);
+  };
+
+  const handleLogin = useCallback(
+    async (email: string, pass: string): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        // If Supabase cloud auth is configured, verify online credentials
+        if (isSupabaseConfigured) {
+          const cloudLogin = await SupabaseAuthService.signIn(email, pass);
+          if (cloudLogin.ok && cloudLogin.user) {
+            // Cloud login successful -> sync to local device if not present
+            if (!LocalDataRepository.hasExistingAccount()) {
+              await LocalDataRepository.registerUser(
+                cloudLogin.user.name,
+                cloudLogin.user.email,
+                pass
+              );
+            }
+          }
+        }
+
+        // Local SQLite authentication with rate limiting & timing-safe compare
+        const res = await LocalDataRepository.authenticateUser(email, pass);
+        if (res.ok && res.user) {
+          dispatch(
+            setAuthenticatedUser({
+              id: res.user.id,
+              name: res.user.name,
+              email: res.user.email,
+              needsCredentials: !!res.user.needsCredentials,
+              createdAt: res.user.createdAt,
+            })
+          );
+          dispatch(updateProfile({ name: res.user.name }));
+          return { ok: true };
+        }
+
+        if (res.user && res.user.needsCredentials) {
+          setNeedsCredentialsUserId(res.user.id);
+          setCompleteModalVisible(true);
+          return {
+            ok: false,
+            error: res.error || 'Akun perlu dilengkapi dengan email dan kata sandi baru.',
+          };
+        }
+
+        if (res.retryAfterSeconds && res.retryAfterSeconds > 0) {
+          setLockoutSecondsLeft(res.retryAfterSeconds);
+        }
+
+        return { ok: false, error: res.error || 'Email atau kata sandi salah.' };
+      } catch {
+        return { ok: false, error: 'Terjadi kesalahan sistem saat mencoba masuk.' };
+      }
+    },
+    [dispatch]
+  );
+
+  const handleRegister = useCallback(
+    async (name: string, email: string, pass: string): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        // If Supabase cloud auth is configured, trigger real 6-digit email OTP
+        if (isSupabaseConfigured) {
+          const cloudRes = await SupabaseAuthService.signUp(name, email, pass);
+          if (!cloudRes.ok) {
+            return { ok: false, error: cloudRes.error || 'Gagal mendaftarkan akun di server cloud.' };
+          }
+
+          if (cloudRes.needsEmailVerification) {
+            setPendingRegistration({ name, email, pass });
+            setShowOtpModal(true);
+            return { ok: true };
+          }
+        }
+
+        // Fallback / direct local SQLite registration
+        const res = await LocalDataRepository.registerUser(name, email, pass);
+        if (res.ok && res.user) {
+          setHasExistingAccount(true);
+          dispatch(
+            setAuthenticatedUser({
+              id: res.user.id,
+              name: res.user.name,
+              email: res.user.email,
+              needsCredentials: false,
+              createdAt: res.user.createdAt,
+            })
+          );
+          dispatch(updateProfile({ name: res.user.name }));
+          return { ok: true };
+        }
+        return { ok: false, error: res.error || 'Gagal mendaftarkan akun baru.' };
+      } catch {
+        return { ok: false, error: 'Terjadi kesalahan sistem saat mendaftar.' };
+      }
+    },
+    [dispatch]
+  );
+
+  const hydrateLocalDomainToStore = useCallback(() => {
+    const savedProfile = LocalDataRepository.loadUserProfile();
+    if (savedProfile) {
+      dispatch(setUserProfile(savedProfile));
+    }
+    dispatch(setSubjects(LocalDataRepository.loadSubjects()));
+    dispatch(setSchedules(LocalDataRepository.loadSchedules()));
+    dispatch(setTasks(LocalDataRepository.loadTasks()));
+    dispatch(setExams(LocalDataRepository.loadExams()));
+    dispatch(setNotes(LocalDataRepository.loadNotes()));
+  }, [dispatch]);
+
+  const finalizeGoogleAuthResult = useCallback(
+    async (oauthRes: GoogleOAuthResult) => {
+      if (oauthRes.cancelled || oauthRes.redirecting) {
+        return;
+      }
+
+      if (!oauthRes.ok || !oauthRes.user) {
+        setGoogleError(oauthRes.error || 'Gagal masuk menggunakan akun Google.');
+        return;
+      }
+
+      const localRes = await LocalDataRepository.registerOrLoginWithGoogle({
+        name: oauthRes.user.name,
+        email: oauthRes.user.email,
+        avatarUrl: oauthRes.user.avatarUrl,
+      });
+
+      if (!localRes.ok || !localRes.user) {
+        // Prevent storing mismatched Google Drive tokens if local account check failed
+        await GoogleIntegrationService.disconnect();
+        setGoogleError(localRes.error || 'Gagal menghubungkan akun Google di perangkat ini.');
+        return;
+      }
+
+      // Sync with user's personal Google Drive storage (appDataFolder)
+      let restoredFromDrive = false;
+      if (oauthRes.hasDriveAccess) {
+        const syncRes = await GoogleDriveSyncOrchestrator.syncNow({ forceMerge: true });
+        if (syncRes.ok && syncRes.hadRemoteData) {
+          restoredFromDrive = true;
+        }
+      }
+
+      setHasExistingAccount(true);
+      hydrateLocalDomainToStore();
+
+      dispatch(
+        setAuthenticatedUser({
+          id: localRes.user.id,
+          name: localRes.user.name,
+          email: localRes.user.email,
+          needsCredentials: false,
+          authProvider: 'google',
+          avatarUrl: localRes.user.avatarUrl,
+          createdAt: localRes.user.createdAt,
+        })
+      );
+
+      if (restoredFromDrive) {
+        Alert.alert(
+          'Data Dipulihkan dari Google Drive',
+          `Selamat datang kembali, ${localRes.user.name}! Jadwal dan tugas dari Google Drive akunmu berhasil disinkronkan.`,
+          [{ text: 'Lanjut Belajar', style: 'default' }]
+        );
+      } else if (localRes.isNewAccount) {
+        Alert.alert(
+          'Akun Google Terhubung',
+          oauthRes.hasDriveAccess
+            ? `Halo ${localRes.user.name}! Akunmu terdaftar dan penyimpanan otomatis aktif di Google Drive pribadimu.`
+            : `Halo ${localRes.user.name}! Akun berhasil dibuat dengan Google.`,
+          [{ text: 'Mulai Belajar', style: 'default' }]
+        );
+      }
+    },
+    [dispatch, hydrateLocalDomainToStore]
+  );
+
+  // On Web, automatically complete Google OAuth when redirected back with ?code= or #access_token=
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      try {
+        const webRes = await GoogleOAuthFlow.completeWebRedirectIfPresent();
+        if (!active || !webRes) return;
+        setGoogleLoading(true);
+        await finalizeGoogleAuthResult(webRes);
+      } catch {
+        if (active) {
+          setGoogleError('Gagal menyelesaikan sesi redirect Google.');
+        }
+      } finally {
+        if (active) setGoogleLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [finalizeGoogleAuthResult]);
+
+  const handleGoogleAuth = useCallback(async () => {
+    if (googleLoading) return;
+    setGoogleError(null);
+    setGoogleLoading(true);
+
+    try {
+      const oauthRes = await GoogleOAuthFlow.signInWithGoogle();
+      if (oauthRes.redirecting) {
+        // Web browser is redirecting to Google consent screen
+        return;
+      }
+      await finalizeGoogleAuthResult(oauthRes);
+    } catch {
+      setGoogleError('Terjadi kendala saat menghubungkan akun Google. Silakan coba lagi.');
+    } finally {
+      setGoogleLoading(false);
+    }
+  }, [googleLoading, finalizeGoogleAuthResult]);
+
+  const handleOtpVerified = useCallback(
+    async (verifiedEmail: string) => {
+      if (!pendingRegistration) return;
+      try {
+        const res = await LocalDataRepository.registerUser(
+          pendingRegistration.name,
+          verifiedEmail,
+          pendingRegistration.pass
+        );
+        setShowOtpModal(false);
+        setPendingRegistration(null);
+
+        if (res.ok && res.user) {
+          setHasExistingAccount(true);
+          dispatch(
+            setAuthenticatedUser({
+              id: res.user.id,
+              name: res.user.name,
+              email: res.user.email,
+              needsCredentials: false,
+              createdAt: res.user.createdAt,
+            })
+          );
+          dispatch(updateProfile({ name: res.user.name }));
+          Alert.alert(
+            'Email Terverifikasi!',
+            'Akun siswa berhasil dibuat dan diverifikasi secara online.',
+            [{ text: 'Lanjut Belajar', style: 'default' }]
+          );
+        } else {
+          Alert.alert('Pemberitahuan', res.error || 'Akun berhasil diverifikasi.');
+        }
+      } catch {
+        Alert.alert('Gagal Menyimpan Akun', 'Kode valid, namun terjadi kesalahan lokal saat menyimpan data.');
+      }
+    },
+    [pendingRegistration, dispatch]
+  );
+
+  return (
+    <View style={[styles.root, { paddingTop: Math.max(insets.top, 16) }]}>
+      <KeyboardAvoidingView
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        style={styles.keyboardView}
+      >
+        <ScrollView
+          contentContainerStyle={[
+            styles.scrollContent,
+            { paddingBottom: Math.max(insets.bottom + 20, 32) },
+          ]}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
+          {/* Hero Header */}
+          <View style={styles.heroSection}>
+            <View style={styles.mascotHalo}>
+              <Image
+                source={require('../../../assets/semangat.png')}
+                style={styles.mascotImage}
+                resizeMode="contain"
+                accessibilityLabel="Maskot MyAsisten"
+              />
+            </View>
+            <Text style={styles.brandTitle}>MyAsisten</Text>
+            <Text style={styles.brandSubtitle}>Asisten Belajar & Jadwal Pintar</Text>
+          </View>
+
+          {/* Segmented Control */}
+          <View style={styles.segmentedContainer}>
+            <TouchableOpacity
+              style={[styles.segmentTab, activeTab === 'login' && styles.segmentTabActive]}
+              onPress={() => handleTabPress('login')}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: activeTab === 'login' }}
+              accessibilityLabel="Tab Masuk"
+            >
+              <Text
+                style={[
+                  styles.segmentText,
+                  activeTab === 'login' && styles.segmentTextActive,
+                ]}
+              >
+                Masuk
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.segmentTab, activeTab === 'register' && styles.segmentTabActive]}
+              onPress={() => handleTabPress('register')}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: activeTab === 'register' }}
+              accessibilityLabel="Tab Daftar"
+            >
+              <Text
+                style={[
+                  styles.segmentText,
+                  activeTab === 'register' && styles.segmentTextActive,
+                ]}
+              >
+                Daftar
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          {/* Active Form (Buat Akun / Masuk di atas, tombol Google di bawah form) */}
+          {activeTab === 'login' ? (
+            <LoginForm
+              onSubmit={handleLogin}
+              onSwitchToRegister={() => handleTabPress('register')}
+              lockoutSecondsLeft={lockoutSecondsLeft}
+              onGooglePress={handleGoogleAuth}
+              googleLoading={googleLoading}
+              googleError={googleError}
+            />
+          ) : (
+            <RegisterForm
+              onSubmit={handleRegister}
+              onSwitchToLogin={() => handleTabPress('login')}
+              onGooglePress={handleGoogleAuth}
+              googleLoading={googleLoading}
+              googleError={googleError}
+            />
+          )}
+
+          {/* Security Footer Badge */}
+          <View style={styles.footerSecurityBadge}>
+            <ShieldCheck size={14} color="#059669" style={{ marginRight: 6 }} />
+            <Text style={styles.footerSecurityText}>
+              Data Terenkripsi & Tersimpan di Google Drive Pribadimu
+            </Text>
+          </View>
+        </ScrollView>
+      </KeyboardAvoidingView>
+
+      {/* Migration / Needs Credentials Modal */}
+      {needsCredentialsUserId !== null && (
+        <CompleteCredentialsModal
+          visible={completeModalVisible}
+          userId={needsCredentialsUserId}
+          onSuccess={() => {
+            setCompleteModalVisible(false);
+            setNeedsCredentialsUserId(null);
+            Alert.alert(
+              'Kredensial Tersimpan',
+              'Akun berhasil dilengkapi. Silakan masuk menggunakan email dan kata sandi baru.',
+              [{ text: 'Lanjut Masuk', style: 'default' }]
+            );
+          }}
+          onDismiss={() => {
+            setCompleteModalVisible(false);
+            setNeedsCredentialsUserId(null);
+          }}
+          canDismiss={true}
+        />
+      )}
+
+      {/* Cloud Auth Email OTP Verification Modal */}
+      {pendingRegistration !== null && (
+        <VerifyOtpModal
+          visible={showOtpModal}
+          email={pendingRegistration.email}
+          onSuccess={handleOtpVerified}
+          onDismiss={() => {
+            setShowOtpModal(false);
+            setPendingRegistration(null);
+          }}
+        />
+      )}
+    </View>
+  );
+};
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+    backgroundColor: '#F3F6FA',
+  },
+  keyboardView: {
+    flex: 1,
+  },
+  scrollContent: {
+    flexGrow: 1,
+    paddingHorizontal: 20,
+    justifyContent: 'center',
+  },
+  heroSection: {
+    alignItems: 'center',
+    marginBottom: 20,
+  },
+  mascotHalo: {
+    width: 78,
+    height: 78,
+    borderRadius: 39,
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1.5,
+    borderColor: '#DBEAFE',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 10,
+    shadowColor: '#2563EB',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.1,
+    shadowRadius: 8,
+    elevation: 2,
+  },
+  mascotImage: {
+    width: 58,
+    height: 58,
+  },
+  brandTitle: {
+    fontSize: 24,
+    fontWeight: '800',
+    color: '#0F1B33',
+    letterSpacing: -0.5,
+  },
+  brandSubtitle: {
+    fontSize: 13,
+    color: '#64748B',
+    marginTop: 2,
+    fontWeight: '500',
+  },
+  segmentedContainer: {
+    flexDirection: 'row',
+    backgroundColor: '#E2E8F0',
+    borderRadius: 14,
+    padding: 4,
+    height: 46,
+    marginBottom: 16,
+  },
+  segmentTab: {
+    flex: 1,
+    height: '100%',
+    borderRadius: 10,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  segmentTabActive: {
+    backgroundColor: '#FFFFFF',
+    shadowColor: '#0F1B33',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.08,
+    shadowRadius: 4,
+    elevation: 2,
+  },
+  segmentText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#64748B',
+  },
+  segmentTextActive: {
+    fontWeight: '700',
+    color: '#0F1B33',
+  },
+  footerSecurityBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 18,
+    paddingVertical: 4,
+  },
+  footerSecurityText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#059669',
+  },
+});

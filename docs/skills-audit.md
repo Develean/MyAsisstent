@@ -15,3 +15,8 @@ Audit and integration status for external agent skills evaluated on November 04,
 | 9 | **Archify** | `tt-a1i/archify` | Architecture Review | Evaluation Suite| ✅ Safe — Diagram and structural change assessments | ✅ Installed (`archify-review`, `archify-tuning`, `simplify-codebase`, `test-value`) |
 | 10 | **Impeccable** | `pbakaus/impeccable` | Frontend & UX Polish | Design Audit | ✅ Safe — Rigorous UI/UX craft & frontend polish suite | ✅ Installed (`impeccable`) |
 | 11 | **Cloudflare Security** | `cloudflare/security-audit-skill` | Security & Vulnerabilities | Audit Protocol | ✅ Safe & Verified — Cloudflare official security framework | ✅ Installed (`security-audit`) |
+| 12 | **Andrej Karpathy Guidelines** | `multica-ai/andrej-karpathy-skills` | Engineering Discipline | Behavioral Suite | ✅ Safe — Simplicity first, surgical changes, goal-driven | ✅ Installed (`andrej-karpathy`) |
+| 13 | **React Best Practices (Vercel)** | `vercel/react-best-practices` | Performance & Quality | Optimization Suite | ✅ Safe — Waterfalls elimination, re-render & bundle optimization | ✅ Installed (`react-best-practices`) |
+| 14 | **Security and Hardening** | `addyosmani/agent-skills` | App Security | Hardening Protocol | ✅ Safe — Defense-in-depth, input sanitization, keystore | ✅ Installed (`security-and-hardening`) |
+| 15 | **Frontend Design & Guidelines** | `community/frontend-design` | UI Engineering | Design Guidelines | ✅ Safe — Web interface guidelines & framework constraints | ✅ Installed (`frontend-design`, `web-design-guidelines`) |
+| 16 | **Agent Handoff** | `mattpocock/skills` | Productivity | Workflow Protocol | ✅ Safe — Context compaction & state handoff | ✅ Installed (`handoff`) |

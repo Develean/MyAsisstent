@@ -2,6 +2,7 @@
   "expo": {
     "name": "MyAsisten",
     "slug": "myasisten",
+    "scheme": "myasisten",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/senang.png",
@@ -15,14 +16,21 @@
       "**/*"
     ],
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSMicrophoneUsageDescription": "MyAsisten memerlukan akses mikrofon agar kamu dapat mengatur jadwal, tugas, dan perintah belajar dengan suara.",
+        "NSSpeechRecognitionUsageDescription": "MyAsisten memerlukan pengenalan suara untuk mengubah perintah suaramu menjadi jadwal dan tugas."
+      }
     },
     "android": {
       "adaptiveIcon": {
         "foregroundImage": "./assets/senang.png",
         "backgroundColor": "#2563EB"
       },
-      "package": "com.develean.myasisten"
+      "package": "com.develean.myasisten",
+      "permissions": [
+        "android.permission.RECORD_AUDIO"
+      ]
     },
     "plugins": [
       [
@@ -33,7 +41,10 @@
         }
       ],
       "expo-sqlite",
-      "expo-status-bar"
+      "expo-status-bar",
+      "expo-secure-store",
+      "expo-splash-screen",
+      "expo-web-browser"
     ]
   }
 }

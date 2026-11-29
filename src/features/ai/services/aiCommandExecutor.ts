@@ -1,0 +1,719 @@
+import { AppDispatch, RootState } from '../../../store/store';
+import { addTask, toggleTaskCompletion, deleteTask } from '../../tasks/taskSlice';
+import {
+  addSubject,
+  addSchedule,
+  deleteSchedule,
+  addExam,
+  deleteExam,
+} from '../../schedule/scheduleSlice';
+import { addNote } from '../../notes/noteSlice';
+import {
+  setCustomDuration,
+  togglePlayPause,
+  stopTimer,
+  resetTimer,
+} from '../../focus/focusSlice';
+import { addExp, recordDailyActivity } from '../../user/userSlice';
+import { autoGenerateSubtasks } from '../../tasks/subtaskEngine';
+import { LocalDataRepository } from '../../../db/repository';
+import { generateId } from '../../../shared/utils/idGenerator';
+import {
+  buildLocalDeadlineISO,
+  calculateDaysLeft,
+  getDateOnlyString,
+  isValidDateString,
+  formatDeadlineDisplay,
+} from '../../../shared/utils/dateUtils';
+import {
+  AiVoiceToolCall,
+  ParsedVoiceIntent,
+  parseIndonesianVoiceCommand,
+} from './voiceCommandParser';
+
+export interface CommandExecutionOutcome {
+  ok: boolean;
+  summary: string;
+  badge?: string;
+  mutatedData?: boolean;
+  navigatedTab?: string;
+}
+
+const SUBJECT_PALETTE = [
+  { color: '#2563EB', bgColor: '#DBEAFE' },
+  { color: '#7C3AED', bgColor: '#EDE9FE' },
+  { color: '#059669', bgColor: '#D1FAE5' },
+  { color: '#D97706', bgColor: '#FEF3C7' },
+  { color: '#DC2626', bgColor: '#FEE2E2' },
+  { color: '#0891B2', bgColor: '#CFFAFE' },
+];
+
+const VALID_DAYS = new Set(['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu']);
+
+const normalizeTime = (t?: string, fallback = '08:00'): string => {
+  if (!t || typeof t !== 'string') return fallback;
+  const m = t.trim().match(/^(\d{1,2})[:.](\d{2})$/);
+  if (!m) return fallback;
+  const h = Math.max(0, Math.min(23, parseInt(m[1], 10)));
+  const min = Math.max(0, Math.min(59, parseInt(m[2], 10)));
+  return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
+};
+
+export interface CommandContextDeps {
+  dispatch: AppDispatch;
+  getState: () => RootState;
+  onNavigateTab?: (tab: string) => void;
+  onScheduleTaskNotification?: (taskId: number, title: string, deadlineISO: string) => void;
+  onBackgroundDriveSync?: () => void;
+}
+
+/**
+ * Finds an existing subject by fuzzy name or creates a new one cleanly in Redux + SQLite.
+ */
+const findOrCreateSubject = (
+  subjectName: string,
+  room: string,
+  deps: CommandContextDeps
+) => {
+  const cleanName = subjectName.trim().slice(0, 60) || 'Mata Pelajaran';
+  const existing = deps
+    .getState()
+    .schedule.subjects.find((s) => s.name.toLowerCase() === cleanName.toLowerCase());
+
+  if (existing) {
+    return existing;
+  }
+
+  const paletteIdx = deps.getState().schedule.subjects.length % SUBJECT_PALETTE.length;
+  const palette = SUBJECT_PALETTE[paletteIdx];
+  const newSubject = {
+    id: generateId(),
+    name: cleanName,
+    room: room.trim().slice(0, 40),
+    color: palette.color,
+    bgColor: palette.bgColor,
+    initial: cleanName.charAt(0).toUpperCase() || 'M',
+  };
+
+  deps.dispatch(addSubject(newSubject));
+  LocalDataRepository.saveSubject(newSubject, 'ai');
+  return newSubject;
+};
+
+/**
+ * Unified Command Layer executed by the AI Voice Assistant.
+ * Every mutation updates Redux + SQLite/WebFallbackStore (`source: 'ai'`) + triggers background Drive sync.
+ */
+export const executeAiToolCall = (
+  call: AiVoiceToolCall,
+  deps: CommandContextDeps
+): CommandExecutionOutcome => {
+  const state = deps.getState();
+  const args = call.args || {};
+
+  switch (call.tool) {
+    case 'add_schedule': {
+      const subjectName = String(args.subjectName || 'Belajar Mandiri').trim();
+      const dayOfWeek = VALID_DAYS.has(args.dayOfWeek) ? args.dayOfWeek : 'Senin';
+      const startTime = normalizeTime(args.startTime, '08:00');
+      const endTime = normalizeTime(args.endTime, '09:30');
+      const room = String(args.room || '').trim();
+
+      const subject = findOrCreateSubject(subjectName, room, deps);
+      const newSchedule = {
+        id: generateId(),
+        subjectId: subject.id,
+        dayOfWeek,
+        startTime,
+        endTime,
+        subject,
+      };
+
+      deps.dispatch(addSchedule(newSchedule));
+      LocalDataRepository.saveSchedule(newSchedule, 'ai');
+      deps.onBackgroundDriveSync?.();
+
+      return {
+        ok: true,
+        mutatedData: true,
+        badge: 'Jadwal Ditambahkan',
+        summary: `Jadwal ${subject.name} hari ${dayOfWeek} (${startTime} - ${endTime}${room ? `, ${room}` : ''}) berhasil disimpan.`,
+      };
+    }
+
+    case 'create_task': {
+      const title = String(args.title || '').trim().slice(0, 120);
+      if (!title) {
+        return { ok: false, summary: 'Judul tugas tidak boleh kosong.' };
+      }
+
+      const deadlineDate = isValidDateString(args.deadlineDate)
+        ? args.deadlineDate
+        : getDateOnlyString(1);
+      const deadlineTime = normalizeTime(args.deadlineTime, '23:59');
+      const priority: 'low' | 'normal' | 'urgent' =
+        args.priority === 'urgent' || args.priority === 'low' ? args.priority : 'normal';
+
+      const matchedSubject = args.subjectName
+        ? state.schedule.subjects.find((s) =>
+            s.name.toLowerCase().includes(String(args.subjectName).toLowerCase())
+          )
+        : undefined;
+
+      const taskId = generateId();
+      const generated =
+        args.autoSubtasks !== false ? autoGenerateSubtasks(title, matchedSubject?.name) : [];
+      const subtasks = generated.map((g) => ({
+        id: generateId(),
+        taskId,
+        title: g.title,
+        isCompleted: false,
+        orderIdx: g.orderIdx,
+      }));
+
+      const deadlineISO = buildLocalDeadlineISO(deadlineDate, deadlineTime);
+      const newTask = {
+        id: taskId,
+        subjectId: matchedSubject?.id ?? null,
+        title,
+        deadlineDate: deadlineISO,
+        priority,
+        isCompleted: false,
+        createdAt: new Date().toISOString(),
+        subtasks,
+      };
+
+      deps.dispatch(addTask(newTask));
+      LocalDataRepository.saveTask(newTask, 'ai');
+      deps.onScheduleTaskNotification?.(taskId, title, deadlineISO);
+      deps.onBackgroundDriveSync?.();
+
+      return {
+        ok: true,
+        mutatedData: true,
+        badge: 'Tugas Dibuat',
+        summary: `Tugas "${title}" ditambahkan (deadline ${formatDeadlineDisplay(deadlineISO)}) beserta ${subtasks.length} langkah belajar.`,
+      };
+    }
+
+    case 'complete_task': {
+      const query = String(args.query || '').trim().toLowerCase();
+      const activeTasks = state.tasks.tasks.filter((t) => !t.isCompleted);
+      if (activeTasks.length === 0) {
+        return { ok: false, summary: 'Semua tugasmu sudah selesai! Tidak ada tugas aktif yang tersisa.' };
+      }
+
+      const target = query
+        ? activeTasks.find((t) => t.title.toLowerCase().includes(query))
+        : activeTasks[0];
+
+      if (!target) {
+        return {
+          ok: false,
+          summary: `Tidak menemukan tugas aktif yang cocok dengan "${args.query}".`,
+        };
+      }
+
+      deps.dispatch(toggleTaskCompletion(target.id));
+      LocalDataRepository.updateTaskCompletion(target.id, true, 'ai');
+      deps.dispatch(addExp(20));
+      deps.dispatch(recordDailyActivity());
+      LocalDataRepository.recordExpAndActivity(20);
+      deps.onBackgroundDriveSync?.();
+
+      return {
+        ok: true,
+        mutatedData: true,
+        badge: 'Tugas Selesai (+20 EXP)',
+        summary: `Mantap! Tugas "${target.title}" ditandai selesai dan kamu mendapat +20 EXP.`,
+      };
+    }
+
+    case 'create_exam': {
+      const title = String(args.title || 'Ujian Sekolah').trim().slice(0, 100);
+      const examDate = isValidDateString(args.examDate) ? args.examDate : getDateOnlyString(3);
+      const subjectName = String(args.subjectName || '').trim();
+      const matchedSubject = subjectName
+        ? state.schedule.subjects.find((s) =>
+            s.name.toLowerCase().includes(subjectName.toLowerCase())
+          )
+        : undefined;
+
+      const newExam = {
+        id: generateId(),
+        subjectId: matchedSubject?.id ?? null,
+        title,
+        examDate,
+        daysLeft: Math.max(0, calculateDaysLeft(examDate)),
+        subject: matchedSubject,
+      };
+
+      deps.dispatch(addExam(newExam));
+      LocalDataRepository.saveExam(newExam, 'ai');
+      deps.onBackgroundDriveSync?.();
+
+      return {
+        ok: true,
+        mutatedData: true,
+        badge: 'Ujian Dijadwalkan',
+        summary: `Ujian "${title}" disimpan untuk ${examDate} (H-${newExam.daysLeft}).`,
+      };
+    }
+
+    case 'add_note': {
+      const content = String(args.content || '').trim().slice(0, 2000);
+      if (!content) {
+        return { ok: false, summary: 'Isi catatan masih kosong.' };
+      }
+      const date = isValidDateString(args.date) ? args.date : getDateOnlyString(0);
+      const newNote = {
+        id: generateId(),
+        subjectId: null,
+        date,
+        content,
+        createdAt: new Date().toISOString(),
+      };
+
+      deps.dispatch(addNote(newNote));
+      LocalDataRepository.saveNote(newNote, 'ai');
+      deps.onBackgroundDriveSync?.();
+
+      return {
+        ok: true,
+        mutatedData: true,
+        badge: 'Catatan Tersimpan',
+        summary: `Catatan berhasil disimpan: "${content.slice(0, 80)}${content.length > 80 ? '...' : ''}"`,
+      };
+    }
+
+    case 'start_focus': {
+      const mins = Math.max(1, Math.min(180, Number(args.minutes) || 25));
+      deps.dispatch(setCustomDuration(mins));
+      deps.dispatch(togglePlayPause());
+      deps.onNavigateTab?.('Fokus');
+
+      return {
+        ok: true,
+        badge: `Fokus ${mins} Menit`,
+        navigatedTab: 'Fokus',
+        summary: `Sesi fokus ${mins} menit telah dimulai! Semangat belajarnya.`,
+      };
+    }
+
+    case 'pause_focus': {
+      deps.dispatch(stopTimer());
+      return {
+        ok: true,
+        badge: 'Timer Dijeda',
+        summary: 'Timer fokus telah dijeda.',
+      };
+    }
+
+    case 'reset_focus': {
+      deps.dispatch(resetTimer());
+      return {
+        ok: true,
+        badge: 'Timer Direset',
+        summary: 'Timer fokus dikembalikan ke durasi awal.',
+      };
+    }
+
+    case 'delete_task': {
+      const query = String(args.query || '').trim().toLowerCase();
+      const target = query
+        ? state.tasks.tasks.find((t) => t.title.toLowerCase().includes(query))
+        : state.tasks.tasks[0];
+      if (!target) {
+        return { ok: false, summary: `Tugas "${args.query || ''}" tidak ditemukan.` };
+      }
+      deps.dispatch(deleteTask(target.id));
+      LocalDataRepository.deleteTask(target.id, 'ai');
+      deps.onBackgroundDriveSync?.();
+      return {
+        ok: true,
+        mutatedData: true,
+        badge: 'Tugas Dihapus',
+        summary: `Tugas "${target.title}" telah dihapus.`,
+      };
+    }
+
+    case 'delete_schedule': {
+      const query = String(args.query || '').trim().toLowerCase();
+      const dayFilter = args.dayOfWeek ? String(args.dayOfWeek).toLowerCase() : '';
+      const target = state.schedule.schedules.find((s) => {
+        const nameMatch = !query || (s.subject?.name || '').toLowerCase().includes(query);
+        const dayMatch = !dayFilter || s.dayOfWeek.toLowerCase() === dayFilter;
+        return nameMatch && dayMatch;
+      });
+      if (!target) {
+        return { ok: false, summary: 'Jadwal yang dimaksud tidak ditemukan.' };
+      }
+      deps.dispatch(deleteSchedule(target.id));
+      LocalDataRepository.deleteSchedule(target.id, 'ai');
+      deps.onBackgroundDriveSync?.();
+      return {
+        ok: true,
+        mutatedData: true,
+        badge: 'Jadwal Dihapus',
+        summary: `Jadwal ${target.subject?.name || 'pelajaran'} hari ${target.dayOfWeek} (${target.startTime}) telah dihapus.`,
+      };
+    }
+
+    case 'delete_exam': {
+      const query = String(args.query || '').trim().toLowerCase();
+      const target = query
+        ? state.schedule.exams.find((e) => e.title.toLowerCase().includes(query))
+        : state.schedule.exams[0];
+      if (!target) {
+        return { ok: false, summary: `Ujian "${args.query || ''}" tidak ditemukan.` };
+      }
+      deps.dispatch(deleteExam(target.id));
+      LocalDataRepository.deleteExam(target.id, 'ai');
+      deps.onBackgroundDriveSync?.();
+      return {
+        ok: true,
+        mutatedData: true,
+        badge: 'Ujian Dihapus',
+        summary: `Ujian "${target.title}" telah dihapus.`,
+      };
+    }
+
+    case 'query_summary': {
+      const topic = String(args.topic || 'all');
+      const dayOfWeek = String(args.dayOfWeek || '');
+      const parts: string[] = [];
+
+      if (topic === 'schedules' || topic === 'all') {
+        const daySchedules = state.schedule.schedules.filter(
+          (s) => !dayOfWeek || s.dayOfWeek.toLowerCase() === dayOfWeek.toLowerCase()
+        );
+        if (daySchedules.length === 0) {
+          parts.push(`Tidak ada jadwal pelajaran untuk hari ${dayOfWeek || 'ini'}.`);
+        } else {
+          const list = daySchedules
+            .map((s) => `- ${s.subject?.name || 'Mapel'} (${s.startTime}-${s.endTime})`)
+            .join('\n');
+          parts.push(`Jadwal hari ${dayOfWeek || 'ini'} (${daySchedules.length}):\n${list}`);
+        }
+      }
+
+      if (topic === 'tasks' || topic === 'all') {
+        const pending = state.tasks.tasks.filter((t) => !t.isCompleted);
+        if (pending.length === 0) {
+          parts.push('Tidak ada tugas aktif yang belum selesai.');
+        } else {
+          const list = pending
+            .slice(0, 5)
+            .map((t) => `- ${t.title} (${formatDeadlineDisplay(t.deadlineDate)})`)
+            .join('\n');
+          parts.push(`Tugas aktif (${pending.length}):\n${list}`);
+        }
+      }
+
+      if (topic === 'exams' || topic === 'all') {
+        const upcoming = state.schedule.exams.filter((e) => e.daysLeft >= 0);
+        if (upcoming.length === 0) {
+          parts.push('Belum ada jadwal ujian terdekat.');
+        } else {
+          const list = upcoming
+            .slice(0, 3)
+            .map((e) => `- ${e.title} (H-${e.daysLeft}, ${e.examDate})`)
+            .join('\n');
+          parts.push(`Ujian terdekat:\n${list}`);
+        }
+      }
+
+      return {
+        ok: true,
+        badge: 'Ringkasan Data',
+        summary: parts.join('\n\n'),
+      };
+    }
+
+    case 'navigate_to': {
+      const tab = String(args.tab || 'Beranda');
+      deps.onNavigateTab?.(tab);
+      return {
+        ok: true,
+        navigatedTab: tab,
+        badge: `Tab ${tab}`,
+        summary: `Berpindah ke halaman ${tab}.`,
+      };
+    }
+
+    default:
+      return { ok: false, summary: 'Perintah tidak dikenali.' };
+  }
+};
+
+/**
+ * Builds a compact PII-free context snapshot (<= 2KB) for the Cloud AI Voice Assistant.
+ */
+export const buildVoiceContextSnapshot = (state: RootState) => {
+  const days = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+  const now = new Date();
+  return {
+    todayDate: getDateOnlyString(0),
+    todayDay: days[now.getDay()],
+    currentTime: `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`,
+    subjects: state.schedule.subjects.slice(0, 15).map((s) => ({ id: s.id, name: s.name })),
+    activeTasksCount: state.tasks.tasks.filter((t) => !t.isCompleted).length,
+    upcomingExamsCount: state.schedule.exams.filter((e) => e.daysLeft >= 0).length,
+    todaySchedulesCount: state.schedule.schedules.filter(
+      (s) => s.dayOfWeek === days[now.getDay()]
+    ).length,
+  };
+};
+
+/**
+ * Attempts Cloud Gemini AI interpretation via Supabase Edge Function (`voice-assistant`),
+ * falling back seamlessly to the instant local Indonesian command parser when offline or un-deployed.
+ */
+/**
+ * Guards against lightweight models echoing internal prompt text or context JSON into transcript.
+ */
+export const sanitizeVoiceTranscript = (raw: unknown, fallback = '(Perintah Suara)'): string => {
+  if (typeof raw !== 'string') return fallback;
+  const trimmed = raw.trim();
+  if (!trimmed) return fallback;
+  const lower = trimmed.toLowerCase();
+  if (
+    lower.includes('todaydate') ||
+    lower.includes('activetaskscount') ||
+    lower.includes('dengarkan audio') ||
+    lower.includes('transkripsikan') ||
+    lower.includes('toolcalls') ||
+    trimmed.startsWith('{')
+  ) {
+    return fallback;
+  }
+  return trimmed.slice(0, 300);
+};
+
+/**
+ * Generates natural human-like Indonesian speech audio (WAV base64) via Gemini 3.8 Flash-Lite TTS.
+ */
+export const synthesizeGeminiVoiceReply = async (
+  text: string,
+  options?: {
+    supabaseUrl?: string;
+    supabaseAnonKey?: string;
+    accessToken?: string | null;
+    voiceName?: string;
+  }
+): Promise<{ ok: boolean; audioBase64?: string; mimeType?: string }> => {
+  const cleanText = text.trim().slice(0, 420);
+  if (!cleanText || !options?.supabaseUrl || !options?.accessToken) {
+    return { ok: false };
+  }
+
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 14000) : null;
+
+  try {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${options.accessToken}`,
+    };
+    if (options.supabaseAnonKey) headers.apikey = options.supabaseAnonKey;
+
+    const res = await fetch(`${options.supabaseUrl}/functions/v1/voice-assistant`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        action: 'tts',
+        text: cleanText,
+        voiceName: options.voiceName || 'Aoede',
+      }),
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+
+    if (!res.ok) return { ok: false };
+    const data = await res.json();
+    if (typeof data?.audioBase64 === 'string' && data.audioBase64.length > 0) {
+      return {
+        ok: true,
+        audioBase64: data.audioBase64,
+        mimeType: typeof data.mimeType === 'string' ? data.mimeType : 'audio/wav',
+      };
+    }
+    return { ok: false };
+  } catch {
+    return { ok: false };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+};
+
+/**
+ * Attempts Cloud Gemini AI interpretation via Supabase Edge Function (`voice-assistant`),
+ * falling back seamlessly to the instant local Indonesian command parser when offline or un-deployed.
+ */
+export const interpretVoiceCommand = async (
+  transcript: string,
+  contextSnapshot: ReturnType<typeof buildVoiceContextSnapshot>,
+  options?: { supabaseUrl?: string; supabaseAnonKey?: string; accessToken?: string | null }
+): Promise<ParsedVoiceIntent> => {
+  const trimmed = transcript.trim();
+  if (!trimmed) {
+    return parseIndonesianVoiceCommand('');
+  }
+
+  // Try Cloud AI Edge Function if authenticated session is available
+  if (options?.supabaseUrl && options?.accessToken) {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 20000) : null;
+    try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${options.accessToken}`,
+      };
+      if (options.supabaseAnonKey) headers.apikey = options.supabaseAnonKey;
+
+      const res = await fetch(`${options.supabaseUrl}/functions/v1/voice-assistant`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ transcript: trimmed, contextSnapshot }),
+        ...(controller ? { signal: controller.signal } : {}),
+      });
+
+      if (res.ok) {
+        const data = await res.json();
+        if (typeof data?.replyText === 'string' && Array.isArray(data?.toolCalls)) {
+          return {
+            transcript: typeof data.transcript === 'string' ? data.transcript : trimmed,
+            replyText: data.replyText,
+            toolCalls: data.toolCalls,
+            usedCloudAi: true,
+            model: typeof data.model === 'string' ? data.model : 'gemini-3.8-flash',
+          };
+        }
+      }
+    } catch {
+      // Smoothly fall back to deterministic local Indonesian parser
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  return parseIndonesianVoiceCommand(trimmed);
+};
+
+/**
+ * Sends recorded microphone audio (base64) directly to Gemini 3.8 Flash via the
+ * Supabase `voice-assistant` Edge Function for universal speech understanding across all browsers & mobile.
+ */
+export const interpretVoiceAudio = async (
+  audioBase64: string,
+  audioMimeType: string,
+  contextSnapshot: ReturnType<typeof buildVoiceContextSnapshot>,
+  options?: { supabaseUrl?: string; supabaseAnonKey?: string; accessToken?: string | null }
+): Promise<{ ok: boolean; intent?: ParsedVoiceIntent; error?: string }> => {
+  if (!options?.supabaseUrl || !options?.accessToken) {
+    return {
+      ok: false,
+      error:
+        'Rekaman suara berhasil ditangkap, tetapi kamu perlu login akun Google (sesi Supabase aktif) dan men-deploy Edge Function voice-assistant dengan GEMINI_API_KEY agar Gemini 3.8 Flash dapat memproses audio. Sementara ini kamu bisa mengetik perintah langsung di kolom bawah.',
+    };
+  }
+
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 45000) : null;
+
+  try {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${options.accessToken}`,
+    };
+    if (options.supabaseAnonKey) headers.apikey = options.supabaseAnonKey;
+
+    const res = await fetch(`${options.supabaseUrl}/functions/v1/voice-assistant`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        audioBase64,
+        audioMimeType,
+        contextSnapshot,
+      }),
+      ...(controller ? { signal: controller.signal } : {}),
+    });
+
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      const rawErrText = `${errData?.error || ''} ${errData?.detail || ''}`.toLowerCase();
+
+      if (res.status === 404) {
+        return {
+          ok: false,
+          error:
+            'Edge Function "voice-assistant" belum di-deploy di Supabase. Deploy dulu dengan perintah: npx supabase functions deploy voice-assistant --no-verify-jwt.',
+        };
+      }
+      if (
+        errData?.code === 'MISSING_GEMINI_KEY' ||
+        rawErrText.includes('gemini_api_key not configured')
+      ) {
+        return {
+          ok: false,
+          error:
+            'GEMINI_API_KEY belum diset di Secrets Supabase. Jalankan: npx supabase secrets set GEMINI_API_KEY="AIza..." GEMINI_MODEL_ID="gemini-3.8-flash".',
+        };
+      }
+      if (
+        res.status === 429 ||
+        errData?.code === 'GEMINI_RATE_LIMIT' ||
+        rawErrText.includes('resource_exhausted')
+      ) {
+        return {
+          ok: false,
+          error:
+            'Batas permintaan Gemini AI tercapai sementara. Tunggu beberapa detik lalu tahan mikrofon dan coba lagi.',
+        };
+      }
+      if (
+        res.status === 503 ||
+        errData?.code === 'GEMINI_OVERLOADED' ||
+        rawErrText.includes('high demand') ||
+        rawErrText.includes('unavailable') ||
+        rawErrText.includes('http 503')
+      ) {
+        return {
+          ok: false,
+          error:
+            'Server Gemini AI sedang mengalami lonjakan trafik sementara (503). Tunggu beberapa detik lalu tahan mikrofon dan ucapkan ulang.',
+        };
+      }
+      return {
+        ok: false,
+        error: `Gagal memproses suara di Gemini AI (HTTP ${res.status}). Coba tahan mikrofon dan ucapkan ulang.`,
+      };
+    }
+
+    const data = await res.json();
+    if (typeof data?.replyText === 'string' && Array.isArray(data?.toolCalls)) {
+      return {
+        ok: true,
+        intent: {
+          transcript: sanitizeVoiceTranscript(data.transcript, '(Perintah Suara)'),
+          replyText: data.replyText,
+          toolCalls: data.toolCalls,
+          usedCloudAi: true,
+          model: typeof data.model === 'string' ? data.model : 'gemini-3.8-flash',
+        },
+      };
+    }
+
+    return { ok: false, error: 'Respons audio dari Gemini AI tidak valid.' };
+  } catch (err: any) {
+    return {
+      ok: false,
+      error:
+        err?.name === 'AbortError'
+          ? 'Server AI terlalu lama merespons (>45 detik). Pastikan Edge Function voice-assistant terbaru sudah di-deploy, lalu coba bicara lagi.'
+          : 'Tidak dapat mengirim rekaman suara ke server AI. Periksa koneksi internet atau ketik perintah di bawah.',
+    };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+};
+

@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppSelector, useAppDispatch } from '../../store/store';
+import { selectIsEffectiveOffline } from '../network/networkSlice';
 import {
   TaskWithSubtasks,
   toggleTaskCompletion,
@@ -41,6 +42,13 @@ import { NotesModal } from '../notes/components/NotesModal';
 import { ExamDetailModal } from '../schedule/components/ExamDetailModal';
 import { AllTasksModal } from '../tasks/components/AllTasksModal';
 import { ExamWithSubject } from '../schedule/scheduleSlice';
+import { updateNeedsCredentials } from '../auth/authSlice';
+import { SecureCredentialsBanner } from '../auth/components/SecureCredentialsBanner';
+import { CompleteCredentialsModal } from '../auth/components/CompleteCredentialsModal';
+import { AutonomousController } from '../ai/services/autonomousController';
+import { PendingProposalModal } from '../ai/components/PendingProposalModal';
+import { ActivityLogModal } from '../ai/components/ActivityLogModal';
+import { History } from 'lucide-react-native';
 
 interface HomeScreenProps {
   onOpenAddModal?: () => void;
@@ -50,7 +58,9 @@ interface HomeScreenProps {
 export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenAddModal, onNavigateTab }) => {
   const dispatch = useAppDispatch();
   const insets = useSafeAreaInsets();
+  const isEffectiveOffline = useAppSelector(selectIsEffectiveOffline);
   const user = useAppSelector((state) => state.user);
+  const authUser = useAppSelector((state) => state.auth.user);
   const tasks = useAppSelector((state) => state.tasks.tasks);
   const schedules = useAppSelector((state) => state.schedule.schedules);
   const exams = useAppSelector((state) => state.schedule.exams);
@@ -58,6 +68,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenAddModal, onNaviga
   const [selectedTask, setSelectedTask] = useState<TaskWithSubtasks | null>(null);
   const [selectedExam, setSelectedExam] = useState<ExamWithSubject | null>(null);
   const [isAllTasksModalOpen, setIsAllTasksModalOpen] = useState(false);
+  const [isCompleteModalVisible, setIsCompleteModalVisible] = useState(false);
   const [toast, setToast] = useState<{
     visible: boolean;
     message: string;
@@ -71,6 +82,19 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenAddModal, onNaviga
   });
 
   const [isNotesModalVisible, setIsNotesModalVisible] = useState(false);
+  const [pendingProposals, setPendingProposals] = useState<any[]>([]);
+  const [activityLogs, setActivityLogs] = useState<any[]>([]);
+  const [isPendingModalVisible, setIsPendingModalVisible] = useState(false);
+  const [isActivityLogModalVisible, setIsActivityLogModalVisible] = useState(false);
+
+  const refreshAiState = () => {
+    setPendingProposals(AutonomousController.getPendingProposals());
+    setActivityLogs(AutonomousController.getActivityLogs());
+  };
+
+  React.useEffect(() => {
+    refreshAiState();
+  }, []);
 
   const showToast = (message: string, subMessage?: string, type: ToastType = 'success') => {
     setToast({ visible: true, message, subMessage, type });
@@ -107,6 +131,33 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenAddModal, onNaviga
   ) + 10;
   const bottomScrollPadding = Math.max(insets.bottom, Platform.OS === 'ios' ? 24 : 12) + 80;
 
+  const handleApplyPendingProposal = async () => {
+    if (pendingProposals.length > 0) {
+      const prop = pendingProposals[0];
+      await AutonomousController.handleGeneratedProposal(
+        {
+          proposalHash: prop.proposal_hash,
+          reasoning: prop.reasoning,
+          operations: JSON.parse(prop.diff_payload),
+        },
+        'Otomatis Penuh'
+      );
+      refreshAiState();
+      setIsPendingModalVisible(false);
+      showToast('Usulan Diterapkan', 'Jadwal berhasil disesuaikan.');
+    }
+  };
+
+  const handleRejectPendingProposal = async () => {
+    if (pendingProposals.length > 0) {
+      const prop = pendingProposals[0];
+      await AutonomousController.executeUndo('', prop.proposal_hash);
+      refreshAiState();
+      setIsPendingModalVisible(false);
+      showToast('Usulan Ditolak', 'Jadwal dipertahankan seperti semula.', 'info');
+    }
+  };
+
   const handleToggleTask = (task: TaskWithSubtasks) => {
     const willComplete = !task.isCompleted;
     if (willComplete) {
@@ -140,11 +191,21 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenAddModal, onNaviga
             1. TOP HEADER: Streak Pill & Profile Avatar
             ========================================================= */}
         <View style={styles.topHeaderRow}>
-          <View style={styles.streakPill}>
-            <Flame color="#F59E0B" size={18} fill="#F59E0B" />
-            <Text style={styles.streakPillText}>
-              Streak {user.streakDays ?? 0} hari
-            </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <View style={styles.streakPill}>
+              <Flame color="#F59E0B" size={18} fill="#F59E0B" />
+              <Text style={styles.streakPillText}>
+                Streak {user.streakDays ?? 0} hari
+              </Text>
+            </View>
+            <TouchableOpacity
+              style={styles.aiBadgeBtn}
+              onPress={() => setIsActivityLogModalVisible(true)}
+              activeOpacity={0.8}
+            >
+              <Sparkles size={14} color="#2563EB" />
+              <Text style={styles.aiBadgeText}>AI Log</Text>
+            </TouchableOpacity>
           </View>
 
           <TouchableOpacity
@@ -179,6 +240,35 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenAddModal, onNaviga
             <Text style={styles.percentText}>{expPercentage}%</Text>
           </View>
         </View>
+
+        {/* Banner Usulan AI Tertunda */}
+        {pendingProposals.length > 0 && (
+          <TouchableOpacity
+            style={styles.pendingAiBanner}
+            onPress={() => setIsPendingModalVisible(true)}
+            activeOpacity={0.85}
+          >
+            <View style={styles.pendingAiLeft}>
+              <View style={styles.pendingAiIconBox}>
+                <Sparkles size={16} color="#2563EB" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.pendingAiTitle}>Usulan Optimasi Jadwal</Text>
+                <Text style={styles.pendingAiSubtitle} numberOfLines={1}>
+                  {pendingProposals[0].reasoning}
+                </Text>
+              </View>
+            </View>
+            <View style={styles.pendingAiPill}>
+              <Text style={styles.pendingAiPillText}>Tinjau</Text>
+            </View>
+          </TouchableOpacity>
+        )}
+
+        {/* Banner Lengkapi Akun (Migration / Needs Credentials) */}
+        {authUser?.needsCredentials && (
+          <SecureCredentialsBanner onPress={() => setIsCompleteModalVisible(true)} />
+        )}
 
         {/* =========================================================
             3. HERO CARD: Hitung Mundur Ujian & Maskot Hamster (Dynamic Urgency)
@@ -305,18 +395,22 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenAddModal, onNaviga
             <Text style={styles.emptySubtitle}>
               {currentDayName === 'Minggu'
                 ? 'Manfaatkan akhir pekan untuk istirahat, hobi, atau mencicil target tugas belajarmu dengan santai.'
-                : 'Atur jadwal kelas mingguanmu agar maskot pintar bisa mengingatkan kelas tepat waktu.'}
+                : isEffectiveOffline
+                  ? 'Atur jadwal kelas mingguanmu agar maskot pintar bisa mengingatkan kelas tepat waktu.'
+                  : 'Tahan ikon mikrofon di tengah dan ucapkan "Set jadwal..." untuk mengatur kelas dengan AI.'}
             </Text>
-            <TouchableOpacity
-              style={styles.emptyCtaButton}
-              onPress={() => onNavigateTab ? onNavigateTab('Jadwal') : onOpenAddModal && onOpenAddModal()}
-              activeOpacity={0.85}
-            >
-              <Plus size={15} color="#FFFFFF" style={{ marginRight: 6 }} />
-              <Text style={styles.emptyCtaText}>
-                {currentDayName === 'Minggu' ? 'Kelola Jadwal Mingguan' : 'Tambah Jadwal Pelajaran'}
-              </Text>
-            </TouchableOpacity>
+            {isEffectiveOffline ? (
+              <TouchableOpacity
+                style={styles.emptyCtaButton}
+                onPress={() => onNavigateTab ? onNavigateTab('Jadwal') : onOpenAddModal && onOpenAddModal()}
+                activeOpacity={0.85}
+              >
+                <Plus size={15} color="#FFFFFF" style={{ marginRight: 6 }} />
+                <Text style={styles.emptyCtaText}>
+                  {currentDayName === 'Minggu' ? 'Kelola Jadwal Mingguan' : 'Tambah Jadwal Pelajaran'}
+                </Text>
+              </TouchableOpacity>
+            ) : null}
           </View>
         )}
 
@@ -394,29 +488,35 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenAddModal, onNaviga
             </View>
             <Text style={styles.emptyTitle}>Belum Ada Tugas Tertunda</Text>
             <Text style={styles.emptySubtitle}>
-              Semua tugasmu sudah tuntas! Catat PR atau target materi baru agar progres belajarmu terus berjalan.
+              {isEffectiveOffline
+                ? 'Semua tugasmu sudah tuntas! Catat PR atau target materi baru agar progres belajarmu terus berjalan.'
+                : 'Semua tugasmu sudah tuntas! Tahan ikon mikrofon di tengah untuk menambahkan tugas baru dengan suara.'}
             </Text>
-            <TouchableOpacity
-              style={[styles.emptyCtaButton, { backgroundColor: '#059669' }]}
-              onPress={onOpenAddModal}
-              activeOpacity={0.85}
-            >
-              <Plus size={15} color="#FFFFFF" style={{ marginRight: 6 }} />
-              <Text style={styles.emptyCtaText}>Buat Tugas Baru</Text>
-            </TouchableOpacity>
+            {isEffectiveOffline ? (
+              <TouchableOpacity
+                style={[styles.emptyCtaButton, { backgroundColor: '#059669' }]}
+                onPress={onOpenAddModal}
+                activeOpacity={0.85}
+              >
+                <Plus size={15} color="#FFFFFF" style={{ marginRight: 6 }} />
+                <Text style={styles.emptyCtaText}>Buat Tugas Baru</Text>
+              </TouchableOpacity>
+            ) : null}
           </View>
         )}
 
         {/* =========================================================
-            6. QUICK ACTION: + Tambah Catatan Cepat
+            6. QUICK ACTION: + Tambah Catatan Cepat (Offline / Manual Input Only)
             ========================================================= */}
-        <TouchableOpacity
-          style={styles.quickNoteBtn}
-          onPress={handleQuickNote}
-          activeOpacity={0.85}
-        >
-          <Text style={styles.quickNoteText}>+ Tambah Catatan Cepat</Text>
-        </TouchableOpacity>
+        {isEffectiveOffline ? (
+          <TouchableOpacity
+            style={styles.quickNoteBtn}
+            onPress={handleQuickNote}
+            activeOpacity={0.85}
+          >
+            <Text style={styles.quickNoteText}>+ Tambah Catatan Cepat</Text>
+          </TouchableOpacity>
+        ) : null}
       </ScrollView>
 
       {/* Task Detail Modal with Interactive Subtasks */}
@@ -450,6 +550,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenAddModal, onNaviga
         onClose={() => setIsAllTasksModalOpen(false)}
         tasks={tasks}
         subjects={schedules.map((s) => s.subject)}
+        isManualInputEnabled={isEffectiveOffline}
         onSelectTask={(task) => setSelectedTask(task)}
         onOpenQuickAdd={() => onOpenAddModal && onOpenAddModal()}
       />
@@ -462,6 +563,42 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenAddModal, onNaviga
         type={toast.type}
         onDismiss={() => setToast((prev) => ({ ...prev, visible: false }))}
         topOffset={topPadding + 10}
+      />
+
+      {/* Modal Lengkapi Kredensial Akun */}
+      {authUser && (
+        <CompleteCredentialsModal
+          visible={isCompleteModalVisible}
+          userId={authUser.id}
+          onSuccess={() => {
+            setIsCompleteModalVisible(false);
+            dispatch(updateNeedsCredentials(false));
+            Alert.alert(
+              'Kredensial Tersimpan',
+              'Akunmu sekarang terlindungi dengan email dan kata sandi baru.',
+              [{ text: 'OK', style: 'default' }]
+            );
+          }}
+          onDismiss={() => setIsCompleteModalVisible(false)}
+          canDismiss={true}
+        />
+      )}
+
+      {/* Modal Usulan AI Tertunda */}
+      <PendingProposalModal
+        visible={isPendingModalVisible}
+        proposal={pendingProposals[0] || null}
+        onApply={handleApplyPendingProposal}
+        onReject={handleRejectPendingProposal}
+        onClose={() => setIsPendingModalVisible(false)}
+      />
+
+      {/* Modal Riwayat Aktivitas & Undo AI */}
+      <ActivityLogModal
+        visible={isActivityLogModalVisible}
+        logs={activityLogs}
+        onRefresh={refreshAiState}
+        onClose={() => setIsActivityLogModalVisible(false)}
       />
     </View>
   );
@@ -495,6 +632,68 @@ const styles = StyleSheet.create({
     color: '#7A4A00',
     fontWeight: '700',
     fontSize: 14,
+  },
+  aiBadgeBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#DBEAFE',
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    height: 44,
+  },
+  aiBadgeText: {
+    color: '#2563EB',
+    fontWeight: '700',
+    fontSize: 13,
+  },
+  pendingAiBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+    borderRadius: 16,
+    padding: 12,
+    marginTop: 14,
+  },
+  pendingAiLeft: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginRight: 10,
+  },
+  pendingAiIconBox: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: '#DBEAFE',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pendingAiTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#1E3A8A',
+  },
+  pendingAiSubtitle: {
+    fontSize: 11,
+    color: '#3B82F6',
+  },
+  pendingAiPill: {
+    backgroundColor: '#2563EB',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 10,
+  },
+  pendingAiPillText: {
+    color: '#FFFFFF',
+    fontWeight: '700',
+    fontSize: 12,
   },
   profileAvatarBtn: {
     width: 44,

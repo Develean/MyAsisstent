@@ -23,10 +23,20 @@ const Tab = createBottomTabNavigator<RootTabParamList>();
 const DummyAddScreen = () => <View style={{ flex: 1, backgroundColor: '#F8FAFC' }} />;
 
 interface BottomTabNavigatorProps {
+  isOffline: boolean;
+  isPttListening: boolean;
   onOpenAddModal: (mode?: 'task' | 'exam' | 'subject') => void;
+  onPushToTalkPressIn: () => void;
+  onPushToTalkPressOut: () => void;
 }
 
-export const BottomTabNavigator: React.FC<BottomTabNavigatorProps> = ({ onOpenAddModal }) => {
+export const BottomTabNavigator: React.FC<BottomTabNavigatorProps> = ({
+  isOffline,
+  isPttListening,
+  onOpenAddModal,
+  onPushToTalkPressIn,
+  onPushToTalkPressOut,
+}) => {
   const insets = useSafeAreaInsets();
   const bottomInset = Math.max(insets.bottom, Platform.OS === 'ios' ? 20 : 8);
 
@@ -79,13 +89,21 @@ export const BottomTabNavigator: React.FC<BottomTabNavigatorProps> = ({ onOpenAd
         )}
       </Tab.Screen>
 
-      {/* Floating Center Add Button */}
+      {/* Floating Center Action Button: Push-to-Talk Mic (Online) OR Manual Plus (Offline) */}
       <Tab.Screen
         name="TambahPlaceholder"
         component={DummyAddScreen}
         options={{
           tabBarLabel: () => null,
-          tabBarButton: () => <FloatingAddButton onPress={onOpenAddModal} />,
+          tabBarButton: () => (
+            <FloatingAddButton
+              isOffline={isOffline}
+              isListening={isPttListening}
+              onPressManualAdd={() => onOpenAddModal('task')}
+              onPushToTalkPressIn={onPushToTalkPressIn}
+              onPushToTalkPressOut={onPushToTalkPressOut}
+            />
+          ),
         }}
       />
 

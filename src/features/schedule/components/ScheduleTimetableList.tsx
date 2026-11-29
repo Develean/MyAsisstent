@@ -29,6 +29,7 @@ interface ScheduleTimetableListProps {
   activeDayName: string;
   isToday: boolean;
   currentTime: string; // HH:mm format
+  isManualInputEnabled?: boolean;
   onSelectSchedule: (schedule: ScheduleWithSubject) => void;
   onOpenAddOptions: () => void;
 }
@@ -38,6 +39,7 @@ export const ScheduleTimetableList: React.FC<ScheduleTimetableListProps> = ({
   activeDayName,
   isToday,
   currentTime,
+  isManualInputEnabled = false,
   onSelectSchedule,
   onOpenAddOptions,
 }) => {
@@ -132,22 +134,26 @@ export const ScheduleTimetableList: React.FC<ScheduleTimetableListProps> = ({
               Belum ada jadwal di hari {activeDayName}
             </Text>
             <Text style={styles.emptySubtitle}>
-              Atur mata pelajaran untuk hari {activeDayName} agar jadwal kelasmu tertata rapi.
+              {isManualInputEnabled
+                ? `Atur mata pelajaran untuk hari ${activeDayName} agar jadwal kelasmu tertata rapi.`
+                : `Tahan ikon mikrofon di tengah dan ucapkan "Set jadwal ..." untuk mengatur hari ${activeDayName}.`}
             </Text>
-            <TouchableOpacity
-              style={styles.emptyPrimaryCtaBtn}
-              onPress={onOpenAddOptions}
-              activeOpacity={0.85}
-            >
-              <Plus size={14} color="#FFFFFF" style={{ marginRight: 6 }} />
-              <Text style={styles.emptyPrimaryCtaBtnText}>Tambah Mapel atau Ujian</Text>
-            </TouchableOpacity>
+            {isManualInputEnabled ? (
+              <TouchableOpacity
+                style={styles.emptyPrimaryCtaBtn}
+                onPress={onOpenAddOptions}
+                activeOpacity={0.85}
+              >
+                <Plus size={14} color="#FFFFFF" style={{ marginRight: 6 }} />
+                <Text style={styles.emptyPrimaryCtaBtnText}>Tambah Mapel atau Ujian</Text>
+              </TouchableOpacity>
+            ) : null}
           </View>
         )}
       </View>
 
-      {/* When schedules already exist, show secondary add button below the list */}
-      {schedules.length > 0 && (
+      {/* When schedules already exist and Offline Mode is active, show secondary manual add button */}
+      {schedules.length > 0 && isManualInputEnabled && (
         <TouchableOpacity
           style={styles.addMapelUjianBtn}
           onPress={onOpenAddOptions}
@@ -269,26 +275,26 @@ const styles = StyleSheet.create({
     color: '#15803D',
   },
   compactEmptyScheduleBox: {
-    paddingVertical: 18,
+    paddingVertical: 14,
     paddingHorizontal: 16,
     alignItems: 'center',
     justifyContent: 'center',
   },
   emptyIconCircle: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     backgroundColor: '#EFF6FF',
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 8,
+    marginBottom: 6,
   },
   emptyTitle: {
     fontSize: 14,
     fontWeight: '800',
     color: '#0F1B33',
     textAlign: 'center',
-    marginBottom: 3,
+    marginBottom: 2,
   },
   emptySubtitle: {
     fontSize: 12,
@@ -297,19 +303,19 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     lineHeight: 16,
     paddingHorizontal: 12,
-    marginBottom: 12,
+    marginBottom: 10,
   },
   emptyPrimaryCtaBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: '#2563EB',
-    paddingHorizontal: 18,
-    paddingVertical: 9,
-    borderRadius: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 10,
     shadowColor: '#2563EB',
     shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.18,
+    shadowOpacity: 0.16,
     shadowRadius: 4,
     elevation: 3,
   },

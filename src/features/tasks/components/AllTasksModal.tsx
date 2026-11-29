@@ -27,6 +27,7 @@ interface AllTasksModalProps {
   onClose: () => void;
   tasks: TaskWithSubtasks[];
   subjects: Subject[];
+  isManualInputEnabled?: boolean;
   onSelectTask: (task: TaskWithSubtasks) => void;
   onOpenQuickAdd: () => void;
 }
@@ -36,6 +37,7 @@ export const AllTasksModal: React.FC<AllTasksModalProps> = ({
   onClose,
   tasks,
   subjects,
+  isManualInputEnabled = false,
   onSelectTask,
   onOpenQuickAdd,
 }) => {
@@ -188,18 +190,20 @@ export const AllTasksModal: React.FC<AllTasksModalProps> = ({
                 )}
               </ScrollView>
 
-              {/* Add New Task Floating CTA */}
-              <TouchableOpacity
-                style={styles.addTaskBtn}
-                onPress={() => {
-                  onClose();
-                  onOpenQuickAdd();
-                }}
-                activeOpacity={0.85}
-              >
-                <Plus size={16} color="#FFFFFF" strokeWidth={2.5} style={{ marginRight: 6 }} />
-                <Text style={styles.addTaskBtnText}>Tambah Tugas Baru</Text>
-              </TouchableOpacity>
+              {/* Add New Task Floating CTA (Manual Input - Offline Only) */}
+              {isManualInputEnabled ? (
+                <TouchableOpacity
+                  style={styles.addTaskBtn}
+                  onPress={() => {
+                    onClose();
+                    onOpenQuickAdd();
+                  }}
+                  activeOpacity={0.85}
+                >
+                  <Plus size={16} color="#FFFFFF" strokeWidth={2.5} style={{ marginRight: 6 }} />
+                  <Text style={styles.addTaskBtnText}>Tambah Tugas Baru</Text>
+                </TouchableOpacity>
+              ) : null}
             </View>
           </TouchableWithoutFeedback>
         </View>

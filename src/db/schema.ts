@@ -47,3 +47,21 @@ export interface Note {
   content: string;
   createdAt: string;
 }
+
+export interface UserAccount {
+  id: number;
+  name: string;
+  email: string;
+  passwordHash: string;
+  salt: string;
+  needsCredentials: boolean;
+  createdAt: string;
+  lastLogin: string | null;
+}
+
+export interface ActiveSession {
+  id: number;
+  userId: number;
+  tokenHash: string;
+  loggedInAt: string;
+}

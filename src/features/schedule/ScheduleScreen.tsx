@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppSelector, useAppDispatch } from '../../store/store';
+import { selectIsEffectiveOffline } from '../network/networkSlice';
 import { setSelectedDay, setSelectedDate, ScheduleWithSubject, ExamWithSubject } from './scheduleSlice';
 import { SubjectDetailModal } from './components/SubjectDetailModal';
 import { AddExamModal } from './components/AddExamModal';
@@ -55,6 +56,7 @@ interface ScheduleScreenProps {
 
 export const ScheduleScreen: React.FC<ScheduleScreenProps> = ({ onOpenAddSubjectModal }) => {
   const dispatch = useAppDispatch();
+  const isEffectiveOffline = useAppSelector(selectIsEffectiveOffline);
   const schedules = useAppSelector((state) => state.schedule.schedules);
   const exams = useAppSelector((state) => state.schedule.exams);
   const notes = useAppSelector((state) => state.notes.notes);
@@ -306,6 +308,7 @@ export const ScheduleScreen: React.FC<ScheduleScreenProps> = ({ onOpenAddSubject
           activeDayName={activeDayName}
           isToday={isTodaySelected}
           currentTime={currentTime}
+          isManualInputEnabled={isEffectiveOffline}
           onSelectSchedule={setSelectedSchedule}
           onOpenAddOptions={handleOpenAddOptions}
         />
@@ -334,14 +337,16 @@ export const ScheduleScreen: React.FC<ScheduleScreenProps> = ({ onOpenAddSubject
                 <Text style={styles.noteItemContent}>{note.content}</Text>
               </View>
             ))}
-            <TouchableOpacity
-              style={styles.addMoreNotesBtn}
-              onPress={() => setIsNotesModalVisible(true)}
-              activeOpacity={0.85}
-            >
-              <Plus size={14} color="#2563EB" style={{ marginRight: 6 }} />
-              <Text style={styles.addMoreNotesBtnText}>Tambah Catatan Lainnya</Text>
-            </TouchableOpacity>
+            {isEffectiveOffline ? (
+              <TouchableOpacity
+                style={styles.addMoreNotesBtn}
+                onPress={() => setIsNotesModalVisible(true)}
+                activeOpacity={0.85}
+              >
+                <Plus size={14} color="#2563EB" style={{ marginRight: 6 }} />
+                <Text style={styles.addMoreNotesBtnText}>Tambah Catatan Lainnya</Text>
+              </TouchableOpacity>
+            ) : null}
           </View>
         ) : (
           <View style={styles.compactEmptyNotesCard}>
@@ -350,16 +355,20 @@ export const ScheduleScreen: React.FC<ScheduleScreenProps> = ({ onOpenAddSubject
             </View>
             <Text style={styles.emptyNotesTitle}>Belum ada catatan materi</Text>
             <Text style={styles.emptyNotesSubtitle}>
-              Tulis rangkuman penting, rumus, atau tugas materi untuk hari {activeDayName}.
+              {isEffectiveOffline
+                ? `Tulis rangkuman penting, rumus, atau tugas materi untuk hari ${activeDayName}.`
+                : `Tahan ikon mikrofon di tengah dan ucapkan "Catat ..." untuk menyimpan materi hari ${activeDayName}.`}
             </Text>
-            <TouchableOpacity
-              style={styles.emptyNotesCtaBtn}
-              onPress={() => setIsNotesModalVisible(true)}
-              activeOpacity={0.85}
-            >
-              <Plus size={14} color="#2563EB" style={{ marginRight: 4 }} />
-              <Text style={styles.emptyNotesCtaText}>Tulis Catatan Cepat</Text>
-            </TouchableOpacity>
+            {isEffectiveOffline ? (
+              <TouchableOpacity
+                style={styles.emptyNotesCtaBtn}
+                onPress={() => setIsNotesModalVisible(true)}
+                activeOpacity={0.85}
+              >
+                <Plus size={14} color="#2563EB" style={{ marginRight: 4 }} />
+                <Text style={styles.emptyNotesCtaText}>Tulis Catatan Cepat</Text>
+              </TouchableOpacity>
+            ) : null}
           </View>
         )}
       </ScrollView>
@@ -559,14 +568,14 @@ const styles = StyleSheet.create({
   },
   counterBadge: {
     backgroundColor: '#DBEAFE',
-    paddingHorizontal: 8,
-    paddingVertical: 2,
+    paddingHorizontal: 10,
+    paddingVertical: 3,
     borderRadius: 999,
   },
   counterBadgeText: {
     fontSize: 11,
     fontWeight: '700',
-    color: '#2563EB',
+    color: '#1D4ED8',
   },
   notesSectionHeader: {
     marginTop: 20,
@@ -630,7 +639,7 @@ const styles = StyleSheet.create({
     marginTop: 8,
     backgroundColor: '#FFFFFF',
     borderRadius: 20,
-    paddingVertical: 16,
+    paddingVertical: 12,
     paddingHorizontal: 16,
     alignItems: 'center',
     justifyContent: 'center',
@@ -643,13 +652,13 @@ const styles = StyleSheet.create({
     elevation: 2,
   },
   emptyNotesIconCircle: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
     backgroundColor: '#EFF6FF',
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 6,
+    marginBottom: 5,
   },
   emptyNotesTitle: {
     fontSize: 13,
@@ -665,14 +674,14 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     lineHeight: 16,
     paddingHorizontal: 12,
-    marginBottom: 10,
+    marginBottom: 8,
   },
   emptyNotesCtaBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: '#EFF6FF',
     paddingHorizontal: 14,
-    paddingVertical: 8,
+    paddingVertical: 7,
     borderRadius: 10,
     borderWidth: 1,
     borderColor: '#BFDBFE',

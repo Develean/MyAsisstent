@@ -13,21 +13,29 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppSelector, useAppDispatch } from '../../store/store';
 import { addExp } from '../user/userSlice';
+import { clearSession, updateNeedsCredentials } from '../auth/authSlice';
+import { SecureCredentialsBanner } from '../auth/components/SecureCredentialsBanner';
+import { CompleteCredentialsModal } from '../auth/components/CompleteCredentialsModal';
 import { MascotPuppetView } from './mascot/MascotPuppetView';
-import { Cloud, Settings, Share2, RotateCcw } from 'lucide-react-native';
+import { Cloud, Settings, Share2, RotateCcw, LogOut } from 'lucide-react-native';
 import { EditProfileModal } from './components/EditProfileModal';
 import { RestoreDataModal } from './components/RestoreDataModal';
+import { GoogleDriveConnectionCard } from './components/GoogleDriveConnectionCard';
+import { AiPreferencesCard } from './components/AiPreferencesCard';
+import { OfflineModeCard } from './components/OfflineModeCard';
 import { LocalDataRepository } from '../../db/repository';
 
 export const ProfileScreen: React.FC = () => {
   const dispatch = useAppDispatch();
   const insets = useSafeAreaInsets();
   const user = useAppSelector((state) => state.user);
+  const authUser = useAppSelector((state) => state.auth.user);
   const tasks = useAppSelector((state) => state.tasks.tasks);
   const focus = useAppSelector((state) => state.focus);
 
   const [isEditProfileVisible, setIsEditProfileVisible] = useState(false);
   const [isRestoreModalVisible, setIsRestoreModalVisible] = useState(false);
+  const [isCompleteModalVisible, setIsCompleteModalVisible] = useState(false);
 
   const completedTasksCount = tasks.filter((t) => t.isCompleted).length;
   const focusSessionsCount = focus.completedSessions || 0;
@@ -41,6 +49,47 @@ export const ProfileScreen: React.FC = () => {
   const handleExpBonus = (exp: number) => {
     dispatch(addExp(exp));
     LocalDataRepository.recordExpAndActivity(exp);
+  };
+
+  const handleLogout = () => {
+    if (authUser?.needsCredentials) {
+      Alert.alert(
+        'Perhatian: Akun Belum Aman',
+        'Akun ini belum memiliki email dan kata sandi. Jika kamu keluar sekarang, kamu tidak akan dapat masuk kembali ke akun ini. Apakah ingin melengkapi kredensial terlebih dahulu?',
+        [
+          { text: 'Batal', style: 'cancel' },
+          {
+            text: 'Tetap Keluar',
+            style: 'destructive',
+            onPress: async () => {
+              await LocalDataRepository.clearActiveSession();
+              dispatch(clearSession());
+            },
+          },
+          {
+            text: 'Lengkapi Akun',
+            style: 'default',
+            onPress: () => setIsCompleteModalVisible(true),
+          },
+        ]
+      );
+    } else {
+      Alert.alert(
+        'Konfirmasi Keluar',
+        'Apakah kamu yakin ingin keluar dari akun ini?',
+        [
+          { text: 'Batal', style: 'cancel' },
+          {
+            text: 'Keluar',
+            style: 'destructive',
+            onPress: async () => {
+              await LocalDataRepository.clearActiveSession();
+              dispatch(clearSession());
+            },
+          },
+        ]
+      );
+    }
   };
 
   const expPercentage = Math.min(100, Math.round((user.currentExp / user.maxExp) * 100));
@@ -62,10 +111,21 @@ export const ProfileScreen: React.FC = () => {
       const notes = LocalDataRepository.loadNotes();
       const profile = LocalDataRepository.loadUserProfile();
 
+      // Zero Credential Leakage: Sanitize exported profile data
+      const safeProfile = {
+        name: profile?.name || user.name || 'Siswa',
+        school: profile?.school || user.school || '',
+        grade: profile?.grade || user.grade || '',
+        streakDays: profile?.streakDays || user.streakDays || 0,
+        currentExp: profile?.currentExp || user.currentExp || 0,
+        currentLevel: profile?.currentLevel || user.currentLevel || 1,
+        levelTitle: profile?.levelTitle || user.levelTitle || 'Pelajar Baru',
+      };
+
       const backupData = {
-        app: 'MyAsisstent',
+        app: 'MyAsisten',
         exportedAt: new Date().toISOString(),
-        profile,
+        profile: safeProfile,
         subjects,
         schedules,
         tasks: tasksList,
@@ -75,10 +135,10 @@ export const ProfileScreen: React.FC = () => {
 
       const jsonString = JSON.stringify(backupData, null, 2);
       await Share.share({
-        title: `Backup_MyAsisstent_${new Date().toISOString().split('T')[0]}.json`,
+        title: `Backup_MyAsisten_${new Date().toISOString().split('T')[0]}.json`,
         message: jsonString,
       });
-    } catch (err) {
+    } catch {
       Alert.alert('Gagal Mencadangkan', 'Terjadi kendala saat mengekspor data cadangan.');
     }
   };
@@ -101,6 +161,11 @@ export const ProfileScreen: React.FC = () => {
             <Settings size={18} color="#4A5670" />
           </TouchableOpacity>
         </View>
+
+        {/* Banner Lengkapi Akun (Migration / Needs Credentials) */}
+        {authUser?.needsCredentials && (
+          <SecureCredentialsBanner onPress={() => setIsCompleteModalVisible(true)} />
+        )}
 
         {/* 1. Main Mascot Stage Card (Exact Match Design Image 2) */}
         <View style={styles.mascotStageCard}>
@@ -269,7 +334,16 @@ export const ProfileScreen: React.FC = () => {
           </View>
         </View>
 
-        {/* 4. Section Pencadangan & Ekspor Data */}
+        {/* 4. Pengaturan Mode Offline & Input Manual */}
+        <OfflineModeCard />
+
+        {/* 5. Google Drive & Cloud AI Connection */}
+        <GoogleDriveConnectionCard />
+
+        {/* 6. AI Preferences & Timezone */}
+        <AiPreferencesCard />
+
+        {/* 6. Section Pencadangan & Ekspor Data */}
         <View style={styles.syncCard}>
           <View style={styles.syncHeaderRow}>
             <View style={styles.syncTitleLeft}>
@@ -305,6 +379,18 @@ export const ProfileScreen: React.FC = () => {
             </TouchableOpacity>
           </View>
         </View>
+
+        {/* 6. Logout Action */}
+        <TouchableOpacity
+          style={styles.logoutButton}
+          onPress={handleLogout}
+          activeOpacity={0.8}
+          accessibilityRole="button"
+          accessibilityLabel="Keluar dari akun"
+        >
+          <LogOut size={16} color="#DC2626" style={{ marginRight: 8 }} />
+          <Text style={styles.logoutButtonText}>Keluar Akun</Text>
+        </TouchableOpacity>
       </ScrollView>
 
       {/* Modal Edit Profil Pengguna */}
@@ -318,6 +404,25 @@ export const ProfileScreen: React.FC = () => {
         visible={isRestoreModalVisible}
         onClose={() => setIsRestoreModalVisible(false)}
       />
+
+      {/* Modal Lengkapi Kredensial Akun */}
+      {authUser && (
+        <CompleteCredentialsModal
+          visible={isCompleteModalVisible}
+          userId={authUser.id}
+          onSuccess={() => {
+            setIsCompleteModalVisible(false);
+            dispatch(updateNeedsCredentials(false));
+            Alert.alert(
+              'Kredensial Tersimpan',
+              'Akunmu sekarang terlindungi dengan email dan kata sandi baru.',
+              [{ text: 'OK', style: 'default' }]
+            );
+          }}
+          onDismiss={() => setIsCompleteModalVisible(false)}
+          canDismiss={true}
+        />
+      )}
     </View>
   );
 };
@@ -598,5 +703,22 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     color: '#2563EB',
+  },
+  logoutButton: {
+    height: 48,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderColor: '#FECACA',
+    backgroundColor: '#FEF2F2',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 16,
+    marginBottom: 8,
+  },
+  logoutButtonText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#DC2626',
   },
 });
