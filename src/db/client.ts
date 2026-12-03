@@ -1,7 +1,7 @@
 import * as SQLite from 'expo-sqlite';
-import { SecureStorageAdapter } from '../shared/utils/secureStorage';
-import { generateSessionToken, hashString } from '../shared/utils/cryptoUtils';
+import { CURRENT_SCHEMA_VERSION, runDatabaseMigrations } from './migrations';
 
+export { CURRENT_SCHEMA_VERSION, runDatabaseMigrations };
 export const DB_NAME = 'myasisten.db';
 export const LEGACY_DB_NAME = 'myasisstent.db';
 
@@ -21,12 +21,11 @@ export const getRawDb = (): SQLite.SQLiteDatabase => {
 export const getDb = getRawDb;
 
 /**
- * Initialize database tables and run migrations.
+ * Initialize database tables and run versioned migrations.
  */
 export const initDatabase = async () => {
   const db = getRawDb();
 
-  // Execute Table Creations
   db.execSync(`
     PRAGMA foreign_keys = ON;
 
@@ -50,6 +49,7 @@ export const initDatabase = async () => {
       day_of_week TEXT NOT NULL,
       start_time TEXT NOT NULL,
       end_time TEXT NOT NULL DEFAULT '09:00',
+      specific_date TEXT,
       version INTEGER NOT NULL DEFAULT 1,
       device_id TEXT NOT NULL DEFAULT '',
       updated_at TEXT NOT NULL DEFAULT '',
@@ -200,106 +200,50 @@ export const initDatabase = async () => {
     );
   `);
 
-  // Migration: Ensure last_active_date column exists if table was created previously
-  try {
-    db.execSync(`ALTER TABLE user_profile ADD COLUMN last_active_date TEXT NOT NULL DEFAULT '';`);
-  } catch {
-    // Column already exists, safe to ignore
-  }
+  const appliedVersion = runDatabaseMigrations(db);
 
-  // Migration v1.2: Add sync and soft-delete metadata columns to domain tables
-  const domainTables = ['subjects', 'schedules', 'tasks', 'subtasks', 'exams', 'notes', 'user_profile'];
-  for (const table of domainTables) {
-    try {
-      db.execSync(`ALTER TABLE ${table} ADD COLUMN version INTEGER NOT NULL DEFAULT 1;`);
-    } catch {}
-    try {
-      db.execSync(`ALTER TABLE ${table} ADD COLUMN device_id TEXT NOT NULL DEFAULT '';`);
-    } catch {}
-    try {
-      db.execSync(`ALTER TABLE ${table} ADD COLUMN updated_at TEXT NOT NULL DEFAULT '';`);
-    } catch {}
-    try {
-      db.execSync(`ALTER TABLE ${table} ADD COLUMN deleted_at TEXT;`);
-    } catch {}
-  }
-
-  // Migration v1.2: Add Google OAuth provider metadata to user_accounts
+  // Optional one-time migration from legacy typo DB filename (myasisstent.db -> myasisten.db)
   try {
-    db.execSync(`ALTER TABLE user_accounts ADD COLUMN auth_provider TEXT NOT NULL DEFAULT 'email';`);
-  } catch {}
-  try {
-    db.execSync(`ALTER TABLE user_accounts ADD COLUMN avatar_url TEXT NOT NULL DEFAULT '';`);
-  } catch {}
-
-  // Migration v1.3: Optional specific_date for one-off date schedules
-  try {
-    db.execSync(`ALTER TABLE schedules ADD COLUMN specific_date TEXT;`);
-  } catch {}
-
-  // Migration v2.0: Add username on user_profile & teacher on subjects (Aiko Dewdrop Edition)
-  try {
-    db.execSync(`ALTER TABLE user_profile ADD COLUMN username TEXT NOT NULL DEFAULT '';`);
-  } catch {}
-  try {
-    db.execSync(`ALTER TABLE subjects ADD COLUMN teacher TEXT NOT NULL DEFAULT '';`);
-  } catch {}
-
-  // Automatic Migration from Legacy DB name (myasisstent.db) if it exists
-  try {
-    const legacyCheck = db.getFirstSync<any>('SELECT COUNT(*) as count FROM user_profile;');
+    const legacyCheck = db.getFirstSync<{ count: number }>(
+      'SELECT COUNT(*) as count FROM user_profile;'
+    );
     if (!legacyCheck || legacyCheck.count === 0) {
-      // Check if legacy database has data to copy over
-      db.execSync(`
-        ATTACH DATABASE '${LEGACY_DB_NAME}' AS old_db;
-        INSERT OR IGNORE INTO user_profile SELECT id, name, school, grade, current_level, level_title, current_exp, max_exp, streak_days, '', has_completed_onboarding FROM old_db.user_profile;
-        INSERT OR IGNORE INTO subjects SELECT * FROM old_db.subjects;
-        INSERT OR IGNORE INTO schedules SELECT * FROM old_db.schedules;
-        INSERT OR IGNORE INTO tasks SELECT * FROM old_db.tasks;
-        INSERT OR IGNORE INTO subtasks SELECT * FROM old_db.subtasks;
-        INSERT OR IGNORE INTO exams SELECT * FROM old_db.exams;
-        INSERT OR IGNORE INTO notes SELECT * FROM old_db.notes;
-        DETACH DATABASE old_db;
-      `);
-      console.log('[SQLite] Successfully migrated legacy data from myasisstent.db to myasisten.db');
-    }
-  } catch {
-    // Legacy database didn't exist or already migrated
-  }
-
-  // Automatic Migration for Onboarding Users to user_accounts (needs_credentials = 1)
-  try {
-    const profileRow = db.getFirstSync<any>(
-      'SELECT * FROM user_profile WHERE id = 1 AND has_completed_onboarding = 1;'
-    );
-    const accountCheck = db.getFirstSync<any>(
-      'SELECT COUNT(*) as count FROM user_accounts;'
-    );
-    if (profileRow && (!accountCheck || accountCheck.count === 0)) {
-      const nowIso = new Date().toISOString();
-      const localEmail = `local_user_${Date.now()}@myasisten.local`;
-      db.runSync(
-        `INSERT INTO user_accounts (name, email, password_hash, salt, needs_credentials, created_at, last_login)
-         VALUES (?, ?, '', '', 1, ?, ?);`,
-        [profileRow.name || 'Siswa', localEmail, nowIso, nowIso]
-      );
-      const newAcc = db.getFirstSync<any>(
-        'SELECT id FROM user_accounts WHERE needs_credentials = 1 ORDER BY id DESC LIMIT 1;'
-      );
-      if (newAcc) {
-        const rawToken = generateSessionToken();
-        const tokenHash = await hashString(rawToken);
-        await SecureStorageAdapter.setItem('auth_session_token', rawToken);
-        db.runSync(
-          `INSERT OR REPLACE INTO active_sessions (id, user_id, token_hash, logged_in_at)
-           VALUES (1, ?, ?, ?);`,
-          [newAcc.id, tokenHash, nowIso]
+      db.execSync(`ATTACH DATABASE '${LEGACY_DB_NAME}' AS old_db;`);
+      try {
+        const oldTable = db.getFirstSync<{ name: string }>(
+          "SELECT name FROM old_db.sqlite_master WHERE type='table' AND name='user_profile';"
         );
+        if (oldTable) {
+          db.execSync(`
+            INSERT OR IGNORE INTO user_profile (
+              id, name, school, grade, current_level, level_title, current_exp, max_exp, streak_days, last_active_date, has_completed_onboarding
+            )
+            SELECT id, name, school, grade, current_level, level_title, current_exp, max_exp, streak_days, '', has_completed_onboarding
+            FROM old_db.user_profile;
+            INSERT OR IGNORE INTO subjects (id, name, room, color, bg_color, initial)
+            SELECT id, name, room, color, bg_color, initial FROM old_db.subjects;
+            INSERT OR IGNORE INTO schedules (id, subject_id, day_of_week, start_time, end_time)
+            SELECT id, subject_id, day_of_week, start_time, end_time FROM old_db.schedules;
+            INSERT OR IGNORE INTO tasks (id, subject_id, title, deadline_date, priority, is_completed, created_at)
+            SELECT id, subject_id, title, deadline_date, priority, is_completed, created_at FROM old_db.tasks;
+            INSERT OR IGNORE INTO subtasks (id, task_id, title, is_completed, order_idx)
+            SELECT id, task_id, title, is_completed, order_idx FROM old_db.subtasks;
+            INSERT OR IGNORE INTO exams (id, subject_id, title, exam_date)
+            SELECT id, subject_id, title, exam_date FROM old_db.exams;
+            INSERT OR IGNORE INTO notes (id, subject_id, date, content, created_at)
+            SELECT id, subject_id, date, content, created_at FROM old_db.notes;
+          `);
+          console.log('[SQLite] Migrated legacy data from myasisstent.db to myasisten.db');
+        }
+      } finally {
+        db.execSync('DETACH DATABASE old_db;');
       }
     }
   } catch (err) {
-    console.warn('[SQLite] Auth migration check warning:', err);
+    console.warn('[SQLite] Skipped legacy myasisstent.db import:', err);
   }
 
-  console.log(`[SQLite] Local database initialized successfully: ${DB_NAME}`);
+  console.log(
+    `[SQLite] Local database initialized successfully: ${DB_NAME} (schema v${appliedVersion})`
+  );
 };
