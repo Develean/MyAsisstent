@@ -15,7 +15,54 @@ export interface AiGatewayResult {
   usedLocalFallback?: boolean;
 }
 
+const AI_GATEWAY_TIMEOUT_MS = 15_000;
+const DAY_START_MIN = 6 * 60; // 06:00 (respects quiet hours 22:00-06:00)
+const DAY_END_MIN = 22 * 60;  // 22:00 (hard upper clamp, never exceeds 23:59)
+const MAX_CLOCK_MIN = 23 * 60 + 59;
+
 let lastAnalyzedHash: string | null = null;
+
+const formatClampedHourMin = (minutes: number): string => {
+  const clamped = Math.max(0, Math.min(MAX_CLOCK_MIN, Math.round(minutes)));
+  const h = Math.floor(clamped / 60);
+  const min = clamped % 60;
+  return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
+};
+
+const findSafeSlotWindow = (
+  daySlots: ScheduleSlot[],
+  excludeId: number,
+  preferredStartMin: number,
+  durationMin: number
+): { startMin: number; endMin: number } | null => {
+  const safeDuration = Math.max(30, Math.min(durationMin, DAY_END_MIN - DAY_START_MIN));
+  const occupied = daySlots
+    .filter((s) => s.id !== excludeId)
+    .map((s) => ({
+      start: timeToMinutes(s.startTime),
+      end: timeToMinutes(s.endTime),
+    }));
+
+  const isFree = (start: number, end: number): boolean => {
+    if (start < DAY_START_MIN || end > DAY_END_MIN || end <= start) return false;
+    return !occupied.some((o) => start < o.end && end > o.start);
+  };
+
+  // 1. Prefer placing right after the anchor slot if within 06:00-22:00 and non-overlapping
+  const clampedPreferred = Math.max(DAY_START_MIN, preferredStartMin);
+  if (isFree(clampedPreferred, clampedPreferred + safeDuration)) {
+    return { startMin: clampedPreferred, endMin: clampedPreferred + safeDuration };
+  }
+
+  // 2. Otherwise scan daytime slots in 15-minute increments for the earliest non-overlapping window
+  for (let start = DAY_START_MIN; start + safeDuration <= DAY_END_MIN; start += 15) {
+    if (isFree(start, start + safeDuration)) {
+      return { startMin: start, endMin: start + safeDuration };
+    }
+  }
+
+  return null;
+};
 
 export class AiGatewayClient {
   /**
@@ -42,6 +89,7 @@ export class AiGatewayClient {
 
   /**
    * Local rule-based heuristic fallback when Cloud AI is rate-limited (429/503) or offline.
+   * Strictly clamps all proposed times within valid 06:00-22:00 daytime hours (never >= 24:00).
    */
   static resolveWithLocalHeuristic(
     slots: ScheduleSlot[],
@@ -49,39 +97,46 @@ export class AiGatewayClient {
     conflicts: any[]
   ): AiScheduleProposal {
     const operations: any[] = [];
+    const workingSlots = slots.map((s) => ({ ...s }));
 
     for (const conflict of conflicts) {
       if (conflict.type === 'OVERLAP' && conflict.involvedIds?.length >= 2) {
-        const slotA = slots.find((s) => s.id === conflict.involvedIds[0]);
-        const slotB = slots.find((s) => s.id === conflict.involvedIds[1]);
+        const slotA = workingSlots.find((s) => s.id === conflict.involvedIds[0]);
+        const slotB = workingSlots.find((s) => s.id === conflict.involvedIds[1]);
 
-        // If slotA is an exam, move slotB; otherwise move slotB after slotA
+        // Exams are immutable: if slotA is an exam, move slotB; if slotB is an exam, move slotA
         const movableSlot = slotA?.isExam ? slotB : slotB?.isExam ? slotA : slotB;
         const anchorSlot = movableSlot === slotA ? slotB : slotA;
 
-        if (movableSlot && anchorSlot) {
+        if (movableSlot && anchorSlot && !movableSlot.isExam) {
           const anchorEndMin = timeToMinutes(anchorSlot.endTime);
-          const durationMin = timeToMinutes(movableSlot.endTime) - timeToMinutes(movableSlot.startTime);
+          const rawDuration = timeToMinutes(movableSlot.endTime) - timeToMinutes(movableSlot.startTime);
+          const durationMin = Math.max(rawDuration > 0 ? rawDuration : 60, 30);
 
-          const newStartMin = anchorEndMin + 15; // 15-minute transition gap
-          const newEndMin = newStartMin + Math.max(durationMin, 30);
+          const sameDaySlots = workingSlots.filter((s) => s.dayOfWeek === movableSlot.dayOfWeek);
+          const window = findSafeSlotWindow(sameDaySlots, movableSlot.id, anchorEndMin + 15, durationMin);
 
-          const formatHourMin = (m: number) => {
-            const h = Math.floor(m / 60);
-            const min = m % 60;
-            return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
-          };
+          if (window) {
+            const newStartTime = formatClampedHourMin(window.startMin);
+            const newEndTime = formatClampedHourMin(window.endMin);
+            const prevStart = movableSlot.startTime;
+            const prevEnd = movableSlot.endTime;
 
-          operations.push({
-            action: 'ADJUST_SCHEDULE',
-            entityType: 'schedules',
-            entityId: movableSlot.id,
-            previousValues: { startTime: movableSlot.startTime, endTime: movableSlot.endTime },
-            newValues: {
-              startTime: formatHourMin(newStartMin),
-              endTime: formatHourMin(newEndMin),
-            },
-          });
+            // Update working state so subsequent conflicts account for this shift
+            movableSlot.startTime = newStartTime;
+            movableSlot.endTime = newEndTime;
+
+            operations.push({
+              action: 'ADJUST_SCHEDULE',
+              entityType: 'schedules',
+              entityId: movableSlot.id,
+              previousValues: { startTime: prevStart, endTime: prevEnd },
+              newValues: {
+                startTime: newStartTime,
+                endTime: newEndTime,
+              },
+            });
+          }
         }
       }
     }
@@ -94,7 +149,8 @@ export class AiGatewayClient {
   }
 
   /**
-   * Optimizes student schedule via Supabase Edge Function (Gemini 3.6 Flash) with local fallback.
+   * Optimizes student schedule via Supabase Edge Function with PII sanitization,
+   * token desanitization, fetch timeout, session guard, and local heuristic fallback.
    */
   static async optimizeSchedule(
     slots: ScheduleSlot[],
@@ -113,51 +169,75 @@ export class AiGatewayClient {
       return { skipped: true, reason: 'Snapshot tidak berubah dari analisis sebelumnya.' };
     }
 
-    // 3. Prepare PII-sanitized payload
-    const { payload: sanitizedPayload } = PiiSanitizer.sanitize(slots, tasks);
+    const runLocalFallback = (failReason: string): AiGatewayResult => {
+      const localProposal = this.resolveWithLocalHeuristic(slots, tasks, conflicts);
+      if (localProposal.operations.length === 0) {
+        return { skipped: true, reason: failReason };
+      }
+      const sim = ProposalSimulator.simulate(slots, tasks, localProposal, dateToDayMap);
+      if (sim.isValid) {
+        lastAnalyzedHash = currentHash;
+        return { skipped: false, proposal: localProposal, usedLocalFallback: true };
+      }
+      return { skipped: true, reason: failReason };
+    };
+
+    // 3. Prepare PII-sanitized payload & preserve bidirectional mapping for response restoration
+    const { payload: sanitizedPayload, mapping } = PiiSanitizer.sanitize(slots, tasks);
 
     try {
       const baseUrl = (process.env.EXPO_PUBLIC_SUPABASE_URL || SUPABASE_URL || '').trim().replace(/\/+$/, '');
       if (!isSupabaseConfigured || !baseUrl) {
-        const localProposal = this.resolveWithLocalHeuristic(slots, tasks, conflicts);
-        const sim = ProposalSimulator.simulate(slots, tasks, localProposal, dateToDayMap);
-        if (sim.isValid) {
-          lastAnalyzedHash = currentHash;
-          return { skipped: false, proposal: localProposal, usedLocalFallback: true };
-        }
-        return { skipped: true, reason: 'Supabase belum dikonfigurasi dan heuristik lokal tidak dapat menyelesaikan konflik.' };
+        return runLocalFallback(
+          'Supabase belum dikonfigurasi dan heuristik lokal tidak dapat menyelesaikan konflik.'
+        );
       }
 
       const { data: sessionData } = await supabase.auth.getSession();
-      const jwtToken = sessionData?.session?.access_token;
+      const jwtToken = sessionData?.session?.access_token?.trim();
+      if (!jwtToken) {
+        // Never send an empty "Bearer " header to the Edge Function
+        return runLocalFallback(
+          'Sesi cloud belum aktif dan heuristik lokal tidak dapat menyelesaikan konflik.'
+        );
+      }
 
       const functionUrl = `${baseUrl}/functions/v1/schedule-assistant`;
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), AI_GATEWAY_TIMEOUT_MS);
 
-      const response = await fetch(functionUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${jwtToken || ''}`,
-        },
-        body: JSON.stringify({
-          sanitizedPayload,
-          conflicts,
-        }),
-      });
+      let response: Response;
+      try {
+        response = await fetch(functionUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${jwtToken}`,
+          },
+          body: JSON.stringify({
+            sanitizedPayload,
+            conflicts,
+          }),
+          signal: controller.signal,
+        });
+      } finally {
+        clearTimeout(timeoutId);
+      }
 
       if (!response.ok) {
-        // Fallback to local heuristic on 429, 503, or cloud error
-        const localProposal = this.resolveWithLocalHeuristic(slots, tasks, conflicts);
-        const sim = ProposalSimulator.simulate(slots, tasks, localProposal, dateToDayMap);
-        if (sim.isValid) {
-          lastAnalyzedHash = currentHash;
-          return { skipped: false, proposal: localProposal, usedLocalFallback: true };
-        }
-        return { skipped: true, reason: 'Local heuristic fallback did not resolve conflicts safely.' };
+        return runLocalFallback('Local heuristic fallback did not resolve conflicts safely.');
       }
 
       const resData = await response.json();
-      const proposal: AiScheduleProposal = resData.proposal;
+      if (!resData?.proposal || !Array.isArray(resData.proposal.operations)) {
+        return runLocalFallback('Format proposal AI tidak valid dan fallback lokal gagal.');
+      }
+
+      // Restore original subject/task names from PII mapping before presenting to user
+      const proposal: AiScheduleProposal = PiiSanitizer.desanitizeProposal(
+        resData.proposal,
+        mapping
+      );
 
       // 4. Validate through in-memory simulation before returning
       const sim = ProposalSimulator.simulate(slots, tasks, proposal, dateToDayMap);
@@ -175,15 +255,7 @@ export class AiGatewayClient {
         usedLocalFallback: false,
       };
     } catch {
-      // Offline or network error: fallback to local rule-based heuristic
-      const localProposal = this.resolveWithLocalHeuristic(slots, tasks, conflicts);
-      const sim = ProposalSimulator.simulate(slots, tasks, localProposal, dateToDayMap);
-      if (sim.isValid) {
-        lastAnalyzedHash = currentHash;
-        return { skipped: false, proposal: localProposal, usedLocalFallback: true };
-      }
-      return { skipped: true, reason: 'Network unreachable and local heuristic cannot resolve.' };
+      return runLocalFallback('Network unreachable and local heuristic cannot resolve.');
     }
   }
 }
-

@@ -29,6 +29,33 @@ describe('PiiSanitizer', () => {
     expect(sanitized.payload.slots[0].endTime).toBe('10:00');
   });
 
+  it('assigns unique collision-free tokens when there are more than 5 distinct subjects or tasks', () => {
+    const rawSlots: ScheduleSlot[] = Array.from({ length: 12 }, (_, i) => ({
+      id: i + 1,
+      dayOfWeek: 'Senin',
+      startTime: '07:00',
+      endTime: '08:00',
+      subjectName: `Mata Pelajaran ${i + 1}`,
+    }));
+    const rawTasks: TaskDeadline[] = Array.from({ length: 8 }, (_, i) => ({
+      id: 100 + i,
+      title: `Tugas Khusus ${i + 1}`,
+      deadlineDate: '2026-12-10',
+      priority: 'normal',
+      isCompleted: false,
+    }));
+
+    const { payload, mapping } = PiiSanitizer.sanitize(rawSlots, rawTasks);
+    const slotTokens = new Set(payload.slots.map((s) => s.categoryToken));
+    const taskTokens = new Set(payload.tasks.map((t) => t.categoryToken));
+
+    expect(slotTokens.size).toBe(12);
+    expect(taskTokens.size).toBe(8);
+    expect(PiiSanitizer.desanitizeText('Geser SUBJECT_10 dan SUBJECT_1 serta TASK_8', mapping)).toBe(
+      'Geser Mata Pelajaran 10 dan Mata Pelajaran 1 serta Tugas Khusus 8'
+    );
+  });
+
   it('restores original entity references upon desanitizing', () => {
     const rawSlots: ScheduleSlot[] = [
       { id: 1, dayOfWeek: 'Senin', startTime: '08:00', endTime: '10:00', subjectName: 'Fisika Pak Budi' },
@@ -39,4 +66,3 @@ describe('PiiSanitizer', () => {
     expect(restoredTitle).toBe('Fisika Pak Budi');
   });
 });
-
