@@ -1,0 +1,242 @@
+import { describe, expect, it } from 'bun:test';
+import {
+  WATER_BODY_MORPHS,
+  WaterMorphKey,
+  buildLiquidDropletPath,
+  getWaterOpticsPalette,
+} from '../assets/waterBodyMorphs';
+import {
+  AIKO_EXPRESSION_PRESETS,
+  BROW_PATHS,
+  MOUTH_VECTORS,
+  resolveAikoExpressionPreset,
+  selectLipSyncMouth,
+} from '../assets/aikoFacialAssets';
+import { computeWaterFxParticles } from '../assets/aikoFxAssets';
+import {
+  AikoRigStateId,
+  PARAMETRIC_POSES,
+  approachParametricValues,
+  buildParametricBrows,
+  buildParametricDropletPath,
+  buildParametricMouth,
+  cloneParametricValues,
+  computeContinuousLipSync,
+  resolveParametricStateId,
+} from '../assets/aikoParametricRig';
+import {
+  AIKO_ACTION_CLIPS,
+  AikoActionClipId,
+  sampleActionClip,
+} from '../assets/aikoActionClips';
+import {
+  buildOrganicPuddlePath,
+  computeWaterSplashFrame,
+  sampleRhythmicHopCycle,
+  SPLASH_FLOOR_Y,
+} from '../assets/waterSplashAssets';
+
+describe('Water-Droplet Aiko Modular Animation Assets', () => {
+  it('provides 8 watertight 6-segment liquid body morph silhouettes', () => {
+    const keys = Object.keys(WATER_BODY_MORPHS) as WaterMorphKey[];
+    expect(keys.length).toBe(8);
+
+    for (const key of keys) {
+      const pts = WATER_BODY_MORPHS[key];
+      expect(pts.length).toBe(38);
+      expect(pts[pts.length - 2]).toBe(pts[0]);
+      expect(pts[pts.length - 1]).toBe(pts[1]);
+    }
+  });
+
+  it('blends morph keyframes continuously with ripples and squish into valid SVG paths', () => {
+    const d1 = buildLiquidDropletPath({
+      primary: 'neutral',
+      secondary: 'stretch',
+      blend: 0.5,
+      ripplePhase: 1.2,
+      rippleAmp: 1.8,
+      squish: 0.25,
+    });
+    expect(d1.startsWith('M')).toBe(true);
+    expect(d1.endsWith('Z')).toBe(true);
+    expect(d1.includes('NaN')).toBe(false);
+    expect((d1.match(/C/g) || []).length).toBe(6);
+  });
+
+  it('calibrates translucent water optics distinctly for light vs dark surfaces', () => {
+    const light = getWaterOpticsPalette(false);
+    const dark = getWaterOpticsPalette(true);
+    expect(dark.coreOpacity).toBeLessThan(light.coreOpacity);
+    expect(dark.shadowColor).toBe('#38BDF8');
+    expect(light.shadowColor).toBe('#2474EB');
+  });
+
+  it('resolves all 16 expression presets, brows, mouths, and lip-sync thresholds accurately', () => {
+    expect(Object.keys(AIKO_EXPRESSION_PRESETS).length).toBe(16);
+
+    for (const preset of Object.values(AIKO_EXPRESSION_PRESETS)) {
+      expect(WATER_BODY_MORPHS[preset.bodyMorph]).toBeDefined();
+      expect(WATER_BODY_MORPHS[preset.secondaryMorph]).toBeDefined();
+      expect(BROW_PATHS[preset.brows]).toBeDefined();
+      expect(MOUTH_VECTORS[preset.mouth]).toBeDefined();
+    }
+
+    expect(resolveAikoExpressionPreset({ isListening: true }).id).toBe('listening');
+    expect(resolveAikoExpressionPreset({ isThinking: true }).id).toBe('catatan');
+    expect(resolveAikoExpressionPreset({ isSpeaking: true }).id).toBe('speaking');
+    expect(resolveAikoExpressionPreset({ mood: 'love' }).id).toBe('love');
+    expect(resolveAikoExpressionPreset({ mood: 'dizzy' }).id).toBe('dizzy');
+    expect(resolveAikoExpressionPreset({ pose: 'merayakan' }).id).toBe('merayakan');
+
+    expect(selectLipSyncMouth(0.05)).toBe('gentleSmile');
+    expect(selectLipSyncMouth(0.3)).toBe('talkLow');
+    expect(selectLipSyncMouth(0.6)).toBe('talkMid');
+    expect(selectLipSyncMouth(0.95)).toBe('talkHigh');
+  });
+
+  it('generates deterministic water-world FX particles and hop splash bursts for all 11 FX packs', () => {
+    const uniquePacks = Array.from(
+      new Set(Object.values(AIKO_EXPRESSION_PRESETS).map((p) => p.fx))
+    );
+    expect(uniquePacks.length).toBe(11);
+
+    for (const pack of uniquePacks) {
+      const particles = computeWaterFxParticles(pack, 1.35, 0);
+      expect(particles.length).toBeGreaterThan(0);
+      for (const pt of particles) {
+        expect(Number.isFinite(pt.cx)).toBe(true);
+        expect(Number.isFinite(pt.cy)).toBe(true);
+        expect(Number.isFinite(pt.r)).toBe(true);
+      }
+    }
+
+    const withBurst = computeWaterFxParticles('idleRipples', 1.0, 0.8);
+    const dropBurstCount = withBurst.filter((p) => p.kind === 'drop').length;
+    expect(dropBurstCount).toBe(6);
+  });
+
+  it('continuously spring-interpolates all 16 parametric rig states with zero snapping', () => {
+    const stateIds = Object.keys(PARAMETRIC_POSES) as AikoRigStateId[];
+    expect(stateIds.length).toBe(16);
+
+    const live = cloneParametricValues(PARAMETRIC_POSES.senang);
+    const target = PARAMETRIC_POSES.tidur;
+
+    // Halfway step smoothly moves toward target without jumping straight to 100%
+    approachParametricValues(live, target, 0.05, 10);
+    expect(live.upperLid).toBeGreaterThan(0.1);
+    expect(live.upperLid).toBeLessThan(0.9);
+    expect(live.bodyScaleX).toBeGreaterThan(1.0);
+    expect(live.bodyScaleX).toBeLessThan(target.bodyScaleX);
+
+    // After 60 frames (~1 second), converges cleanly within 0.01
+    for (let i = 0; i < 60; i++) {
+      approachParametricValues(live, target, 1 / 60, 10.5);
+    }
+    expect(Math.abs(live.upperLid - target.upperLid)).toBeLessThan(0.01);
+    expect(Math.abs(live.bodyScaleX - target.bodyScaleX)).toBeLessThan(0.01);
+
+    // Parametric droplet contour with crown-tip whip & drag pull produces clean closed SVG path
+    const path = buildParametricDropletPath({
+      bodyScaleX: live.bodyScaleX,
+      bodyScaleY: live.bodyScaleY,
+      bottomSpread: live.bottomSpread,
+      crownShiftX: live.crownShiftX,
+      crownLiftY: live.crownLiftY,
+      crownLagX: -8.5,
+      crownLagY: 6.2,
+      ripplePhase: 1.5,
+      rippleAmp: 1.8,
+      squish: 0.2,
+      dragX: 12,
+      dragY: -6,
+    });
+    expect(path.startsWith('M')).toBe(true);
+    expect(path.endsWith('Z')).toBe(true);
+    expect(path.includes('NaN')).toBe(false);
+
+    const brows = buildParametricBrows(live);
+    expect(brows.left.startsWith('M')).toBe(true);
+    expect(brows.right.startsWith('M')).toBe(true);
+
+    const mouth = buildParametricMouth({
+      mouthWidth: 1.1,
+      mouthSmile: 0.9,
+      mouthOpen: 0.7,
+      mouthYOffset: 0,
+    });
+    expect(mouth.fillOpacity).toBeGreaterThan(0.9);
+    expect(mouth.fillPath.includes('NaN')).toBe(false);
+
+    const lip = computeContinuousLipSync(1.23);
+    expect(lip.openDelta).toBeGreaterThanOrEqual(0);
+    expect(lip.openDelta).toBeLessThanOrEqual(1);
+    expect(resolveParametricStateId({ isSpeaking: true })).toBe('speaking');
+  });
+
+  it('samples all 6 choreographed multi-beat Disney-12-Principles action clips smoothly', () => {
+    const clipIds = Object.keys(AIKO_ACTION_CLIPS) as AikoActionClipId[];
+    expect(clipIds.length).toBe(6);
+
+    for (const id of clipIds) {
+      const def = AIKO_ACTION_CLIPS[id];
+      const start = sampleActionClip(id, 0.05);
+      const mid = sampleActionClip(id, def.durationSec * 0.4);
+      const end = sampleActionClip(id, def.durationSec + 0.01);
+
+      expect(start.finished).toBe(false);
+      expect(mid.finished).toBe(false);
+      expect(end.finished).toBe(true);
+      expect(Number.isFinite(mid.sample.y)).toBe(true);
+      expect(Number.isFinite(mid.sample.squish)).toBe(true);
+      expect(Number.isFinite(mid.sample.crownWhipX)).toBe(true);
+    }
+
+    // Verify jumpSplash has true anticipation crouch (+y, +squish) followed by upward leap (-y)
+    const anticipation = sampleActionClip('jumpSplash', 0.12);
+    const airborne = sampleActionClip('jumpSplash', 0.36);
+    expect(anticipation.sample.y).toBeGreaterThan(0);
+    expect(anticipation.sample.squish).toBeGreaterThan(0);
+    expect(airborne.sample.y).toBeLessThan(-10);
+  });
+
+  it('computes 4-layer landing splash, organic puddle (bercak air), ballistic teardrops & semangat hop landings', () => {
+    const idleSplash = computeWaterSplashFrame(-1);
+    expect(idleSplash.active).toBe(false);
+    expect(idleSplash.puddleOpacity).toBe(0);
+
+    const earlySplash = computeWaterSplashFrame(0.14, 1.1);
+    expect(earlySplash.active).toBe(true);
+    expect(earlySplash.puddlePath.startsWith('M')).toBe(true);
+    expect(earlySplash.puddlePath.endsWith('Z')).toBe(true);
+    expect(earlySplash.puddleOpacity).toBeGreaterThan(0.4);
+    expect(earlySplash.crownOpacity).toBeGreaterThan(0.5);
+    expect(earlySplash.drops.length).toBe(8);
+    expect(earlySplash.ripples.length).toBe(2);
+    expect(earlySplash.specks.length).toBe(4);
+
+    // Ballistic teardrop launches upward above floor on early impact
+    const flyingDrops = earlySplash.drops.filter((d) => d.opacity > 0.2 && d.y < SPLASH_FLOOR_Y - 12);
+    expect(flyingDrops.length).toBeGreaterThanOrEqual(4);
+
+    // Later phase: settled surface bercak specks appear on the floor
+    const lateSplash = computeWaterSplashFrame(0.35, 1.1);
+    const visibleSpecks = lateSplash.specks.filter((s) => s.opacity > 0.3);
+    expect(visibleSpecks.length).toBe(4);
+
+    // Puddle path stays finite and valid
+    const puddle = buildOrganicPuddlePath(120, SPLASH_FLOOR_Y, 55, 11, 1.2);
+    expect(puddle.includes('NaN')).toBe(false);
+
+    // Semangat & Merayakan run rhythmic hop -> impact splash cycles; calm states return null
+    expect(sampleRhythmicHopCycle('senang', 0.5)).toBeNull();
+    const semangatJump = sampleRhythmicHopCycle('semangat', 0.52); // mid-air
+    const semangatLand = sampleRhythmicHopCycle('semangat', 0.92); // just landed!
+    expect(semangatJump).not.toBeNull();
+    expect(semangatJump!.y).toBeLessThan(-15);
+    expect(semangatLand).not.toBeNull();
+    expect(semangatLand!.splashAgeSec).toBeGreaterThanOrEqual(0);
+    expect(semangatLand!.splashAgeSec).toBeLessThan(0.3);
+  });
+});
