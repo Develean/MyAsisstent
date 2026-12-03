@@ -18,9 +18,12 @@ mock.module('expo-crypto', () => ({
 
 // Import after mock
 const {
+  PBKDF2_PREFIX,
   generateSalt,
   generateSessionToken,
   hashPasswordWithSalt,
+  verifyPasswordWithSalt,
+  isLegacyPasswordHash,
   hashString,
   timingSafeEqual,
 } = await import('../cryptoUtils');
@@ -42,28 +45,42 @@ describe('cryptoUtils', () => {
     expect(token1).not.toBe(token2);
   });
 
-  it('hashes password with salt deterministically', async () => {
+  it('hashes password with PBKDF2-HMAC-SHA256 deterministically and verifies cleanly', async () => {
     const salt = 'a1b2c3d4e5f60718293a4b5c6d7e8f90';
     const pass = 'Siswa1234!';
-    const hash1 = await hashPasswordWithSalt(pass, salt);
-    const hash2 = await hashPasswordWithSalt(pass, salt);
+    const hash1 = await hashPasswordWithSalt(pass, salt, 10_000);
+    const hash2 = await hashPasswordWithSalt(pass, salt, 10_000);
     expect(hash1).toBe(hash2);
-    expect(hash1.length).toBe(64); // SHA-256 hex length
+    expect(hash1.startsWith(`${PBKDF2_PREFIX}10000$`)).toBe(true);
+    expect(isLegacyPasswordHash(hash1)).toBe(false);
+
+    expect(await verifyPasswordWithSalt(pass, salt, hash1)).toBe(true);
+    expect(await verifyPasswordWithSalt('WrongPass!', salt, hash1)).toBe(false);
+  });
+
+  it('supports backward-compatible verification of legacy SHA-256 hashes and flags them for upgrade', async () => {
+    const salt = 'legacy_salt_1234567890abcdef1234';
+    const pass = 'LegacyPass99!';
+    const legacyHash = await hashString(salt + pass);
+
+    expect(isLegacyPasswordHash(legacyHash)).toBe(true);
+    expect(await verifyPasswordWithSalt(pass, salt, legacyHash)).toBe(true);
+    expect(await verifyPasswordWithSalt('OtherPass99!', salt, legacyHash)).toBe(false);
   });
 
   it('produces different hashes for different salts with same password', async () => {
     const saltA = generateSalt();
     const saltB = generateSalt();
     const pass = 'Siswa1234!';
-    const hashA = await hashPasswordWithSalt(pass, saltA);
-    const hashB = await hashPasswordWithSalt(pass, saltB);
+    const hashA = await hashPasswordWithSalt(pass, saltA, 10_000);
+    const hashB = await hashPasswordWithSalt(pass, saltB, 10_000);
     expect(hashA).not.toBe(hashB);
   });
 
   it('preserves leading and trailing whitespace in password (no trim)', async () => {
     const salt = generateSalt();
-    const hashWithSpace = await hashPasswordWithSalt(' rahasia 123 ', salt);
-    const hashTrimmed = await hashPasswordWithSalt('rahasia 123', salt);
+    const hashWithSpace = await hashPasswordWithSalt(' rahasia 123 ', salt, 10_000);
+    const hashTrimmed = await hashPasswordWithSalt('rahasia 123', salt, 10_000);
     expect(hashWithSpace).not.toBe(hashTrimmed);
   });
 

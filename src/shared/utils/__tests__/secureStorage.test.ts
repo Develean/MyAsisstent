@@ -1,31 +1,35 @@
-import { describe, it, expect, beforeEach, mock } from 'bun:test';
-
-const storeMap = new Map<string, string>();
-mock.module('expo-secure-store', () => ({
-  isAvailableAsync: async () => true,
-  setItemAsync: async (key: string, value: string) => {
-    if (value.length > 2048) {
-      throw new Error('Value exceeds Android SecureStore 2048-byte limit');
-    }
-    storeMap.set(key, value);
-  },
-  getItemAsync: async (key: string) => storeMap.get(key) ?? null,
-  deleteItemAsync: async (key: string) => {
-    storeMap.delete(key);
-  },
-}));
-
-const { SecureStorageAdapter } = await import('../secureStorage');
+import { describe, it, expect, beforeEach } from 'bun:test';
+import { createSecureStorageAdapter } from '../secureStorage';
 
 describe('SecureStorageAdapter (Chunked & Cross-Platform)', () => {
-  beforeEach(() => {
-    storeMap.clear();
+  const storeMap = new Map<string, string>();
+  const nativeAdapter = createSecureStorageAdapter({
+    isAvailableAsync: async () => true,
+    setItemAsync: async (key: string, value: string) => {
+      if (value.length > 2048) {
+        throw new Error('Value exceeds Android SecureStore 2048-byte limit');
+      }
+      storeMap.set(key, value);
+    },
+    getItemAsync: async (key: string) => storeMap.get(key) ?? null,
+    deleteItemAsync: async (key: string) => {
+      storeMap.delete(key);
+    },
   });
 
-  it('stores and retrieves small values directly without chunking', async () => {
-    await SecureStorageAdapter.setItem('short_key', 'hello_token');
+  const webAdapter = createSecureStorageAdapter({
+    isAvailableAsync: async () => false,
+  });
+
+  beforeEach(() => {
+    storeMap.clear();
+    webAdapter.clearWebMemoryStore();
+  });
+
+  it('stores and retrieves small values directly without chunking on native', async () => {
+    await nativeAdapter.setItem('short_key', 'hello_token');
     expect(storeMap.get('short_key')).toBe('hello_token');
-    expect(await SecureStorageAdapter.getItem('short_key')).toBe('hello_token');
+    expect(await nativeAdapter.getItem('short_key')).toBe('hello_token');
   });
 
   it('automatically chunks payloads larger than 1800 bytes so Android 2048-byte limit never fails', async () => {
@@ -36,26 +40,51 @@ describe('SecureStorageAdapter (Chunked & Cross-Platform)', () => {
     });
     expect(bigSessionJson.length).toBeGreaterThan(4000);
 
-    await SecureStorageAdapter.setItem('sb_session', bigSessionJson);
+    await nativeAdapter.setItem('sb_session', bigSessionJson);
     expect(storeMap.get('sb_session__chunks')).toBe('3');
     expect(storeMap.has('sb_session')).toBe(false);
 
-    const restored = await SecureStorageAdapter.getItem('sb_session');
+    const restored = await nativeAdapter.getItem('sb_session');
     expect(restored).toBe(bigSessionJson);
 
-    await SecureStorageAdapter.removeItem('sb_session');
+    await nativeAdapter.removeItem('sb_session');
     expect(storeMap.size).toBe(0);
-    expect(await SecureStorageAdapter.getItem('sb_session')).toBeNull();
+    expect(await nativeAdapter.getItem('sb_session')).toBeNull();
   });
 
   it('cleans up old chunk keys when overwriting a large value with a short one', async () => {
-    await SecureStorageAdapter.setItem('k', 'X'.repeat(3800));
+    await nativeAdapter.setItem('k', 'X'.repeat(3800));
     expect(storeMap.get('k__chunks')).toBe('3');
 
-    await SecureStorageAdapter.setItem('k', 'short');
+    await nativeAdapter.setItem('k', 'short');
     expect(storeMap.has('k__chunks')).toBe(false);
     expect(storeMap.has('k__chunk_0')).toBe(false);
-    expect(await SecureStorageAdapter.getItem('k')).toBe('short');
+    expect(await nativeAdapter.getItem('k')).toBe('short');
+  });
+
+  it('keeps sensitive auth tokens out of window.localStorage on Web (memory-only) while allowing non-sensitive prefs', async () => {
+    const localStorageMap = new Map<string, string>();
+    const prevWindow = (globalThis as any).window;
+    (globalThis as any).window = {
+      localStorage: {
+        getItem: (k: string) => localStorageMap.get(k) ?? null,
+        setItem: (k: string, v: string) => localStorageMap.set(k, v),
+        removeItem: (k: string) => localStorageMap.delete(k),
+      },
+    };
+
+    try {
+      await webAdapter.setItem('auth_session_token', 'super-secret-token-xyz');
+      expect(localStorageMap.has('auth_session_token')).toBe(false);
+      expect(await webAdapter.getItem('auth_session_token')).toBe('super-secret-token-xyz');
+
+      await webAdapter.setItem('myasisten_app_settings_v1', '{"darkMode":true}');
+      expect(localStorageMap.get('myasisten_app_settings_v1')).toBe('{"darkMode":true}');
+
+      await webAdapter.removeItem('auth_session_token');
+      expect(await webAdapter.getItem('auth_session_token')).toBeNull();
+    } finally {
+      (globalThis as any).window = prevWindow;
+    }
   });
 });
-

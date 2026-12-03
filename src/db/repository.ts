@@ -14,7 +14,9 @@ import {
   generateSessionToken,
   hashPasswordWithSalt,
   hashString,
+  isLegacyPasswordHash,
   timingSafeEqual,
+  verifyPasswordWithSalt,
 } from '../shared/utils/cryptoUtils';
 import { isDisposableEmail } from '../shared/utils/authValidation';
 
@@ -1754,9 +1756,8 @@ export class LocalDataRepository {
         };
       }
 
-      // 4. Timing-Safe Hash Verification
-      const computedHash = await hashPasswordWithSalt(password, row.salt);
-      const isMatch = timingSafeEqual(row.password_hash, computedHash);
+      // 4. Timing-Safe Password Verification (PBKDF2-HMAC-SHA256 + legacy SHA-256 migration)
+      const isMatch = await verifyPasswordWithSalt(password, row.salt, row.password_hash);
 
       if (!isMatch) {
         this.recordFailedAttempt();
@@ -1764,6 +1765,28 @@ export class LocalDataRepository {
           ok: false,
           error: 'Email atau kata sandi salah. Silakan periksa kembali.',
         };
+      }
+
+      // Transparently upgrade legacy single-pass SHA-256 hashes to PBKDF2-HMAC-SHA256 on login
+      if (isLegacyPasswordHash(row.password_hash)) {
+        const upgradedSalt = generateSalt();
+        const upgradedHash = await hashPasswordWithSalt(password, upgradedSalt);
+        if (!db) {
+          const state = readWebDb();
+          if (state.user_account && state.user_account.id === row.id) {
+            state.user_account = {
+              ...state.user_account,
+              salt: upgradedSalt,
+              password_hash: upgradedHash,
+            };
+            writeWebDb(state);
+          }
+        } else {
+          db.runSync(
+            'UPDATE user_accounts SET password_hash = ?, salt = ? WHERE id = ?;',
+            [upgradedHash, upgradedSalt, row.id]
+          );
+        }
       }
 
       // 5. Success -> Reset Rate Limit & Establish Session
