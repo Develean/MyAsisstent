@@ -7,21 +7,27 @@ on:
     branches: [ master, main ]
 
 jobs:
-  typecheck:
-    name: TypeScript Check
+  verify:
+    name: Typecheck & Unit Tests
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
         with:
-          node-version: 20
+          bun-version: latest
 
       - name: Install dependencies
-        run: npm install
+        run: bun install --frozen-lockfile
 
-      - name: Run Typecheck
-        run: npx tsc --noEmit
+      - name: Run TypeScript Typecheck
+        run: bun run typecheck
+
+      - name: Run Unit Test Suite
+        run: bun test
+
+      - name: Validate Expo Config
+        run: bun x expo config --type public > /dev/null
