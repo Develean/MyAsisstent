@@ -3,14 +3,14 @@
     "name": "MyAsisten",
     "slug": "myasisten",
     "scheme": "myasisten",
-    "version": "1.0.0",
+    "version": "2.0.0",
     "orientation": "portrait",
     "icon": "./assets/senang.png",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "automatic",
     "splash": {
       "image": "./assets/senang.png",
       "resizeMode": "contain",
-      "backgroundColor": "#F3F6FA"
+      "backgroundColor": "#F4F7FB"
     },
     "assetBundlePatterns": [
       "**/*"
@@ -25,7 +25,7 @@
     "android": {
       "adaptiveIcon": {
         "foregroundImage": "./assets/senang.png",
-        "backgroundColor": "#2563EB"
+        "backgroundColor": "#2474EB"
       },
       "package": "com.develean.myasisten",
       "permissions": [
@@ -37,7 +37,7 @@
         "expo-notifications",
         {
           "icon": "./assets/senang.png",
-          "color": "#2563EB"
+          "color": "#2474EB"
         }
       ],
       "expo-sqlite",
