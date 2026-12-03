@@ -10,6 +10,7 @@ export interface FocusState {
   completedSessions: number;
   targetEndTime: number | null;
   sessionCompletedPendingReward: boolean;
+  completedDurationMinutes: number | null;
 }
 
 const initialState: FocusState = {
@@ -22,6 +23,7 @@ const initialState: FocusState = {
   completedSessions: 0,
   targetEndTime: null,
   sessionCompletedPendingReward: false,
+  completedDurationMinutes: null,
 };
 
 export const focusSlice = createSlice({
@@ -56,6 +58,7 @@ export const focusSlice = createSlice({
           state.isRunning = false;
           state.targetEndTime = null;
           state.completedSessions += 1;
+          state.completedDurationMinutes = state.durationMinutes;
           state.sessionCompletedPendingReward = true;
         }
       } else {
@@ -64,6 +67,7 @@ export const focusSlice = createSlice({
         } else {
           state.isRunning = false;
           state.completedSessions += 1;
+          state.completedDurationMinutes = state.durationMinutes;
           state.sessionCompletedPendingReward = true;
         }
       }
@@ -76,6 +80,7 @@ export const focusSlice = createSlice({
         state.isRunning = true;
         state.targetEndTime = Date.now() + state.remainingSeconds * 1000;
         state.sessionCompletedPendingReward = false;
+        state.completedDurationMinutes = null;
       } else {
         state.isRunning = false;
         state.targetEndTime = null;
@@ -89,23 +94,27 @@ export const focusSlice = createSlice({
           state.isRunning = false;
           state.targetEndTime = null;
           state.completedSessions += 1;
+          state.completedDurationMinutes = state.durationMinutes;
           state.sessionCompletedPendingReward = true;
         }
       }
     },
     claimSessionReward: (state) => {
       state.sessionCompletedPendingReward = false;
+      state.completedDurationMinutes = null;
     },
     stopTimer: (state) => {
       state.isRunning = false;
       state.targetEndTime = null;
       state.sessionCompletedPendingReward = false;
+      state.completedDurationMinutes = null;
     },
     resetTimer: (state) => {
       state.isRunning = false;
       state.targetEndTime = null;
       state.remainingSeconds = state.durationMinutes * 60;
       state.sessionCompletedPendingReward = false;
+      state.completedDurationMinutes = null;
     },
     setActiveTask: (
       state,

@@ -100,6 +100,7 @@ export class LocalDataRepository {
       const record = {
         ...subject,
         room: subject.room || '',
+        teacher: subject.teacher || '',
         color: subject.color || '#2563EB',
         bgColor: subject.bgColor || '#DBEAFE',
         initial: subject.initial || 'M',
@@ -117,26 +118,50 @@ export class LocalDataRepository {
       return;
     }
     try {
-      db.runSync(
-        `INSERT OR REPLACE INTO subjects (
-          id, name, room, color, bg_color, initial, version, device_id, updated_at, deleted_at
-        ) VALUES (
-          ?, ?, ?, ?, ?, ?,
-          COALESCE((SELECT version + 1 FROM subjects WHERE id = ?), 1),
-          ?, ?, NULL
-        );`,
-        [
-          subject.id,
-          subject.name,
-          subject.room || '',
-          subject.color || '#2563EB',
-          subject.bgColor || '#DBEAFE',
-          subject.initial || 'M',
-          subject.id,
-          devId,
-          now,
-        ]
-      );
+      try {
+        db.runSync(
+          `INSERT OR REPLACE INTO subjects (
+            id, name, room, teacher, color, bg_color, initial, version, device_id, updated_at, deleted_at
+          ) VALUES (
+            ?, ?, ?, ?, ?, ?, ?,
+            COALESCE((SELECT version + 1 FROM subjects WHERE id = ?), 1),
+            ?, ?, NULL
+          );`,
+          [
+            subject.id,
+            subject.name,
+            subject.room || '',
+            subject.teacher || '',
+            subject.color || '#2563EB',
+            subject.bgColor || '#DBEAFE',
+            subject.initial || 'M',
+            subject.id,
+            devId,
+            now,
+          ]
+        );
+      } catch {
+        db.runSync(
+          `INSERT OR REPLACE INTO subjects (
+            id, name, room, color, bg_color, initial, version, device_id, updated_at, deleted_at
+          ) VALUES (
+            ?, ?, ?, ?, ?, ?,
+            COALESCE((SELECT version + 1 FROM subjects WHERE id = ?), 1),
+            ?, ?, NULL
+          );`,
+          [
+            subject.id,
+            subject.name,
+            subject.room || '',
+            subject.color || '#2563EB',
+            subject.bgColor || '#DBEAFE',
+            subject.initial || 'M',
+            subject.id,
+            devId,
+            now,
+          ]
+        );
+      }
       if (source !== 'sync') {
         OfflineSyncQueueService.enqueue('subjects', subject.id, 'UPSERT', subject);
       }
@@ -208,10 +233,12 @@ export class LocalDataRepository {
             dayOfWeek: r.dayOfWeek,
             startTime: r.startTime,
             endTime: r.endTime || '09:00',
+            specificDate: r.specificDate ?? null,
             subject: {
               id: sub?.id || r.subjectId,
               name: sub?.name || 'Mata Pelajaran',
               room: sub?.room || '',
+              teacher: sub?.teacher || '',
               color: sub?.color || '#2563EB',
               bgColor: sub?.bgColor || '#DBEAFE',
               initial: sub?.initial || 'M',
@@ -220,15 +247,29 @@ export class LocalDataRepository {
         });
     }
     try {
-      const rows = db.getAllSync<any>(`
-        SELECT 
-          s.id, s.subject_id as subjectId, s.day_of_week as dayOfWeek, s.start_time as startTime, s.end_time as endTime,
-          sub.id as sub_id, sub.name as sub_name, sub.room as sub_room, sub.color as sub_color, sub.bg_color as sub_bgColor, sub.initial as sub_initial
-        FROM schedules s
-        LEFT JOIN subjects sub ON s.subject_id = sub.id
-        WHERE s.deleted_at IS NULL AND (sub.deleted_at IS NULL OR sub.id IS NULL)
-        ORDER BY s.start_time ASC;
-      `);
+      let rows: any[];
+      try {
+        rows = db.getAllSync<any>(`
+          SELECT 
+            s.id, s.subject_id as subjectId, s.day_of_week as dayOfWeek, s.start_time as startTime, s.end_time as endTime,
+            s.specific_date as specificDate,
+            sub.id as sub_id, sub.name as sub_name, sub.room as sub_room, sub.teacher as sub_teacher, sub.color as sub_color, sub.bg_color as sub_bgColor, sub.initial as sub_initial
+          FROM schedules s
+          LEFT JOIN subjects sub ON s.subject_id = sub.id
+          WHERE s.deleted_at IS NULL AND (sub.deleted_at IS NULL OR sub.id IS NULL)
+          ORDER BY s.start_time ASC;
+        `);
+      } catch {
+        rows = db.getAllSync<any>(`
+          SELECT 
+            s.id, s.subject_id as subjectId, s.day_of_week as dayOfWeek, s.start_time as startTime, s.end_time as endTime,
+            sub.id as sub_id, sub.name as sub_name, sub.room as sub_room, sub.color as sub_color, sub.bg_color as sub_bgColor, sub.initial as sub_initial
+          FROM schedules s
+          LEFT JOIN subjects sub ON s.subject_id = sub.id
+          WHERE s.deleted_at IS NULL AND (sub.deleted_at IS NULL OR sub.id IS NULL)
+          ORDER BY s.start_time ASC;
+        `);
+      }
 
       return rows.map((r) => ({
         id: r.id,
@@ -236,10 +277,12 @@ export class LocalDataRepository {
         dayOfWeek: r.dayOfWeek,
         startTime: r.startTime,
         endTime: r.endTime,
+        specificDate: r.specificDate ?? null,
         subject: {
           id: r.sub_id || r.subjectId,
           name: r.sub_name || 'Mata Pelajaran',
           room: r.sub_room || '',
+          teacher: r.sub_teacher || '',
           color: r.sub_color || '#2563EB',
           bgColor: r.sub_bgColor || '#DBEAFE',
           initial: r.sub_initial || 'M',
@@ -268,6 +311,7 @@ export class LocalDataRepository {
         dayOfWeek: schedule.dayOfWeek,
         startTime: schedule.startTime,
         endTime: schedule.endTime || '09:00',
+        specificDate: schedule.specificDate ?? null,
         version: prevVersion + 1,
         deviceId: devId,
         updatedAt: now,
@@ -282,25 +326,48 @@ export class LocalDataRepository {
       return;
     }
     try {
-      db.runSync(
-        `INSERT OR REPLACE INTO schedules (
-          id, subject_id, day_of_week, start_time, end_time, version, device_id, updated_at, deleted_at
-        ) VALUES (
-          ?, ?, ?, ?, ?,
-          COALESCE((SELECT version + 1 FROM schedules WHERE id = ?), 1),
-          ?, ?, NULL
-        );`,
-        [
-          schedule.id,
-          schedule.subjectId,
-          schedule.dayOfWeek,
-          schedule.startTime,
-          schedule.endTime,
-          schedule.id,
-          devId,
-          now,
-        ]
-      );
+      try {
+        db.runSync(
+          `INSERT OR REPLACE INTO schedules (
+            id, subject_id, day_of_week, start_time, end_time, specific_date, version, device_id, updated_at, deleted_at
+          ) VALUES (
+            ?, ?, ?, ?, ?, ?,
+            COALESCE((SELECT version + 1 FROM schedules WHERE id = ?), 1),
+            ?, ?, NULL
+          );`,
+          [
+            schedule.id,
+            schedule.subjectId,
+            schedule.dayOfWeek,
+            schedule.startTime,
+            schedule.endTime,
+            schedule.specificDate ?? null,
+            schedule.id,
+            devId,
+            now,
+          ]
+        );
+      } catch {
+        db.runSync(
+          `INSERT OR REPLACE INTO schedules (
+            id, subject_id, day_of_week, start_time, end_time, version, device_id, updated_at, deleted_at
+          ) VALUES (
+            ?, ?, ?, ?, ?,
+            COALESCE((SELECT version + 1 FROM schedules WHERE id = ?), 1),
+            ?, ?, NULL
+          );`,
+          [
+            schedule.id,
+            schedule.subjectId,
+            schedule.dayOfWeek,
+            schedule.startTime,
+            schedule.endTime,
+            schedule.id,
+            devId,
+            now,
+          ]
+        );
+      }
       if (source !== 'sync') {
         OfflineSyncQueueService.enqueue('schedules', schedule.id, 'UPSERT', schedule);
       }
@@ -1027,6 +1094,7 @@ export class LocalDataRepository {
    */
   static loadUserProfile(): {
     name: string;
+    username?: string;
     school: string;
     grade: string;
     currentLevel: number;
@@ -1043,6 +1111,7 @@ export class LocalDataRepository {
       if (!p || p.deletedAt) return null;
       return {
         name: p.name || '',
+        username: p.username || '',
         school: p.school || '',
         grade: p.grade || '',
         currentLevel: p.currentLevel || 1,
@@ -1059,6 +1128,7 @@ export class LocalDataRepository {
       if (!row) return null;
       return {
         name: row.name || '',
+        username: row.username || '',
         school: row.school || '',
         grade: row.grade || '',
         currentLevel: row.current_level || 1,
@@ -1081,6 +1151,7 @@ export class LocalDataRepository {
   static saveUserProfile(
     profile: {
       name: string;
+      username?: string;
       school?: string;
       grade?: string;
       currentLevel?: number;
@@ -1102,6 +1173,7 @@ export class LocalDataRepository {
       state.user_profile = {
         id: 1,
         name: profile.name,
+        username: profile.username ?? state.user_profile?.username ?? '',
         school: profile.school || '',
         grade: profile.grade || '',
         currentLevel: profile.currentLevel ?? 1,
@@ -1123,30 +1195,58 @@ export class LocalDataRepository {
       return;
     }
     try {
-      db.runSync(
-        `INSERT OR REPLACE INTO user_profile (
-          id, name, school, grade, current_level, level_title, current_exp, max_exp, streak_days, last_active_date, has_completed_onboarding,
-          version, device_id, updated_at, deleted_at
-        ) VALUES (
-          1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-          COALESCE((SELECT version + 1 FROM user_profile WHERE id = 1), 1),
-          ?, ?, NULL
-        );`,
-        [
-          profile.name,
-          profile.school || '',
-          profile.grade || '',
-          profile.currentLevel ?? 1,
-          profile.levelTitle || 'Pelajar Baru',
-          profile.currentExp ?? 0,
-          profile.maxExp ?? 100,
-          profile.streakDays ?? 0,
-          profile.lastActiveDate || '',
-          profile.hasCompletedOnboarding ? 1 : 0,
-          devId,
-          now,
-        ]
-      );
+      try {
+        db.runSync(
+          `INSERT OR REPLACE INTO user_profile (
+            id, name, username, school, grade, current_level, level_title, current_exp, max_exp, streak_days, last_active_date, has_completed_onboarding,
+            version, device_id, updated_at, deleted_at
+          ) VALUES (
+            1, ?, COALESCE(?, (SELECT username FROM user_profile WHERE id = 1), ''), ?, ?, ?, ?, ?, ?, ?, ?, ?,
+            COALESCE((SELECT version + 1 FROM user_profile WHERE id = 1), 1),
+            ?, ?, NULL
+          );`,
+          [
+            profile.name,
+            profile.username ?? null,
+            profile.school || '',
+            profile.grade || '',
+            profile.currentLevel ?? 1,
+            profile.levelTitle || 'Pelajar Baru',
+            profile.currentExp ?? 0,
+            profile.maxExp ?? 100,
+            profile.streakDays ?? 0,
+            profile.lastActiveDate || '',
+            profile.hasCompletedOnboarding ? 1 : 0,
+            devId,
+            now,
+          ]
+        );
+      } catch {
+        db.runSync(
+          `INSERT OR REPLACE INTO user_profile (
+            id, name, school, grade, current_level, level_title, current_exp, max_exp, streak_days, last_active_date, has_completed_onboarding,
+            version, device_id, updated_at, deleted_at
+          ) VALUES (
+            1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+            COALESCE((SELECT version + 1 FROM user_profile WHERE id = 1), 1),
+            ?, ?, NULL
+          );`,
+          [
+            profile.name,
+            profile.school || '',
+            profile.grade || '',
+            profile.currentLevel ?? 1,
+            profile.levelTitle || 'Pelajar Baru',
+            profile.currentExp ?? 0,
+            profile.maxExp ?? 100,
+            profile.streakDays ?? 0,
+            profile.lastActiveDate || '',
+            profile.hasCompletedOnboarding ? 1 : 0,
+            devId,
+            now,
+          ]
+        );
+      }
       if (source !== 'sync') {
         OfflineSyncQueueService.enqueue('user_profile', 1, 'UPSERT', profile);
       }
@@ -1502,7 +1602,7 @@ export class LocalDataRepository {
 
         this.saveUserProfile({
           name: cleanName,
-          hasCompletedOnboarding: true,
+          hasCompletedOnboarding: false,
         });
 
         return {
@@ -2019,7 +2119,7 @@ export class LocalDataRepository {
         this.saveUserProfile(
           {
             name: cleanName,
-            hasCompletedOnboarding: true,
+            hasCompletedOnboarding: !isNewAccount,
           },
           'user'
         );
@@ -2028,7 +2128,7 @@ export class LocalDataRepository {
           {
             ...existingProfile,
             name: cleanName,
-            hasCompletedOnboarding: true,
+            hasCompletedOnboarding: existingProfile.hasCompletedOnboarding || !isNewAccount,
           },
           'user'
         );
@@ -2092,6 +2192,7 @@ export class LocalDataRepository {
       id: r.id,
       name: r.name,
       room: r.room || '',
+      teacher: r.teacher || '',
       color: r.color || '#2563EB',
       bgColor: r.bg_color || '#DBEAFE',
       initial: r.initial || 'M',
@@ -2149,6 +2250,7 @@ export class LocalDataRepository {
       ? {
           id: 1,
           name: profileRow.name || '',
+          username: profileRow.username || '',
           school: profileRow.school || '',
           grade: profileRow.grade || '',
           currentLevel: profileRow.current_level || 1,
@@ -2200,49 +2302,97 @@ export class LocalDataRepository {
 
       if (bundle.userProfile && typeof bundle.userProfile.name === 'string') {
         const p = bundle.userProfile;
-        db.runSync(
-          `INSERT OR REPLACE INTO user_profile (
-            id, name, school, grade, current_level, level_title, current_exp, max_exp,
-            streak_days, last_active_date, has_completed_onboarding,
-            version, device_id, updated_at, deleted_at
-          ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
-          [
-            p.name,
-            p.school || '',
-            p.grade || '',
-            p.currentLevel ?? 1,
-            p.levelTitle || 'Pelajar Baru',
-            p.currentExp ?? 0,
-            p.maxExp ?? 100,
-            p.streakDays ?? 0,
-            p.lastActiveDate || '',
-            p.hasCompletedOnboarding ? 1 : 0,
-            p.version || 1,
-            p.deviceId || '',
-            p.updatedAt || nowUtcIso(),
-            p.deletedAt || null,
-          ]
-        );
+        try {
+          db.runSync(
+            `INSERT OR REPLACE INTO user_profile (
+              id, name, username, school, grade, current_level, level_title, current_exp, max_exp,
+              streak_days, last_active_date, has_completed_onboarding,
+              version, device_id, updated_at, deleted_at
+            ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+            [
+              p.name,
+              p.username || '',
+              p.school || '',
+              p.grade || '',
+              p.currentLevel ?? 1,
+              p.levelTitle || 'Pelajar Baru',
+              p.currentExp ?? 0,
+              p.maxExp ?? 100,
+              p.streakDays ?? 0,
+              p.lastActiveDate || '',
+              p.hasCompletedOnboarding ? 1 : 0,
+              p.version || 1,
+              p.deviceId || '',
+              p.updatedAt || nowUtcIso(),
+              p.deletedAt || null,
+            ]
+          );
+        } catch {
+          db.runSync(
+            `INSERT OR REPLACE INTO user_profile (
+              id, name, school, grade, current_level, level_title, current_exp, max_exp,
+              streak_days, last_active_date, has_completed_onboarding,
+              version, device_id, updated_at, deleted_at
+            ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+            [
+              p.name,
+              p.school || '',
+              p.grade || '',
+              p.currentLevel ?? 1,
+              p.levelTitle || 'Pelajar Baru',
+              p.currentExp ?? 0,
+              p.maxExp ?? 100,
+              p.streakDays ?? 0,
+              p.lastActiveDate || '',
+              p.hasCompletedOnboarding ? 1 : 0,
+              p.version || 1,
+              p.deviceId || '',
+              p.updatedAt || nowUtcIso(),
+              p.deletedAt || null,
+            ]
+          );
+        }
       }
 
       for (const s of bundle.subjects || []) {
-        db.runSync(
-          `INSERT OR REPLACE INTO subjects (
-            id, name, room, color, bg_color, initial, version, device_id, updated_at, deleted_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
-          [
-            s.id,
-            s.name || 'Mata Pelajaran',
-            s.room || '',
-            s.color || '#2563EB',
-            s.bgColor || '#DBEAFE',
-            s.initial || 'M',
-            s.version || 1,
-            s.deviceId || '',
-            s.updatedAt || nowUtcIso(),
-            s.deletedAt || null,
-          ]
-        );
+        try {
+          db.runSync(
+            `INSERT OR REPLACE INTO subjects (
+              id, name, room, teacher, color, bg_color, initial, version, device_id, updated_at, deleted_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+            [
+              s.id,
+              s.name || 'Mata Pelajaran',
+              s.room || '',
+              s.teacher || '',
+              s.color || '#2563EB',
+              s.bgColor || '#DBEAFE',
+              s.initial || 'M',
+              s.version || 1,
+              s.deviceId || '',
+              s.updatedAt || nowUtcIso(),
+              s.deletedAt || null,
+            ]
+          );
+        } catch {
+          db.runSync(
+            `INSERT OR REPLACE INTO subjects (
+              id, name, room, color, bg_color, initial, version, device_id, updated_at, deleted_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+            [
+              s.id,
+              s.name || 'Mata Pelajaran',
+              s.room || '',
+              s.color || '#2563EB',
+              s.bgColor || '#DBEAFE',
+              s.initial || 'M',
+              s.version || 1,
+              s.deviceId || '',
+              s.updatedAt || nowUtcIso(),
+              s.deletedAt || null,
+            ]
+          );
+        }
       }
 
       for (const sch of bundle.schedules || []) {

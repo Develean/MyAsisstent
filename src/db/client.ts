@@ -34,6 +34,7 @@ export const initDatabase = async () => {
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       name TEXT NOT NULL,
       room TEXT NOT NULL DEFAULT '',
+      teacher TEXT NOT NULL DEFAULT '',
       color TEXT NOT NULL DEFAULT '#2563EB',
       bg_color TEXT NOT NULL DEFAULT '#DBEAFE',
       initial TEXT NOT NULL DEFAULT 'M',
@@ -112,6 +113,7 @@ export const initDatabase = async () => {
     CREATE TABLE IF NOT EXISTS user_profile (
       id INTEGER PRIMARY KEY CHECK (id = 1),
       name TEXT NOT NULL,
+      username TEXT NOT NULL DEFAULT '',
       school TEXT NOT NULL DEFAULT '',
       grade TEXT NOT NULL DEFAULT '',
       current_level INTEGER NOT NULL DEFAULT 1,
@@ -228,6 +230,19 @@ export const initDatabase = async () => {
   } catch {}
   try {
     db.execSync(`ALTER TABLE user_accounts ADD COLUMN avatar_url TEXT NOT NULL DEFAULT '';`);
+  } catch {}
+
+  // Migration v1.3: Optional specific_date for one-off date schedules
+  try {
+    db.execSync(`ALTER TABLE schedules ADD COLUMN specific_date TEXT;`);
+  } catch {}
+
+  // Migration v2.0: Add username on user_profile & teacher on subjects (Aiko Dewdrop Edition)
+  try {
+    db.execSync(`ALTER TABLE user_profile ADD COLUMN username TEXT NOT NULL DEFAULT '';`);
+  } catch {}
+  try {
+    db.execSync(`ALTER TABLE subjects ADD COLUMN teacher TEXT NOT NULL DEFAULT '';`);
   } catch {}
 
   // Automatic Migration from Legacy DB name (myasisstent.db) if it exists

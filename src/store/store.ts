@@ -7,6 +7,7 @@ import focusReducer from '../features/focus/focusSlice';
 import noteReducer from '../features/notes/noteSlice';
 import authReducer, { clearSession } from '../features/auth/authSlice';
 import networkReducer from '../features/network/networkSlice';
+import settingsReducer from '../features/settings/settingsSlice';
 
 const appReducer = combineReducers({
   auth: authReducer,
@@ -16,13 +17,19 @@ const appReducer = combineReducers({
   focus: focusReducer,
   notes: noteReducer,
   network: networkReducer,
+  settings: settingsReducer,
 });
 
 const rootReducer = (state: ReturnType<typeof appReducer> | undefined, action: UnknownAction) => {
   if (action.type === clearSession.type) {
-    // Zero Data Retention across sessions: Reset user slices on logout while preserving live network state
+    // Zero Data Retention across sessions: Reset user slices on logout while preserving live network & UI settings
     return appReducer(
-      state ? ({ network: state.network } as ReturnType<typeof appReducer>) : undefined,
+      state
+        ? ({
+            network: state.network,
+            settings: state.settings,
+          } as ReturnType<typeof appReducer>)
+        : undefined,
       action
     );
   }

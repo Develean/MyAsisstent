@@ -106,5 +106,59 @@ describe('Web Fallback Store (when SQLite SharedArrayBuffer is unavailable on We
     expect(applied).toBe(true);
     expect(OfflineSyncQueueService.getPendingCount()).toBe(0);
   });
+
+  it('persists v2.0 Subject.teacher and user_profile.username across load & sync round-trips', () => {
+    LocalDataRepository.saveUserProfile(
+      {
+        name: 'Raka Pratama',
+        username: 'raka.pratama',
+        school: 'SMAN 3',
+        grade: 'XI IPA 2',
+        hasCompletedOnboarding: true,
+      },
+      'user'
+    );
+
+    LocalDataRepository.saveSubject(
+      {
+        id: 101,
+        name: 'Fisika',
+        room: 'Lab Fisika 2',
+        teacher: 'Pak Hendra',
+        color: '#2474EB',
+        bgColor: '#EAF3FF',
+        initial: 'F',
+      },
+      'user'
+    );
+    LocalDataRepository.saveSchedule(
+      {
+        id: 201,
+        subjectId: 101,
+        dayOfWeek: 1,
+        startTime: '07:30',
+        endTime: '09:00',
+      },
+      'user'
+    );
+
+    const profile = LocalDataRepository.loadUserProfile();
+    expect(profile?.username).toBe('raka.pratama');
+    expect(profile?.hasCompletedOnboarding).toBe(true);
+
+    const schedules = LocalDataRepository.loadSchedules();
+    expect(schedules.length).toBe(1);
+    expect(schedules[0].subject.teacher).toBe('Pak Hendra');
+    expect(schedules[0].subject.room).toBe('Lab Fisika 2');
+
+    const bundle = LocalDataRepository.exportSyncBundle();
+    expect((bundle.subjects[0] as any).teacher).toBe('Pak Hendra');
+    expect((bundle.userProfile as any).username).toBe('raka.pratama');
+
+    resetWebDb();
+    expect(LocalDataRepository.applyMergedSyncBundle(bundle)).toBe(true);
+    expect(LocalDataRepository.loadUserProfile()?.username).toBe('raka.pratama');
+    expect(LocalDataRepository.loadSchedules()[0]?.subject.teacher).toBe('Pak Hendra');
+  });
 });
 

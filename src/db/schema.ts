@@ -2,6 +2,7 @@ export interface Subject {
   id: number;
   name: string;
   room: string;
+  teacher?: string;
   color: string;
   bgColor: string;
   initial: string;
@@ -13,6 +14,7 @@ export interface Schedule {
   dayOfWeek: string;
   startTime: string;
   endTime: string;
+  specificDate?: string | null;
 }
 
 export interface Task {

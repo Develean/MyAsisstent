@@ -3,6 +3,7 @@ import { getDateOnlyString } from '../../shared/utils/dateUtils';
 
 export interface UserState {
   name: string;
+  username?: string;
   school: string;
   grade: string;
   currentLevel: number;
@@ -16,6 +17,7 @@ export interface UserState {
 
 const initialState: UserState = {
   name: '',
+  username: '',
   school: '',
   grade: '',
   currentLevel: 1,
@@ -36,9 +38,16 @@ export const userSlice = createSlice({
     },
     updateProfile: (
       state,
-      action: PayloadAction<{ name: string; school?: string; grade?: string }>
+      action: PayloadAction<{ name: string; username?: string; school?: string; grade?: string }>
     ) => {
       state.name = action.payload.name.trim();
+      if (action.payload.username !== undefined) {
+        state.username = action.payload.username
+          .trim()
+          .toLowerCase()
+          .replace(/^@+/, '')
+          .replace(/[^a-z0-9._-]/g, '');
+      }
       if (action.payload.school !== undefined) state.school = action.payload.school.trim();
       if (action.payload.grade !== undefined) state.grade = action.payload.grade.trim();
     },

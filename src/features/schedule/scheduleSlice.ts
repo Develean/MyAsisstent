@@ -85,6 +85,13 @@ export const scheduleSlice = createSlice({
       // sort schedules by startTime
       state.schedules.sort((a, b) => a.startTime.localeCompare(b.startTime));
     },
+    updateSchedule: (state, action: PayloadAction<ScheduleWithSubject>) => {
+      const idx = state.schedules.findIndex((s) => s.id === action.payload.id);
+      if (idx !== -1) {
+        state.schedules[idx] = action.payload;
+        state.schedules.sort((a, b) => a.startTime.localeCompare(b.startTime));
+      }
+    },
     deleteSchedule: (state, action: PayloadAction<number>) => {
       state.schedules = state.schedules.filter((s) => s.id !== action.payload);
     },
@@ -92,6 +99,13 @@ export const scheduleSlice = createSlice({
       state.exams.push(action.payload);
       // sort exams by daysLeft ascending
       state.exams.sort((a, b) => a.daysLeft - b.daysLeft);
+    },
+    updateExam: (state, action: PayloadAction<ExamWithSubject>) => {
+      const idx = state.exams.findIndex((e) => e.id === action.payload.id);
+      if (idx !== -1) {
+        state.exams[idx] = action.payload;
+        state.exams.sort((a, b) => a.daysLeft - b.daysLeft);
+      }
     },
     deleteExam: (state, action: PayloadAction<number>) => {
       state.exams = state.exams.filter((e) => e.id !== action.payload);
@@ -109,8 +123,10 @@ export const {
   updateSubject,
   deleteSubject,
   addSchedule,
+  updateSchedule,
   deleteSchedule,
   addExam,
+  updateExam,
   deleteExam,
 } = scheduleSlice.actions;
 
