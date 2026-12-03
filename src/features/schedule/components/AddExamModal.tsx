@@ -24,6 +24,7 @@ import {
   isValidDateString,
 } from '../../../shared/utils/dateUtils';
 import { triggerHaptic } from '../../../shared/utils/haptics';
+import { useAppTheme } from '../../../shared/theme/appTheme';
 import { X, Calendar, Plus, AlertCircle, Bell } from 'lucide-react-native';
 
 interface AddExamModalProps {
@@ -33,6 +34,7 @@ interface AddExamModalProps {
 
 export const AddExamModal: React.FC<AddExamModalProps> = ({ visible, onClose }) => {
   const dispatch = useAppDispatch();
+  const theme = useAppTheme();
   const subjects = useAppSelector((state) => state.schedule.subjects);
 
   const [title, setTitle] = useState('');
@@ -100,39 +102,43 @@ export const AddExamModal: React.FC<AddExamModalProps> = ({ visible, onClose }) 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <TouchableWithoutFeedback onPress={onClose}>
-        <View style={styles.overlay}>
+        <View style={[styles.overlay, { backgroundColor: theme.overlayBg }]}>
           <TouchableWithoutFeedback>
             <KeyboardAvoidingView
               behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-              style={styles.modalContent}
+              style={[styles.modalContent, { backgroundColor: theme.surface }]}
             >
               {/* Header */}
               <View style={styles.header}>
                 <View style={styles.headerTitleRow}>
-                  <View style={styles.examIconBadge}>
-                    <AlertCircle size={18} color="#2563EB" />
+                  <View style={[styles.examIconBadge, { backgroundColor: theme.accentSoft }]}>
+                    <AlertCircle size={18} color={theme.accent} />
                   </View>
                   <View>
-                    <Text style={styles.modalTitle}>Tambah Jadwal Ujian</Text>
-                    <Text style={styles.modalSubtitle}>PTS / PAS / Asesmen Sumatif</Text>
+                    <Text style={[styles.modalTitle, { color: theme.text }]}>Tambah Jadwal Ujian</Text>
+                    <Text style={[styles.modalSubtitle, { color: theme.accent }]}>
+                      PTS / PAS / Asesmen Sumatif
+                    </Text>
                   </View>
                 </View>
                 <TouchableOpacity
                   onPress={onClose}
-                  style={styles.closeBtn}
+                  style={[styles.closeBtn, { backgroundColor: theme.surfaceAlt }]}
                   hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                 >
-                  <X size={18} color="#64748B" />
+                  <X size={18} color={theme.textSub} />
                 </TouchableOpacity>
               </View>
 
               <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-                {/* Form Input Nama Ujian */}
-                <Text style={styles.label}>Nama Ujian / Penilaian</Text>
+                <Text style={[styles.label, { color: theme.textSub }]}>Nama Ujian / Penilaian</Text>
                 <TextInput
-                  style={styles.input}
-                  placeholder="Contoh: PTS Matematika Wajib Semester 1"
-                  placeholderTextColor="#94A3B8"
+                  style={[
+                    styles.input,
+                    { backgroundColor: theme.inputBg, borderColor: theme.borderStrong, color: theme.text },
+                  ]}
+                  placeholder="Contoh: UTS Fisika"
+                  placeholderTextColor={theme.textMuted}
                   value={title}
                   onChangeText={setTitle}
                   maxLength={120}
@@ -208,36 +214,48 @@ export const AddExamModal: React.FC<AddExamModalProps> = ({ visible, onClose }) 
                   })}
                 </View>
 
-                {/* Date Input Box */}
-                <View style={styles.dateInputWrapper}>
-                  <Calendar size={16} color="#2563EB" style={{ marginRight: 8 }} />
+                <View
+                  style={[
+                    styles.dateInputWrapper,
+                    { backgroundColor: theme.inputBg, borderColor: theme.borderStrong },
+                  ]}
+                >
+                  <Calendar size={16} color={theme.accent} style={{ marginRight: 8 }} />
                   <TextInput
-                    style={styles.dateTextInput}
-                    placeholder="YYYY-MM-DD (Contoh: 2026-11-15)"
-                    placeholderTextColor="#94A3B8"
+                    style={[styles.dateTextInput, { color: theme.text }]}
+                    placeholder="YYYY-MM-DD (Contoh: 2026-12-15)"
+                    placeholderTextColor={theme.textMuted}
                     maxLength={10}
                     value={examDate}
                     onChangeText={handleDateChange}
                   />
                 </View>
 
-                {/* Real-time Date Preview Card */}
-                <View style={styles.datePreviewCard}>
-                  <Text style={styles.datePreviewTitle}>
+                <View
+                  style={[
+                    styles.datePreviewCard,
+                    { backgroundColor: theme.canvas, borderColor: theme.border },
+                  ]}
+                >
+                  <Text style={[styles.datePreviewTitle, { color: theme.text }]}>
                     {formatIndonesianFullDate(examDate)}
                   </Text>
-                  <View style={styles.countdownPill}>
-                    <Text style={styles.countdownPillText}>
+                  <View style={[styles.countdownPill, { backgroundColor: theme.accentSoft }]}>
+                    <Text style={[styles.countdownPillText, { color: theme.accent }]}>
                       {daysLeft <= 0 ? 'Hari Ini!' : `H-${daysLeft} (${daysLeft} hari lagi)`}
                     </Text>
                   </View>
                 </View>
 
-                {/* Notification Auto-Schedule Notice */}
-                <View style={styles.reminderNoticeBox}>
-                  <Bell size={14} color="#B45309" style={{ marginTop: 2, marginRight: 8 }} />
-                  <Text style={styles.reminderNoticeText}>
-                    Pengingat otomatis H-1 pagi (07:00) dan malam hari akan dijadwalkan agar Anda sempat mereview materi.
+                <View
+                  style={[
+                    styles.reminderNoticeBox,
+                    { backgroundColor: theme.accentSoft, borderColor: theme.borderActive },
+                  ]}
+                >
+                  <Bell size={14} color={theme.accent} style={{ marginTop: 2, marginRight: 8 }} />
+                  <Text style={[styles.reminderNoticeText, { color: theme.accentSoftText }]}>
+                    Pengingat H-3, H-1, dan Hari H mengikuti pengaturan Notifikasi di Profil.
                   </Text>
                 </View>
               </ScrollView>

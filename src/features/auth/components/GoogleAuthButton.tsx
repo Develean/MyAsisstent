@@ -8,6 +8,7 @@ import {
 } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { Cloud } from 'lucide-react-native';
+import { useAppTheme } from '../../../shared/theme/appTheme';
 
 interface GoogleAuthButtonProps {
   mode: 'login' | 'register';
@@ -43,13 +44,18 @@ export const GoogleAuthButton: React.FC<GoogleAuthButtonProps> = ({
   disabled = false,
   onPress,
 }) => {
+  const theme = useAppTheme();
   const isRegister = mode === 'register';
   const label = isRegister ? 'Daftar dengan Google' : 'Masuk dengan Google';
 
   return (
     <View style={styles.wrapper}>
       <TouchableOpacity
-        style={[styles.button, (disabled || loading) && styles.buttonDisabled]}
+        style={[
+          styles.button,
+          { backgroundColor: theme.surfaceAlt, borderColor: theme.borderStrong, shadowColor: theme.shadowColor },
+          (disabled || loading) && styles.buttonDisabled,
+        ]}
         onPress={onPress}
         disabled={disabled || loading}
         activeOpacity={0.82}
@@ -58,20 +64,20 @@ export const GoogleAuthButton: React.FC<GoogleAuthButtonProps> = ({
       >
         {loading ? (
           <View style={styles.loadingRow}>
-            <ActivityIndicator size="small" color="#2563EB" />
-            <Text style={styles.loadingText}>Menghubungkan akun Google...</Text>
+            <ActivityIndicator size="small" color={theme.accent} />
+            <Text style={[styles.loadingText, { color: theme.accent }]}>Menghubungkan akun Google...</Text>
           </View>
         ) : (
           <View style={styles.contentRow}>
             <GoogleLogoIcon size={20} />
-            <Text style={styles.buttonText}>{label}</Text>
+            <Text style={[styles.buttonText, { color: theme.text }]}>{label}</Text>
           </View>
         )}
       </TouchableOpacity>
 
       <View style={styles.storageHintRow}>
-        <Cloud size={13} color="#2563EB" style={{ marginRight: 5 }} />
-        <Text style={styles.storageHintText}>
+        <Cloud size={13} color={theme.accent} style={{ marginRight: 5 }} />
+        <Text style={[styles.storageHintText, { color: theme.textMuted }]}>
           {isRegister
             ? 'Penyimpanan data langsung terhubung ke Google Drive akunmu'
             : 'Otomatis memulihkan jadwal & tugas dari Google Drive akunmu'}

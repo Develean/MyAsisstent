@@ -10,6 +10,7 @@ import {
 import { Mail, Lock, Eye, EyeOff, AlertCircle, ArrowRight } from 'lucide-react-native';
 import { validateEmail, validateLoginPassword } from '../../../shared/utils/authValidation';
 import { GoogleAuthButton } from './GoogleAuthButton';
+import { useAppTheme } from '../../../shared/theme/appTheme';
 
 interface LoginFormProps {
   onSubmit: (email: string, pass: string) => Promise<{ ok: boolean; error?: string }>;
@@ -28,6 +29,7 @@ export const LoginForm: React.FC<LoginFormProps> = ({
   googleLoading = false,
   googleError = null,
 }) => {
+  const theme = useAppTheme();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -91,20 +93,20 @@ export const LoginForm: React.FC<LoginFormProps> = ({
   }, [email, password, emailValidation.isValid, passwordValidation.isValid, isLocked, isLoading, onSubmit]);
 
   return (
-    <View style={styles.card}>
+    <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border, shadowColor: theme.shadowColor }]}>
       {/* Header Form */}
       <View style={styles.cardHeader}>
-        <Text style={styles.cardTitle}>Masuk ke Akun</Text>
-        <Text style={styles.cardSubtitle}>
+        <Text style={[styles.cardTitle, { color: theme.text }]}>Masuk ke Akun</Text>
+        <Text style={[styles.cardSubtitle, { color: theme.textSub }]}>
           Masukkan email dan kata sandi yang telah didaftarkan
         </Text>
       </View>
 
       {/* General / Auth Error Banner */}
       {generalError ? (
-        <View style={styles.generalErrorBox}>
-          <AlertCircle size={15} color="#DC2626" style={{ marginRight: 6 }} />
-          <Text style={styles.generalErrorText} accessibilityLiveRegion="polite">
+        <View style={[styles.generalErrorBox, { backgroundColor: theme.dangerBg, borderColor: theme.dangerBorder }]}>
+          <AlertCircle size={15} color={theme.dangerText} style={{ marginRight: 6 }} />
+          <Text style={[styles.generalErrorText, { color: theme.dangerText }]} accessibilityLiveRegion="polite">
             {generalError}
           </Text>
         </View>
@@ -112,9 +114,9 @@ export const LoginForm: React.FC<LoginFormProps> = ({
 
       {/* Lockout Banner */}
       {isLocked ? (
-        <View style={styles.lockoutBox}>
-          <AlertCircle size={15} color="#B45309" style={{ marginRight: 6 }} />
-          <Text style={styles.lockoutText} accessibilityLiveRegion="polite">
+        <View style={[styles.lockoutBox, { backgroundColor: theme.warnBg, borderColor: theme.border }]}>
+          <AlertCircle size={15} color={theme.warnText} style={{ marginRight: 6 }} />
+          <Text style={[styles.lockoutText, { color: theme.warnText }]} accessibilityLiveRegion="polite">
             Terlalu banyak percobaan gagal. Silakan tunggu {lockoutSecondsLeft} detik sebelum mencoba lagi.
           </Text>
         </View>
@@ -122,18 +124,19 @@ export const LoginForm: React.FC<LoginFormProps> = ({
 
       {/* 1. Field Email */}
       <View style={styles.inputGroup}>
-        <Text style={styles.label}>EMAIL</Text>
+        <Text style={[styles.label, { color: theme.textSub }]}>EMAIL</Text>
         <View
           style={[
             styles.inputWrapper,
-            focusedField === 'email' && styles.inputWrapperFocused,
-            Boolean(emailError) && styles.inputWrapperError,
+            { backgroundColor: theme.inputBg, borderColor: theme.borderStrong },
+            focusedField === 'email' && { backgroundColor: theme.surface, borderColor: theme.accent, borderWidth: 1.5 },
+            Boolean(emailError) && { backgroundColor: theme.dangerBg, borderColor: theme.dangerText, borderWidth: 1.5 },
             (isLocked || isLoading) && styles.inputWrapperDisabled,
           ]}
         >
           <Mail
             size={18}
-            color={emailError ? '#DC2626' : focusedField === 'email' ? '#2563EB' : '#94A3B8'}
+            color={emailError ? theme.dangerText : focusedField === 'email' ? theme.accent : theme.textMuted}
             style={styles.leadingIcon}
           />
           <TextInput
@@ -149,7 +152,7 @@ export const LoginForm: React.FC<LoginFormProps> = ({
               setEmailTouched(true);
             }}
             placeholder="contoh: siswa@sekolah.com"
-            placeholderTextColor="#94A3B8"
+            placeholderTextColor={theme.textMuted}
             keyboardType="email-address"
             autoCapitalize="none"
             autoCorrect={false}
@@ -159,13 +162,13 @@ export const LoginForm: React.FC<LoginFormProps> = ({
             onSubmitEditing={() => passwordRef.current?.focus()}
             maxLength={254}
             editable={!isLocked && !isLoading}
-            style={styles.textInput}
+            style={[styles.textInput, { color: theme.text }]}
           />
         </View>
         {emailError ? (
           <View style={styles.errorRow}>
-            <AlertCircle size={12} color="#DC2626" style={{ marginRight: 4 }} />
-            <Text style={styles.errorText} accessibilityLiveRegion="polite">
+            <AlertCircle size={12} color={theme.dangerText} style={{ marginRight: 4 }} />
+            <Text style={[styles.errorText, { color: theme.dangerText }]} accessibilityLiveRegion="polite">
               {emailError}
             </Text>
           </View>
@@ -174,18 +177,19 @@ export const LoginForm: React.FC<LoginFormProps> = ({
 
       {/* 2. Field Kata Sandi */}
       <View style={styles.inputGroup}>
-        <Text style={styles.label}>KATA SANDI</Text>
+        <Text style={[styles.label, { color: theme.textSub }]}>KATA SANDI</Text>
         <View
           style={[
             styles.inputWrapper,
-            focusedField === 'password' && styles.inputWrapperFocused,
-            Boolean(passwordError) && styles.inputWrapperError,
+            { backgroundColor: theme.inputBg, borderColor: theme.borderStrong },
+            focusedField === 'password' && { backgroundColor: theme.surface, borderColor: theme.accent, borderWidth: 1.5 },
+            Boolean(passwordError) && { backgroundColor: theme.dangerBg, borderColor: theme.dangerText, borderWidth: 1.5 },
             (isLocked || isLoading) && styles.inputWrapperDisabled,
           ]}
         >
           <Lock
             size={18}
-            color={passwordError ? '#DC2626' : focusedField === 'password' ? '#2563EB' : '#94A3B8'}
+            color={passwordError ? theme.dangerText : focusedField === 'password' ? theme.accent : theme.textMuted}
             style={styles.leadingIcon}
           />
           <TextInput
@@ -201,7 +205,7 @@ export const LoginForm: React.FC<LoginFormProps> = ({
               setPasswordTouched(true);
             }}
             placeholder="Masukkan kata sandi akunmu"
-            placeholderTextColor="#94A3B8"
+            placeholderTextColor={theme.textMuted}
             secureTextEntry={!showPassword}
             autoCapitalize="none"
             autoCorrect={false}
@@ -212,7 +216,7 @@ export const LoginForm: React.FC<LoginFormProps> = ({
             onSubmitEditing={handleSubmit}
             maxLength={128}
             editable={!isLocked && !isLoading}
-            style={styles.textInput}
+            style={[styles.textInput, { color: theme.text }]}
           />
           <TouchableOpacity
             onPress={() => setShowPassword((prev) => !prev)}
@@ -221,13 +225,13 @@ export const LoginForm: React.FC<LoginFormProps> = ({
             accessibilityLabel={showPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
             style={styles.eyeButton}
           >
-            {showPassword ? <EyeOff size={18} color="#64748B" /> : <Eye size={18} color="#64748B" />}
+            {showPassword ? <EyeOff size={18} color={theme.textSub} /> : <Eye size={18} color={theme.textSub} />}
           </TouchableOpacity>
         </View>
         {passwordError ? (
           <View style={styles.errorRow}>
-            <AlertCircle size={12} color="#DC2626" style={{ marginRight: 4 }} />
-            <Text style={styles.errorText} accessibilityLiveRegion="polite">
+            <AlertCircle size={12} color={theme.dangerText} style={{ marginRight: 4 }} />
+            <Text style={[styles.errorText, { color: theme.dangerText }]} accessibilityLiveRegion="polite">
               {passwordError}
             </Text>
           </View>
@@ -240,6 +244,7 @@ export const LoginForm: React.FC<LoginFormProps> = ({
         disabled={isLocked || isLoading || googleLoading}
         style={[
           styles.submitButton,
+          { backgroundColor: theme.accentSolid },
           (!isFormValid && (emailTouched || passwordTouched)) && styles.submitButtonInvalid,
           (isLocked || isLoading || googleLoading) && styles.submitButtonDisabled,
         ]}
@@ -263,9 +268,9 @@ export const LoginForm: React.FC<LoginFormProps> = ({
       {onGooglePress ? (
         <View style={styles.googleBlock}>
           <View style={styles.dividerRow}>
-            <View style={styles.dividerLine} />
-            <Text style={styles.dividerText}>atau</Text>
-            <View style={styles.dividerLine} />
+            <View style={[styles.dividerLine, { backgroundColor: theme.borderStrong }]} />
+            <Text style={[styles.dividerText, { color: theme.textMuted }]}>atau</Text>
+            <View style={[styles.dividerLine, { backgroundColor: theme.borderStrong }]} />
           </View>
 
           <GoogleAuthButton
@@ -276,9 +281,9 @@ export const LoginForm: React.FC<LoginFormProps> = ({
           />
 
           {googleError ? (
-            <View style={styles.googleErrorBox}>
-              <AlertCircle size={15} color="#DC2626" style={{ marginRight: 6 }} />
-              <Text style={styles.generalErrorText} accessibilityLiveRegion="polite">
+            <View style={[styles.googleErrorBox, { backgroundColor: theme.dangerBg, borderColor: theme.dangerBorder }]}>
+              <AlertCircle size={15} color={theme.dangerText} style={{ marginRight: 6 }} />
+              <Text style={[styles.generalErrorText, { color: theme.dangerText }]} accessibilityLiveRegion="polite">
                 {googleError}
               </Text>
             </View>
@@ -288,7 +293,7 @@ export const LoginForm: React.FC<LoginFormProps> = ({
 
       {/* 5. Switcher ke Tab Daftar */}
       <View style={styles.switchRow}>
-        <Text style={styles.switchPromptText}>Belum punya akun?</Text>
+        <Text style={[styles.switchPromptText, { color: theme.textSub }]}>Belum punya akun?</Text>
         <TouchableOpacity
           onPress={onSwitchToRegister}
           activeOpacity={0.75}
@@ -296,7 +301,7 @@ export const LoginForm: React.FC<LoginFormProps> = ({
           accessibilityRole="button"
           accessibilityLabel="Buka halaman buat akun baru"
         >
-          <Text style={styles.switchActionText}>Daftar Akun Baru</Text>
+          <Text style={[styles.switchActionText, { color: theme.accent }]}>Daftar Akun Baru</Text>
         </TouchableOpacity>
       </View>
     </View>

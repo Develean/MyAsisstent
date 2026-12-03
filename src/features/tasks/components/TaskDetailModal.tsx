@@ -11,7 +11,8 @@ import {
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
-import { useAppDispatch } from '../../../store/store';
+import { useAppDispatch, useAppSelector } from '../../../store/store';
+import { useAppTheme } from '../../../shared/theme/appTheme';
 import {
   TaskWithSubtasks,
   toggleSubtaskCompletion,
@@ -35,7 +36,9 @@ import {
   Sparkles,
   Clock,
   Play,
-  Calendar,
+  MapPin,
+  Pencil,
+  Check,
 } from 'lucide-react-native';
 import { AnimatedCheckbox } from '../../../shared/components/AnimatedCheckbox';
 import { ActionFeedbackToast, ToastType } from '../../../shared/components/ActionFeedbackToast';
@@ -58,7 +61,22 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
   onStartFocus,
 }) => {
   const dispatch = useAppDispatch();
+  const theme = useAppTheme();
+  const subjects = useAppSelector((state) => state.schedule.subjects);
   const [newSubtaskTitle, setNewSubtaskTitle] = useState('');
+  const [isEditingTask, setIsEditingTask] = useState(false);
+  const [editTitle, setEditTitle] = useState('');
+  const [editPriority, setEditPriority] = useState<'low' | 'normal' | 'urgent'>('normal');
+
+  React.useEffect(() => {
+    if (task && visible) {
+      setIsEditingTask(false);
+      setEditTitle(task.title);
+      setEditPriority(
+        task.priority === 'urgent' || task.priority === 'low' ? task.priority : 'normal'
+      );
+    }
+  }, [task, visible]);
 
   // Toast Action Feedback State
   const [toast, setToast] = useState<{
@@ -78,6 +96,10 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
   };
 
   if (!task) return null;
+
+  const linkedSubject = task.subjectId
+    ? subjects.find((s) => s.id === task.subjectId) || null
+    : null;
 
   const totalSubtasks = task.subtasks.length;
   const completedSubtasks = task.subtasks.filter((s) => s.isCompleted).length;
@@ -220,6 +242,24 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
     showToast('Tenggat Diperbarui', `Batas waktu diubah ke ${formatDeadlineDisplay(newDeadlineISO)}`, 'info');
   };
 
+  const handleSaveTaskEdit = () => {
+    const clean = editTitle.trim();
+    if (!clean) {
+      Alert.alert('Judul Kosong', 'Judul tugas tidak boleh kosong.');
+      return;
+    }
+    triggerHaptic('success');
+    const updated = {
+      ...task,
+      title: clean.slice(0, 120),
+      priority: editPriority,
+    };
+    dispatch(updateTask(updated));
+    LocalDataRepository.saveTask(updated, 'user');
+    setIsEditingTask(false);
+    showToast('Tugas Diperbarui', updated.title, 'success');
+  };
+
   const handleDelete = () => {
     dispatch(deleteTask(task.id));
     LocalDataRepository.deleteTask(task.id);
@@ -229,11 +269,11 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <TouchableWithoutFeedback onPress={onClose}>
-        <View style={styles.overlay}>
+        <View style={[styles.overlay, { backgroundColor: theme.overlayBg }]}>
           <TouchableWithoutFeedback>
             <KeyboardAvoidingView
               behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-              style={styles.modalContent}
+              style={[styles.modalContent, { backgroundColor: theme.surface }]}
             >
               {/* Header */}
               <View style={styles.header}>
@@ -241,13 +281,18 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
                   <View
                     style={[
                       styles.priorityBadge,
-                      { backgroundColor: task.priority === 'urgent' ? '#FEE2E2' : '#F1F5F9' },
+                      {
+                        backgroundColor:
+                          task.priority === 'urgent' ? theme.dangerBg : theme.surfaceAlt,
+                      },
                     ]}
                   >
                     <Text
                       style={[
                         styles.priorityText,
-                        { color: task.priority === 'urgent' ? '#DC2626' : '#64748B' },
+                        {
+                          color: task.priority === 'urgent' ? theme.dangerText : theme.textSub,
+                        },
                       ]}
                     >
                       {task.priority === 'urgent' ? 'Penting' : 'Normal'}
@@ -255,70 +300,206 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
                   </View>
                   {task.deadlineDate ? (
                     <TouchableOpacity
-                      style={styles.deadlineContainer}
+                      style={[
+                        styles.deadlineContainer,
+                        { backgroundColor: theme.accentSoft, borderColor: theme.borderActive },
+                      ]}
                       onPress={handleChangeDeadline}
                       activeOpacity={0.75}
                       accessibilityLabel="Ubah tenggat waktu"
                     >
-                      <Clock size={12} color="#2563EB" />
-                      <Text style={styles.deadlineText}>
-                        Tenggat: {formatDeadlineDisplay(task.deadlineDate)}
+                      <Clock size={12} color={theme.accent} />
+                      <Text style={[styles.deadlineText, { color: theme.accentSoftText }]}>
+                        {formatDeadlineDisplay(task.deadlineDate)}
                       </Text>
-                      <Text style={styles.deadlineChangeHint}>Ubah</Text>
+                      <Text style={[styles.deadlineChangeHint, { color: theme.accent }]}>Ubah</Text>
                     </TouchableOpacity>
                   ) : null}
                 </View>
-                <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-                  <X size={18} color="#64748B" />
-                </TouchableOpacity>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <TouchableOpacity
+                    onPress={() => setIsEditingTask((prev) => !prev)}
+                    style={[
+                      styles.editTaskHeaderBtn,
+                      { backgroundColor: theme.accentSoft, borderColor: theme.borderActive },
+                    ]}
+                    accessibilityLabel="Edit tugas"
+                  >
+                    <Pencil size={13} color={theme.accent} />
+                    <Text style={[styles.editTaskHeaderBtnText, { color: theme.accent }]}>
+                      {isEditingTask ? 'Batal' : 'Edit'}
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={onClose}
+                    style={[styles.closeBtn, { backgroundColor: theme.surfaceAlt }]}
+                  >
+                    <X size={18} color={theme.textSub} />
+                  </TouchableOpacity>
+                </View>
               </View>
 
-              {/* Task Title & Animated Status Toggle */}
-              <View style={styles.titleRow}>
-                <AnimatedCheckbox
-                  checked={task.isCompleted}
-                  onPress={handleToggleMainTask}
-                  size={24}
-                />
-                <Text style={[styles.taskTitle, task.isCompleted && styles.taskTitleCompleted]}>
-                  {task.title}
-                </Text>
-              </View>
+              {isEditingTask ? (
+                <View
+                  style={[
+                    styles.editTaskCard,
+                    { backgroundColor: theme.canvas, borderColor: theme.border },
+                  ]}
+                >
+                  <TextInput
+                    style={[
+                      styles.subtaskInput,
+                      {
+                        backgroundColor: theme.inputBg,
+                        borderColor: theme.borderStrong,
+                        color: theme.text,
+                      },
+                    ]}
+                    value={editTitle}
+                    onChangeText={setEditTitle}
+                    placeholder="Judul tugas…"
+                    placeholderTextColor={theme.textMuted}
+                    maxLength={120}
+                  />
+                  <View style={styles.priorityEditRow}>
+                    {(['low', 'normal', 'urgent'] as const).map((p) => (
+                      <TouchableOpacity
+                        key={p}
+                        style={[
+                          styles.priorityChip,
+                          {
+                            backgroundColor: editPriority === p ? '#2474EB' : theme.surfaceAlt,
+                            borderColor: editPriority === p ? '#2474EB' : theme.border,
+                          },
+                        ]}
+                        onPress={() => setEditPriority(p)}
+                      >
+                        <Text
+                          style={[
+                            styles.priorityChipText,
+                            { color: editPriority === p ? '#FFFFFF' : theme.textSub },
+                          ]}
+                        >
+                          {p === 'urgent' ? 'Penting' : p === 'low' ? 'Santai' : 'Normal'}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                    <TouchableOpacity style={styles.saveEditTaskBtn} onPress={handleSaveTaskEdit}>
+                      <Check size={14} color="#FFFFFF" />
+                      <Text style={styles.saveEditTaskText}>Simpan</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              ) : (
+                <>
+                  {/* Task Title & Animated Status Toggle */}
+                  <View style={styles.titleRow}>
+                    <AnimatedCheckbox
+                      checked={task.isCompleted}
+                      onPress={handleToggleMainTask}
+                      size={24}
+                    />
+                    <Text
+                      style={[
+                        styles.taskTitle,
+                        { color: task.isCompleted ? theme.textMuted : theme.text },
+                        task.isCompleted && styles.taskTitleCompleted,
+                      ]}
+                    >
+                      {task.title}
+                    </Text>
+                  </View>
+
+                  {/* Progressive Disclosure: Linked Subject & Room revealed in Detail Modal */}
+                  {linkedSubject ? (
+                    <View
+                      style={[
+                        styles.linkedMetaRow,
+                        { backgroundColor: theme.canvas, borderColor: theme.border },
+                      ]}
+                    >
+                      <Text style={[styles.linkedMetaText, { color: theme.textSub }]}>
+                        {linkedSubject.name}
+                      </Text>
+                      {linkedSubject.room ? (
+                        <View style={styles.linkedRoomChip}>
+                          <MapPin size={12} color={theme.accent} />
+                          <Text style={[styles.linkedRoomText, { color: theme.text }]}>
+                            {linkedSubject.room}
+                          </Text>
+                        </View>
+                      ) : null}
+                    </View>
+                  ) : null}
+                </>
+              )}
 
               {/* Progress Bar */}
-              <View style={styles.progressContainer}>
+              <View
+                style={[
+                  styles.progressContainer,
+                  { backgroundColor: theme.canvas, borderColor: theme.border },
+                ]}
+              >
                 <View style={styles.progressLabelRow}>
-                  <Text style={styles.progressLabel}>
+                  <Text style={[styles.progressLabel, { color: theme.textSub }]}>
                     Progres Subtask: {completedSubtasks}/{totalSubtasks} Selesai
                   </Text>
-                  <Text style={styles.progressPercentage}>{progressPercent}%</Text>
+                  <Text style={[styles.progressPercentage, { color: theme.accent }]}>
+                    {progressPercent}%
+                  </Text>
                 </View>
-                <View style={styles.progressBarTrack}>
-                  <View style={[styles.progressBarFill, { width: `${progressPercent}%` }]} />
+                <View style={[styles.progressBarTrack, { backgroundColor: theme.rangeTrack }]}>
+                  <View
+                    style={[
+                      styles.progressBarFill,
+                      { width: `${progressPercent}%`, backgroundColor: theme.accent },
+                    ]}
+                  />
                 </View>
               </View>
 
               {/* Auto Breakdown Action Button */}
               {totalSubtasks === 0 && (
-                <TouchableOpacity style={styles.autoBreakdownBtn} onPress={handleAutoBreakdown}>
-                  <Sparkles size={16} color="#2563EB" />
-                  <Text style={styles.autoBreakdownText}>
+                <TouchableOpacity
+                  style={[
+                    styles.autoBreakdownBtn,
+                    { backgroundColor: theme.accentSoft, borderColor: theme.borderActive },
+                  ]}
+                  onPress={handleAutoBreakdown}
+                >
+                  <Sparkles size={15} color={theme.accent} />
+                  <Text style={[styles.autoBreakdownText, { color: theme.accent }]}>
                     Pecah Jadi Langkah-Langkah Mini (Otomatis)
                   </Text>
                 </TouchableOpacity>
               )}
 
               {/* Subtasks List */}
-              <Text style={styles.sectionSubtitle}>Langkah-Langkah Pengerjaan (Subtasks):</Text>
+              <Text style={[styles.sectionSubtitle, { color: theme.text }]}>
+                Langkah-Langkah Pengerjaan:
+              </Text>
               <ScrollView style={styles.subtaskScroll} showsVerticalScrollIndicator={false}>
                 {totalSubtasks === 0 ? (
-                  <View style={styles.actionableEmptySubtasksCard}>
-                    <View style={styles.emptySubtaskIconCircle}>
-                      <Sparkles size={18} color="#2563EB" />
+                  <View
+                    style={[
+                      styles.actionableEmptySubtasksCard,
+                      { backgroundColor: theme.canvas, borderColor: theme.border },
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.emptySubtaskIconCircle,
+                        { backgroundColor: theme.accentSoft },
+                      ]}
+                    >
+                      <Sparkles size={18} color={theme.accent} />
                     </View>
-                    <Text style={styles.emptySubtaskTitle}>Tugas Masih Utuh & Berat?</Text>
-                    <Text style={styles.emptySubtaskSubtitle}>
-                      Pecah tugas ini jadi potongan langkah mini 10-15 menitan agar pikiran tidak jenuh dan cepat selesai.
+                    <Text style={[styles.emptySubtaskTitle, { color: theme.text }]}>
+                      Tugas Masih Utuh &amp; Berat?
+                    </Text>
+                    <Text style={[styles.emptySubtaskSubtitle, { color: theme.textSub }]}>
+                      Pecah tugas ini jadi potongan langkah mini 10–15 menitan agar cepat selesai.
                     </Text>
                     <TouchableOpacity
                       style={styles.emptySubtaskCtaBtn}
@@ -331,7 +512,13 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
                   </View>
                 ) : (
                   task.subtasks.map((sub) => (
-                    <View key={sub.id} style={styles.subtaskItem}>
+                    <View
+                      key={sub.id}
+                      style={[
+                        styles.subtaskItem,
+                        { backgroundColor: theme.canvas, borderColor: theme.border },
+                      ]}
+                    >
                       <AnimatedCheckbox
                         checked={sub.isCompleted}
                         onPress={() => handleToggleSubtask(sub.id, sub.isCompleted)}
@@ -340,6 +527,7 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
                       <Text
                         style={[
                           styles.subtaskTitle,
+                          { color: sub.isCompleted ? theme.textMuted : theme.text },
                           sub.isCompleted && styles.subtaskTitleCompleted,
                         ]}
                         onPress={() => handleToggleSubtask(sub.id, sub.isCompleted)}
@@ -353,7 +541,7 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
                         accessibilityRole="button"
                         accessibilityLabel="Hapus subtask"
                       >
-                        <Trash2 size={16} color="#94A3B8" />
+                        <Trash2 size={16} color={theme.textMuted} />
                       </TouchableOpacity>
                     </View>
                   ))
@@ -363,9 +551,16 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
               {/* Add Custom Subtask Input */}
               <View style={styles.addSubtaskRow}>
                 <TextInput
-                  style={styles.subtaskInput}
-                  placeholder="Tambah langkah mini (+)..."
-                  placeholderTextColor="#94A3B8"
+                  style={[
+                    styles.subtaskInput,
+                    {
+                      backgroundColor: theme.inputBg,
+                      borderColor: theme.borderStrong,
+                      color: theme.text,
+                    },
+                  ]}
+                  placeholder="Tambah langkah mini (+)…"
+                  placeholderTextColor={theme.textMuted}
                   value={newSubtaskTitle}
                   onChangeText={setNewSubtaskTitle}
                   maxLength={120}
@@ -378,13 +573,24 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
 
               {/* Action Buttons: Focus Timer & Delete */}
               <View style={styles.footerRow}>
-                <TouchableOpacity style={styles.focusActionBtn} onPress={handleStartFocus}>
-                  <Play size={16} color="#FFFFFF" fill="#FFFFFF" />
-                  <Text style={styles.focusActionText}>Mulai Sesi Fokus</Text>
+                <TouchableOpacity
+                  style={[styles.focusActionBtn, { backgroundColor: theme.ctaBg }]}
+                  onPress={handleStartFocus}
+                >
+                  <Play size={15} color={theme.ctaText} fill={theme.ctaText} />
+                  <Text style={[styles.focusActionText, { color: theme.ctaText }]}>
+                    Mulai Sesi Fokus
+                  </Text>
                 </TouchableOpacity>
 
-                <TouchableOpacity style={styles.deleteBtn} onPress={handleDelete}>
-                  <Trash2 size={18} color="#EF4444" />
+                <TouchableOpacity
+                  style={[
+                    styles.deleteBtn,
+                    { backgroundColor: theme.dangerBg, borderWidth: 1, borderColor: theme.dangerBorder },
+                  ]}
+                  onPress={handleDelete}
+                >
+                  <Trash2 size={18} color={theme.dangerText} />
                 </TouchableOpacity>
               </View>
 
@@ -471,7 +677,30 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: 12,
-    marginBottom: 14,
+    marginBottom: 10,
+  },
+  linkedMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 11,
+    borderWidth: 1,
+    marginBottom: 12,
+  },
+  linkedMetaText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  linkedRoomChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  linkedRoomText: {
+    fontSize: 12,
+    fontWeight: '600',
   },
   checkButton: {
     marginTop: 2,
@@ -694,6 +923,71 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   emptySubtaskCtaText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
+  editTaskHeaderBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 10,
+  },
+  editTaskHeaderBtnText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#2563EB',
+  },
+  editTaskCard: {
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 14,
+    padding: 10,
+    gap: 8,
+    marginBottom: 12,
+  },
+  priorityEditRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  priorityChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  priorityChipActive: {
+    backgroundColor: '#2563EB',
+    borderColor: '#2563EB',
+  },
+  priorityChipText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: '#475569',
+  },
+  priorityChipTextActive: {
+    color: '#FFFFFF',
+  },
+  saveEditTaskBtn: {
+    marginLeft: 'auto',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#059669',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 9,
+  },
+  saveEditTaskText: {
     fontSize: 12,
     fontWeight: '700',
     color: '#FFFFFF',

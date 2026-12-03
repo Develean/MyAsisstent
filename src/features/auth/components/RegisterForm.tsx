@@ -24,6 +24,7 @@ import {
   validateConfirmPassword,
 } from '../../../shared/utils/authValidation';
 import { GoogleAuthButton } from './GoogleAuthButton';
+import { useAppTheme } from '../../../shared/theme/appTheme';
 
 interface RegisterFormProps {
   onSubmit: (name: string, email: string, pass: string) => Promise<{ ok: boolean; error?: string }>;
@@ -40,6 +41,7 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({
   googleLoading = false,
   googleError = null,
 }) => {
+  const theme = useAppTheme();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -149,20 +151,20 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({
   ]);
 
   return (
-    <View style={styles.card}>
+    <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border, shadowColor: theme.shadowColor }]}>
       {/* Header Form */}
       <View style={styles.cardHeader}>
-        <Text style={styles.cardTitle}>Buat Akun Baru</Text>
-        <Text style={styles.cardSubtitle}>
+        <Text style={[styles.cardTitle, { color: theme.text }]}>Buat Akun Baru</Text>
+        <Text style={[styles.cardSubtitle, { color: theme.textSub }]}>
           Daftarkan akun siswa untuk mengamankan data jadwal dan tugas
         </Text>
       </View>
 
       {/* General / Auth Error Banner */}
       {generalError ? (
-        <View style={styles.generalErrorBox}>
-          <AlertCircle size={15} color="#DC2626" style={{ marginRight: 6 }} />
-          <Text style={styles.generalErrorText} accessibilityLiveRegion="polite">
+        <View style={[styles.generalErrorBox, { backgroundColor: theme.dangerBg, borderColor: theme.dangerBorder }]}>
+          <AlertCircle size={15} color={theme.dangerText} style={{ marginRight: 6 }} />
+          <Text style={[styles.generalErrorText, { color: theme.dangerText }]} accessibilityLiveRegion="polite">
             {generalError}
           </Text>
         </View>
@@ -170,18 +172,19 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({
 
       {/* 1. Field Nama Lengkap */}
       <View style={styles.inputGroup}>
-        <Text style={styles.label}>NAMA LENGKAP</Text>
+        <Text style={[styles.label, { color: theme.textSub }]}>NAMA LENGKAP</Text>
         <View
           style={[
             styles.inputWrapper,
-            focusedField === 'name' && styles.inputWrapperFocused,
-            Boolean(nameError) && styles.inputWrapperError,
+            { backgroundColor: theme.inputBg, borderColor: theme.borderStrong },
+            focusedField === 'name' && { backgroundColor: theme.surface, borderColor: theme.accent, borderWidth: 1.5 },
+            Boolean(nameError) && { backgroundColor: theme.dangerBg, borderColor: theme.dangerText, borderWidth: 1.5 },
             isLoading && styles.inputWrapperDisabled,
           ]}
         >
           <User
             size={18}
-            color={nameError ? '#DC2626' : focusedField === 'name' ? '#2563EB' : '#94A3B8'}
+            color={nameError ? theme.dangerText : focusedField === 'name' ? theme.accent : theme.textMuted}
             style={styles.leadingIcon}
           />
           <TextInput
@@ -197,7 +200,7 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({
               setNameTouched(true);
             }}
             placeholder="Nama lengkap atau panggilan"
-            placeholderTextColor="#94A3B8"
+            placeholderTextColor={theme.textMuted}
             autoCapitalize="words"
             autoCorrect={false}
             autoComplete="name"
@@ -205,13 +208,13 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({
             onSubmitEditing={() => emailRef.current?.focus()}
             maxLength={60}
             editable={!isLoading}
-            style={styles.textInput}
+            style={[styles.textInput, { color: theme.text }]}
           />
         </View>
         {nameError ? (
           <View style={styles.errorRow}>
-            <AlertCircle size={12} color="#DC2626" style={{ marginRight: 4 }} />
-            <Text style={styles.errorText} accessibilityLiveRegion="polite">
+            <AlertCircle size={12} color={theme.dangerText} style={{ marginRight: 4 }} />
+            <Text style={[styles.errorText, { color: theme.dangerText }]} accessibilityLiveRegion="polite">
               {nameError}
             </Text>
           </View>
@@ -220,18 +223,19 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({
 
       {/* 2. Field Email */}
       <View style={styles.inputGroup}>
-        <Text style={styles.label}>EMAIL</Text>
+        <Text style={[styles.label, { color: theme.textSub }]}>EMAIL</Text>
         <View
           style={[
             styles.inputWrapper,
-            focusedField === 'email' && styles.inputWrapperFocused,
-            Boolean(emailError) && styles.inputWrapperError,
+            { backgroundColor: theme.inputBg, borderColor: theme.borderStrong },
+            focusedField === 'email' && { backgroundColor: theme.surface, borderColor: theme.accent, borderWidth: 1.5 },
+            Boolean(emailError) && { backgroundColor: theme.dangerBg, borderColor: theme.dangerText, borderWidth: 1.5 },
             isLoading && styles.inputWrapperDisabled,
           ]}
         >
           <Mail
             size={18}
-            color={emailError ? '#DC2626' : focusedField === 'email' ? '#2563EB' : '#94A3B8'}
+            color={emailError ? theme.dangerText : focusedField === 'email' ? theme.accent : theme.textMuted}
             style={styles.leadingIcon}
           />
           <TextInput
@@ -247,7 +251,7 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({
               setEmailTouched(true);
             }}
             placeholder="contoh: siswa@sekolah.com"
-            placeholderTextColor="#94A3B8"
+            placeholderTextColor={theme.textMuted}
             keyboardType="email-address"
             autoCapitalize="none"
             autoCorrect={false}
@@ -257,13 +261,13 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({
             onSubmitEditing={() => passwordRef.current?.focus()}
             maxLength={254}
             editable={!isLoading}
-            style={styles.textInput}
+            style={[styles.textInput, { color: theme.text }]}
           />
         </View>
         {emailError ? (
           <View style={styles.errorRow}>
-            <AlertCircle size={12} color="#DC2626" style={{ marginRight: 4 }} />
-            <Text style={styles.errorText} accessibilityLiveRegion="polite">
+            <AlertCircle size={12} color={theme.dangerText} style={{ marginRight: 4 }} />
+            <Text style={[styles.errorText, { color: theme.dangerText }]} accessibilityLiveRegion="polite">
               {emailError}
             </Text>
           </View>
@@ -272,18 +276,19 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({
 
       {/* 3. Field Kata Sandi */}
       <View style={styles.inputGroup}>
-        <Text style={styles.label}>KATA SANDI</Text>
+        <Text style={[styles.label, { color: theme.textSub }]}>KATA SANDI</Text>
         <View
           style={[
             styles.inputWrapper,
-            focusedField === 'password' && styles.inputWrapperFocused,
-            Boolean(passwordError) && styles.inputWrapperError,
+            { backgroundColor: theme.inputBg, borderColor: theme.borderStrong },
+            focusedField === 'password' && { backgroundColor: theme.surface, borderColor: theme.accent, borderWidth: 1.5 },
+            Boolean(passwordError) && { backgroundColor: theme.dangerBg, borderColor: theme.dangerText, borderWidth: 1.5 },
             isLoading && styles.inputWrapperDisabled,
           ]}
         >
           <Lock
             size={18}
-            color={passwordError ? '#DC2626' : focusedField === 'password' ? '#2563EB' : '#94A3B8'}
+            color={passwordError ? theme.dangerText : focusedField === 'password' ? theme.accent : theme.textMuted}
             style={styles.leadingIcon}
           />
           <TextInput
@@ -299,7 +304,7 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({
               setPasswordTouched(true);
             }}
             placeholder="Minimal 8 karakter"
-            placeholderTextColor="#94A3B8"
+            placeholderTextColor={theme.textMuted}
             secureTextEntry={!showPassword}
             autoCapitalize="none"
             autoCorrect={false}
@@ -310,7 +315,7 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({
             onSubmitEditing={() => confirmRef.current?.focus()}
             maxLength={128}
             editable={!isLoading}
-            style={styles.textInput}
+            style={[styles.textInput, { color: theme.text }]}
           />
           <TouchableOpacity
             onPress={() => setShowPassword((prev) => !prev)}
@@ -319,13 +324,13 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({
             accessibilityLabel={showPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
             style={styles.eyeButton}
           >
-            {showPassword ? <EyeOff size={18} color="#64748B" /> : <Eye size={18} color="#64748B" />}
+            {showPassword ? <EyeOff size={18} color={theme.textSub} /> : <Eye size={18} color={theme.textSub} />}
           </TouchableOpacity>
         </View>
         {passwordError ? (
           <View style={styles.errorRow}>
-            <AlertCircle size={12} color="#DC2626" style={{ marginRight: 4 }} />
-            <Text style={styles.errorText} accessibilityLiveRegion="polite">
+            <AlertCircle size={12} color={theme.dangerText} style={{ marginRight: 4 }} />
+            <Text style={[styles.errorText, { color: theme.dangerText }]} accessibilityLiveRegion="polite">
               {passwordError}
             </Text>
           </View>
@@ -334,18 +339,27 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({
 
       {/* 4. Field Konfirmasi Kata Sandi */}
       <View style={styles.inputGroup}>
-        <Text style={styles.label}>KONFIRMASI KATA SANDI</Text>
+        <Text style={[styles.label, { color: theme.textSub }]}>KONFIRMASI KATA SANDI</Text>
         <View
           style={[
             styles.inputWrapper,
-            focusedField === 'confirm' && styles.inputWrapperFocused,
-            Boolean(confirmError) && styles.inputWrapperError,
+            { backgroundColor: theme.inputBg, borderColor: theme.borderStrong },
+            focusedField === 'confirm' && { backgroundColor: theme.surface, borderColor: theme.accent, borderWidth: 1.5 },
+            Boolean(confirmError) && { backgroundColor: theme.dangerBg, borderColor: theme.dangerText, borderWidth: 1.5 },
             isLoading && styles.inputWrapperDisabled,
           ]}
         >
           <Lock
             size={18}
-            color={confirmError ? '#DC2626' : isPasswordMatch ? '#15803D' : focusedField === 'confirm' ? '#2563EB' : '#94A3B8'}
+            color={
+              confirmError
+                ? theme.dangerText
+                : isPasswordMatch
+                ? theme.doneText
+                : focusedField === 'confirm'
+                ? theme.accent
+                : theme.textMuted
+            }
             style={styles.leadingIcon}
           />
           <TextInput
@@ -361,7 +375,7 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({
               setConfirmTouched(true);
             }}
             placeholder="Ulangi kata sandi"
-            placeholderTextColor="#94A3B8"
+            placeholderTextColor={theme.textMuted}
             secureTextEntry={!showConfirmPassword}
             autoCapitalize="none"
             autoCorrect={false}
@@ -372,7 +386,7 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({
             onSubmitEditing={handleSubmit}
             maxLength={128}
             editable={!isLoading}
-            style={styles.textInput}
+            style={[styles.textInput, { color: theme.text }]}
           />
           <TouchableOpacity
             onPress={() => setShowConfirmPassword((prev) => !prev)}
@@ -381,22 +395,22 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({
             accessibilityLabel={showConfirmPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
             style={styles.eyeButton}
           >
-            {showConfirmPassword ? <EyeOff size={18} color="#64748B" /> : <Eye size={18} color="#64748B" />}
+            {showConfirmPassword ? <EyeOff size={18} color={theme.textSub} /> : <Eye size={18} color={theme.textSub} />}
           </TouchableOpacity>
         </View>
 
         {/* Live Matching Success Label */}
         {isPasswordMatch ? (
           <View style={styles.successRow}>
-            <Check size={12} color="#15803D" style={{ marginRight: 4 }} />
-            <Text style={styles.successText} accessibilityLiveRegion="polite">
+            <Check size={12} color={theme.doneText} style={{ marginRight: 4 }} />
+            <Text style={[styles.successText, { color: theme.doneText }]} accessibilityLiveRegion="polite">
               Kata sandi cocok
             </Text>
           </View>
         ) : confirmError ? (
           <View style={styles.errorRow}>
-            <AlertCircle size={12} color="#DC2626" style={{ marginRight: 4 }} />
-            <Text style={styles.errorText} accessibilityLiveRegion="polite">
+            <AlertCircle size={12} color={theme.dangerText} style={{ marginRight: 4 }} />
+            <Text style={[styles.errorText, { color: theme.dangerText }]} accessibilityLiveRegion="polite">
               {confirmError}
             </Text>
           </View>
@@ -409,6 +423,7 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({
         disabled={isLoading || googleLoading}
         style={[
           styles.submitButton,
+          { backgroundColor: theme.accentSolid },
           (isLoading || googleLoading) && styles.submitButtonDisabled,
         ]}
         activeOpacity={0.85}
@@ -429,9 +444,9 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({
       {onGooglePress ? (
         <View style={styles.googleBlock}>
           <View style={styles.dividerRow}>
-            <View style={styles.dividerLine} />
-            <Text style={styles.dividerText}>atau</Text>
-            <View style={styles.dividerLine} />
+            <View style={[styles.dividerLine, { backgroundColor: theme.borderStrong }]} />
+            <Text style={[styles.dividerText, { color: theme.textMuted }]}>atau</Text>
+            <View style={[styles.dividerLine, { backgroundColor: theme.borderStrong }]} />
           </View>
 
           <GoogleAuthButton
@@ -442,9 +457,9 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({
           />
 
           {googleError ? (
-            <View style={styles.googleErrorBox}>
-              <AlertCircle size={15} color="#DC2626" style={{ marginRight: 6 }} />
-              <Text style={styles.generalErrorText} accessibilityLiveRegion="polite">
+            <View style={[styles.googleErrorBox, { backgroundColor: theme.dangerBg, borderColor: theme.dangerBorder }]}>
+              <AlertCircle size={15} color={theme.dangerText} style={{ marginRight: 6 }} />
+              <Text style={[styles.generalErrorText, { color: theme.dangerText }]} accessibilityLiveRegion="polite">
                 {googleError}
               </Text>
             </View>
@@ -454,7 +469,7 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({
 
       {/* 7. Switcher ke Tab Masuk */}
       <View style={styles.switchRow}>
-        <Text style={styles.switchPromptText}>Sudah punya akun?</Text>
+        <Text style={[styles.switchPromptText, { color: theme.textSub }]}>Sudah punya akun?</Text>
         <TouchableOpacity
           onPress={onSwitchToLogin}
           activeOpacity={0.75}
@@ -462,7 +477,7 @@ export const RegisterForm: React.FC<RegisterFormProps> = ({
           accessibilityRole="button"
           accessibilityLabel="Buka halaman masuk ke akun"
         >
-          <Text style={styles.switchActionText}>Masuk di sini</Text>
+          <Text style={[styles.switchActionText, { color: theme.accent }]}>Masuk di sini</Text>
         </TouchableOpacity>
       </View>
     </View>

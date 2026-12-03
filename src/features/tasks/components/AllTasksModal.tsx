@@ -12,6 +12,7 @@ import { TaskWithSubtasks } from '../taskSlice';
 import { Subject } from '../../../db/schema';
 import { formatDeadlineDisplay } from '../../../shared/utils/dateUtils';
 import { triggerHaptic } from '../../../shared/utils/haptics';
+import { useAppTheme } from '../../../shared/theme/appTheme';
 import {
   X,
   CheckCircle2,
@@ -41,6 +42,7 @@ export const AllTasksModal: React.FC<AllTasksModalProps> = ({
   onSelectTask,
   onOpenQuickAdd,
 }) => {
+  const theme = useAppTheme();
   const [filter, setFilter] = useState<'all' | 'pending' | 'completed'>('pending');
 
   const filteredTasks = tasks.filter((t) => {
@@ -57,28 +59,28 @@ export const AllTasksModal: React.FC<AllTasksModalProps> = ({
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <TouchableWithoutFeedback onPress={onClose}>
-        <View style={styles.overlay}>
+        <View style={[styles.overlay, { backgroundColor: theme.overlayBg }]}>
           <TouchableWithoutFeedback>
-            <View style={styles.modalContent}>
+            <View style={[styles.modalContent, { backgroundColor: theme.surface }]}>
               {/* Header */}
               <View style={styles.header}>
                 <View style={styles.headerLeft}>
-                  <View style={styles.iconCircle}>
-                    <ListTodo size={18} color="#2563EB" />
+                  <View style={[styles.iconCircle, { backgroundColor: theme.accentSoft }]}>
+                    <ListTodo size={18} color={theme.accent} />
                   </View>
-                  <Text style={styles.title}>Daftar Semua Tugas</Text>
+                  <Text style={[styles.title, { color: theme.text }]}>Daftar Semua Tugas</Text>
                 </View>
                 <TouchableOpacity
                   onPress={onClose}
-                  style={styles.closeBtn}
+                  style={[styles.closeBtn, { backgroundColor: theme.surfaceAlt }]}
                   hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                 >
-                  <X size={18} color="#64748B" />
+                  <X size={18} color={theme.textSub} />
                 </TouchableOpacity>
               </View>
 
               {/* Filter Tabs */}
-              <View style={styles.filterTabs}>
+              <View style={[styles.filterTabs, { backgroundColor: theme.surfaceSoft }]}>
                 {[
                   { key: 'pending', label: 'Tertunda' },
                   { key: 'completed', label: 'Selesai' },
@@ -88,7 +90,10 @@ export const AllTasksModal: React.FC<AllTasksModalProps> = ({
                   return (
                     <TouchableOpacity
                       key={item.key}
-                      style={[styles.filterTab, isActive && styles.filterTabActive]}
+                      style={[
+                        styles.filterTab,
+                        isActive && [styles.filterTabActive, { backgroundColor: theme.surface }],
+                      ]}
                       onPress={() => {
                         triggerHaptic('selection');
                         setFilter(item.key as any);
@@ -97,6 +102,7 @@ export const AllTasksModal: React.FC<AllTasksModalProps> = ({
                       <Text
                         style={[
                           styles.filterTabText,
+                          { color: isActive ? theme.text : theme.textSub },
                           isActive && styles.filterTabTextActive,
                         ]}
                       >
@@ -113,21 +119,23 @@ export const AllTasksModal: React.FC<AllTasksModalProps> = ({
                   filteredTasks.map((t) => {
                     const sub = getSubjectInfo(t.subjectId);
                     const initial = sub?.initial || t.title.charAt(0).toUpperCase() || 'T';
-                    const bgColor = sub?.bgColor || '#DBEAFE';
-                    const textColor = sub?.color || '#1D4ED8';
 
                     return (
                       <TouchableOpacity
                         key={t.id}
-                        style={[styles.taskCard, t.isCompleted && styles.taskCardCompleted]}
+                        style={[
+                          styles.taskCard,
+                          { backgroundColor: theme.canvas, borderColor: theme.border },
+                          t.isCompleted && styles.taskCardCompleted,
+                        ]}
                         onPress={() => {
                           onClose();
                           onSelectTask(t);
                         }}
                         activeOpacity={0.75}
                       >
-                        <View style={[styles.subjectBox, { backgroundColor: bgColor }]}>
-                          <Text style={[styles.subjectInitial, { color: textColor }]}>
+                        <View style={[styles.subjectBox, { backgroundColor: theme.accentSoft }]}>
+                          <Text style={[styles.subjectInitial, { color: theme.accent }]}>
                             {initial}
                           </Text>
                         </View>
@@ -137,6 +145,7 @@ export const AllTasksModal: React.FC<AllTasksModalProps> = ({
                             <Text
                               style={[
                                 styles.taskTitle,
+                                { color: t.isCompleted ? theme.textMuted : theme.text },
                                 t.isCompleted && styles.taskTitleCompleted,
                               ]}
                               numberOfLines={1}
@@ -144,44 +153,46 @@ export const AllTasksModal: React.FC<AllTasksModalProps> = ({
                               {t.title}
                             </Text>
                             {t.priority === 'urgent' && !t.isCompleted && (
-                              <View style={styles.urgentBadge}>
-                                <Text style={styles.urgentBadgeText}>Penting</Text>
+                              <View style={[styles.urgentBadge, { backgroundColor: theme.dangerBg }]}>
+                                <Text style={[styles.urgentBadgeText, { color: theme.dangerText }]}>
+                                  Penting
+                                </Text>
                               </View>
                             )}
                           </View>
 
                           <View style={styles.taskMetaRow}>
-                            <Clock size={11} color="#64748B" />
-                            <Text style={styles.deadlineText}>
-                              Tenggat: {formatDeadlineDisplay(t.deadlineDate)}
+                            <Clock size={11} color={theme.textMuted} />
+                            <Text style={[styles.deadlineText, { color: theme.textMuted }]}>
+                              {formatDeadlineDisplay(t.deadlineDate)}
                             </Text>
                             {t.subtasks.length > 0 && (
-                              <Text style={styles.subtaskBadge}>
-                                • {t.subtasks.filter((s) => s.isCompleted).length}/{t.subtasks.length} subtask
+                              <Text style={[styles.subtaskBadge, { color: theme.accent }]}>
+                                · {t.subtasks.filter((s) => s.isCompleted).length}/{t.subtasks.length} subtask
                               </Text>
                             )}
                           </View>
                         </View>
 
                         {t.isCompleted ? (
-                          <CheckCircle2 size={20} color="#10B981" />
+                          <CheckCircle2 size={20} color={theme.doneText} />
                         ) : (
-                          <View style={styles.uncompletedCircle} />
+                          <View style={[styles.uncompletedCircle, { borderColor: theme.borderStrong }]} />
                         )}
                       </TouchableOpacity>
                     );
                   })
                 ) : (
                   <View style={styles.emptyContainer}>
-                    <CheckSquare size={32} color="#94A3B8" style={{ marginBottom: 8 }} />
-                    <Text style={styles.emptyTitle}>
+                    <CheckSquare size={32} color={theme.textMuted} style={{ marginBottom: 8 }} />
+                    <Text style={[styles.emptyTitle, { color: theme.text }]}>
                       {filter === 'pending'
                         ? 'Semua tugas telah tuntas!'
                         : filter === 'completed'
                         ? 'Belum ada tugas yang diselesaikan'
                         : 'Belum ada tugas tersimpan'}
                     </Text>
-                    <Text style={styles.emptySubtitle}>
+                    <Text style={[styles.emptySubtitle, { color: theme.textSub }]}>
                       {filter === 'pending'
                         ? 'Bagus sekali! Kamu bisa membuat tugas baru untuk target belajarmu selanjutnya.'
                         : 'Tugas yang kamu selesaikan akan tercatat di sini sebagai riwayat.'}

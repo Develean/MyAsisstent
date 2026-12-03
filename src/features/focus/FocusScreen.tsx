@@ -8,7 +8,6 @@ import {
   Platform,
   StatusBar,
   Alert,
-  Animated,
   AppState,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -20,7 +19,6 @@ import {
   resetTimer,
   tick,
   syncFromBackground,
-  claimSessionReward,
   setActiveTask,
   clearActiveTask,
 } from './focusSlice';
@@ -34,82 +32,48 @@ import { LocalDataRepository } from '../../db/repository';
 import { LocalNotificationService } from '../../shared/notifications/notificationService';
 import { generateId } from '../../shared/utils/idGenerator';
 import { triggerHaptic } from '../../shared/utils/haptics';
-import { Sparkles, ChevronDown } from 'lucide-react-native';
+import { Play, Pause, RotateCcw, ChevronDown, SlidersHorizontal, CheckCircle2 } from 'lucide-react-native';
 import { ActionFeedbackToast, ToastType } from '../../shared/components/ActionFeedbackToast';
-
-// Modular Focus Components
-import { TimerRing } from './components/TimerRing';
-import { DurationChips } from './components/DurationChips';
-import { FocusControls } from './components/FocusControls';
+import { WaterWaveHeader } from '../../shared/components/WaterWaveHeader';
+import { useAppTheme } from '../../shared/theme/appTheme';
+import { FocusDurationSlider } from './components/FocusDurationSlider';
+import { WeeklyStudyChart } from './components/WeeklyStudyChart';
 import { FocusSubtaskList } from './components/FocusSubtaskList';
-import { FreeFocusGuidance } from './components/FreeFocusGuidance';
 import { TaskPickerModal } from './components/TaskPickerModal';
 import { CustomDurationModal } from './components/CustomDurationModal';
+import { AikoLiveAvatar } from '../mascot/components/AikoLiveAvatar';
+import { getAikoFocusBrief } from '../mascot/services/aikoBrain';
+import { calculateFocusExp } from './focusExp';
 
 export const FocusScreen: React.FC = () => {
   const dispatch = useAppDispatch();
+  const theme = useAppTheme();
   const focus = useAppSelector((state) => state.focus);
   const tasks = useAppSelector((state) => state.tasks.tasks);
   const subjects = useAppSelector((state) => state.schedule.subjects);
-  const user = useAppSelector((state) => state.user);
+  const dailyFocusMinutes = useAppSelector((state) => state.settings.dailyFocusMinutes);
+  const focusNotifEnabled = useAppSelector((state) => state.settings.notifications.focus);
 
   const [newSubtaskTitle, setNewSubtaskTitle] = useState('');
   const [isCustomModalOpen, setIsCustomModalOpen] = useState(false);
   const [customInputText, setCustomInputText] = useState('');
   const [isTaskPickerOpen, setIsTaskPickerOpen] = useState(false);
   const [sessionCompletedCelebration, setSessionCompletedCelebration] = useState(false);
+  const [lastEarnedExp, setLastEarnedExp] = useState<number>(20);
 
   const focusNotificationIdRef = useRef<string | null>(null);
+  const prevCompletedSessionsRef = useRef(focus.completedSessions);
 
-  // Action Feedback Toast State
   const [toast, setToast] = useState<{
     visible: boolean;
     message: string;
     subMessage?: string;
     type: ToastType;
-  }>({
-    visible: false,
-    message: '',
-    subMessage: '',
-    type: 'success',
-  });
+  }>({ visible: false, message: '', subMessage: '', type: 'success' });
 
   const showToast = (message: string, subMessage?: string, type: ToastType = 'success') => {
     setToast({ visible: true, message, subMessage, type });
   };
-
-  // Live Timer Breathing Pulse Animation
-  const pulseAnim = useRef(new Animated.Value(1)).current;
-
-  useEffect(() => {
-    let animLoop: Animated.CompositeAnimation | null = null;
-    if (focus.isRunning) {
-      animLoop = Animated.loop(
-        Animated.sequence([
-          Animated.timing(pulseAnim, {
-            toValue: 1.04,
-            duration: 1200,
-            useNativeDriver: true,
-          }),
-          Animated.timing(pulseAnim, {
-            toValue: 1,
-            duration: 1200,
-            useNativeDriver: true,
-          }),
-        ])
-      );
-      animLoop.start();
-    } else {
-      Animated.timing(pulseAnim, {
-        toValue: 1,
-        duration: 250,
-        useNativeDriver: true,
-      }).start();
-    }
-    return () => {
-      if (animLoop) animLoop.stop();
-    };
-  }, [focus.isRunning, pulseAnim]);
 
   // Background Recovery: sync wall-clock on app resume
   useEffect(() => {
@@ -118,9 +82,7 @@ export const FocusScreen: React.FC = () => {
         dispatch(syncFromBackground());
       }
     });
-    return () => {
-      subscription.remove();
-    };
+    return () => subscription.remove();
   }, [dispatch]);
 
   // Wall-clock Timer Tick
@@ -136,95 +98,88 @@ export const FocusScreen: React.FC = () => {
     };
   }, [focus.isRunning, dispatch]);
 
-  // Active task selection
+  // Celebrate when a session finishes (EXP & weekly minutes are claimed once globally in App.tsx)
+  useEffect(() => {
+    if (focus.completedSessions > prevCompletedSessionsRef.current) {
+      prevCompletedSessionsRef.current = focus.completedSessions;
+      const reward = calculateFocusExp(focus.durationMinutes || 25);
+      setLastEarnedExp(reward.totalExp);
+      setSessionCompletedCelebration(true);
+      const bonusNote = reward.bonusExp > 0 ? ` (+${reward.bonusExp} bonus fokus)` : '';
+      showToast(
+        'Sesi Fokus Tuntas!',
+        `+${reward.totalExp} EXP diklaim${bonusNote} & streak diperbarui`,
+        'exp'
+      );
+      const timer = setTimeout(() => setSessionCompletedCelebration(false), 4500);
+      return () => clearTimeout(timer);
+    }
+    prevCompletedSessionsRef.current = focus.completedSessions;
+  }, [focus.completedSessions, focus.durationMinutes]);
+
   const activeTask = focus.activeTaskId
     ? tasks.find((t) => t.id === focus.activeTaskId) || null
     : null;
 
-  // Handle session completion reward via Redux persistent state
-  useEffect(() => {
-    if (focus.sessionCompletedPendingReward) {
-      dispatch(claimSessionReward());
-      dispatch(addExp(10));
-      dispatch(recordDailyActivity());
-      LocalDataRepository.recordExpAndActivity(10);
-
-      setSessionCompletedCelebration(true);
-      showToast('Sesi Fokus Tuntas!', '+10 EXP berhasil diklaim & streak diperbarui', 'exp');
-      setTimeout(() => setSessionCompletedCelebration(false), 4500);
+  const getTaskSubjectName = (task?: TaskWithSubtasks | null) => {
+    if (!task) return 'Sesi bebas';
+    if (task.subjectId) {
+      const s = subjects.find((sub) => sub.id === task.subjectId);
+      if (s) return s.name;
     }
-  }, [focus.sessionCompletedPendingReward, dispatch]);
+    const lower = task.title.toLowerCase();
+    if (lower.includes('fisika')) return 'Fisika';
+    if (lower.includes('matematika') || lower.includes('mtk')) return 'Matematika';
+    if (lower.includes('biologi')) return 'Biologi';
+    if (lower.includes('kimia')) return 'Kimia';
+    if (lower.includes('inggris')) return 'Bahasa Inggris';
+    return 'Tugas';
+  };
 
-  // Subtask Handlers with SQLite persistence
   const handleToggleSubtask = (subtaskId: number, currentCompleted: boolean) => {
-    if (activeTask) {
-      if (!currentCompleted) {
-        triggerHaptic('success');
-      } else {
-        triggerHaptic('light');
-      }
-      dispatch(toggleSubtaskCompletion({ taskId: activeTask.id, subtaskId }));
-      LocalDataRepository.updateSubtaskCompletion(subtaskId, !currentCompleted);
-
-      if (!currentCompleted) {
-        dispatch(addExp(5));
-        dispatch(recordDailyActivity());
-        LocalDataRepository.recordExpAndActivity(5);
-        showToast('Langkah Mini Tuntas!', '+5 EXP ditambahkan', 'exp');
-      } else {
-        showToast('Subtask Diperbarui', 'Subtask dikembalikan', 'info');
-      }
+    if (!activeTask) return;
+    triggerHaptic(!currentCompleted ? 'success' : 'light');
+    dispatch(toggleSubtaskCompletion({ taskId: activeTask.id, subtaskId }));
+    LocalDataRepository.updateSubtaskCompletion(subtaskId, !currentCompleted);
+    if (!currentCompleted) {
+      dispatch(addExp(5));
+      dispatch(recordDailyActivity());
+      LocalDataRepository.recordExpAndActivity(5);
+      showToast('Langkah Mini Tuntas!', '+5 EXP ditambahkan', 'exp');
     }
   };
 
   const handleAddNewSubtask = () => {
-    if (!newSubtaskTitle.trim()) return;
-    if (activeTask) {
-      triggerHaptic('medium');
-      const title = newSubtaskTitle.trim();
-      const subtaskId = generateId();
-      const newSubtask = {
-        id: subtaskId,
-        taskId: activeTask.id,
-        title,
-        isCompleted: false,
-        orderIdx: activeTask.subtasks.length,
-      };
-      dispatch(addSubtask({ taskId: activeTask.id, title, id: subtaskId }));
-      LocalDataRepository.saveSubtask(newSubtask);
-      showToast('Langkah Ditambahkan', title, 'info');
-      setNewSubtaskTitle('');
-    } else {
-      Alert.alert('Info', 'Pilih tugas terlebih dahulu untuk menambahkan subtask.');
-    }
-  };
-
-  const handleSelectPreset = (mins: number) => {
-    dispatch(setDuration(mins));
-    showToast('Durasi Disetel', `${mins} menit sesi fokus`, 'info');
+    if (!newSubtaskTitle.trim() || !activeTask) return;
+    triggerHaptic('medium');
+    const title = newSubtaskTitle.trim();
+    const subtaskId = generateId();
+    dispatch(addSubtask({ taskId: activeTask.id, title, id: subtaskId }));
+    LocalDataRepository.saveSubtask({
+      id: subtaskId,
+      taskId: activeTask.id,
+      title,
+      isCompleted: false,
+      orderIdx: activeTask.subtasks.length,
+    });
+    setNewSubtaskTitle('');
   };
 
   const handleTogglePlay = async () => {
     const nextRunning = !focus.isRunning;
-    if (nextRunning) {
-      triggerHaptic('medium');
-    } else {
-      triggerHaptic('light');
-    }
+    triggerHaptic(nextRunning ? 'medium' : 'light');
     dispatch(togglePlayPause());
     if (nextRunning) {
-      showToast('Timer Dimulai', 'Fokus dan kurangi distraksi!', 'info');
-      const notifId = await LocalNotificationService.scheduleFocusEndReminder(
-        focus.remainingSeconds,
-        activeTask?.title
-      );
-      if (notifId) focusNotificationIdRef.current = notifId;
-    } else {
-      showToast('Timer Dijeda', 'Istirahat sejenak atau lanjutkan kembali', 'info');
-      if (focusNotificationIdRef.current) {
-        await LocalNotificationService.cancelNotification(focusNotificationIdRef.current);
-        focusNotificationIdRef.current = null;
+      if (focusNotifEnabled) {
+        const notifId = await LocalNotificationService.scheduleFocusEndReminder(
+          focus.remainingSeconds,
+          activeTask?.title
+        );
+        if (notifId) focusNotificationIdRef.current = notifId;
       }
+    } else if (focusNotificationIdRef.current) {
+      await LocalNotificationService.cancelNotification(focusNotificationIdRef.current);
+      focusNotificationIdRef.current = null;
     }
   };
 
@@ -235,7 +190,6 @@ export const FocusScreen: React.FC = () => {
       await LocalNotificationService.cancelNotification(focusNotificationIdRef.current);
       focusNotificationIdRef.current = null;
     }
-    showToast('Timer Direset', `Waktu dikembalikan ke ${focus.durationMinutes || 25} menit`, 'info');
   };
 
   const handleApplyCustomMinutes = () => {
@@ -244,139 +198,236 @@ export const FocusScreen: React.FC = () => {
       Alert.alert('Durasi Tidak Valid', 'Masukkan angka durasi antara 1 sampai 180 menit.');
       return;
     }
+    const exp = calculateFocusExp(val);
     dispatch(setCustomDuration(val));
     setIsCustomModalOpen(false);
     setCustomInputText('');
-    showToast('Durasi Kustom Disetel', `${val} menit sesi fokus`, 'info');
+    showToast('Durasi Disetel', `${val} menit · target +${exp.totalExp} XP`, 'info');
   };
 
-  const getTaskSubjectName = (task?: TaskWithSubtasks | null) => {
-    if (!task) return 'Fisika';
-    if (task.subjectId) {
-      const s = subjects.find((sub) => sub.id === task.subjectId);
-      if (s) return s.name;
-    }
-    const lower = task.title.toLowerCase();
-    if (lower.includes('fisika')) return 'Fisika';
-    if (lower.includes('matematika') || lower.includes('mtk')) return 'Matematika';
-    if (lower.includes('biologi')) return 'Biologi';
-    if (lower.includes('sejarah')) return 'Sejarah';
-    if (lower.includes('kimia')) return 'Kimia';
-    return 'Umum';
-  };
-
-  // Format mm:ss & circular progress
   const minutes = Math.floor(focus.remainingSeconds / 60);
   const seconds = focus.remainingSeconds % 60;
   const timeString = `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
   const totalSeconds = (focus.durationMinutes || 25) * 60;
-  const progressRatio = totalSeconds > 0
-    ? Math.max(0, Math.min(1, (totalSeconds - focus.remainingSeconds) / totalSeconds))
-    : 0;
-  const circumference = 2 * Math.PI * 100;
-  const strokeDashoffset = circumference * (1 - progressRatio);
+  const progressRatio =
+    totalSeconds > 0
+      ? Math.max(0, Math.min(1, (totalSeconds - focus.remainingSeconds) / totalSeconds))
+      : 0;
   const canReset = focus.isRunning || focus.remainingSeconds !== totalSeconds;
 
+  const exp = calculateFocusExp(focus.durationMinutes || 25);
+  const expSub = exp.tierLabel
+    ? `${exp.tierLabel} · +${exp.bonusExp}`
+    : 'Bonus mulai 30m';
+
+  const aikoFocus = getAikoFocusBrief({
+    isRunning: focus.isRunning,
+    remainingSeconds: focus.remainingSeconds,
+    durationMinutes: focus.durationMinutes,
+    activeTaskTitle: activeTask?.title,
+    justCompleted: sessionCompletedCelebration,
+  });
+  const aikoPose = sessionCompletedCelebration
+    ? 'merayakan'
+    : focus.isRunning
+      ? 'fokus'
+      : 'senang';
+
   const insets = useSafeAreaInsets();
-  const topPadding = Math.max(
-    insets.top,
-    Platform.OS === 'android' ? (StatusBar.currentHeight || 0) : 0,
-    24
-  ) + 10;
-  const bottomScrollPadding = Math.max(insets.bottom, Platform.OS === 'ios' ? 24 : 12) + 80;
+  const topPadding =
+    Math.max(insets.top, Platform.OS === 'android' ? StatusBar.currentHeight || 0 : 0, 20) + 6;
+  const bottomScrollPadding = Math.max(insets.bottom, Platform.OS === 'ios' ? 24 : 12) + 88;
 
   return (
-    <View style={[styles.safeArea, { paddingTop: topPadding }]}>
+    <View style={[styles.safeArea, { backgroundColor: theme.canvas }]}>
       <ScrollView
-        contentContainerStyle={[styles.container, { paddingBottom: bottomScrollPadding }]}
+        contentContainerStyle={{ paddingBottom: bottomScrollPadding }}
         showsVerticalScrollIndicator={false}
       >
-        {/* Header */}
-        <View style={styles.topHeaderRow}>
-          <Text style={styles.screenTitle}>Mode Fokus</Text>
-          <View style={styles.sessionBadge}>
-            <Sparkles size={13} color="#2563EB" style={{ marginRight: 4 }} />
-            <Text style={styles.sessionBadgeText}>
-              {focus.completedSessions} Sesi Selesai
+        {/* 1. CLEAR-WATER WAVE HEADER WITH LIVING TRANSLUCENT AIKO */}
+        <WaterWaveHeader
+          waveStart={theme.waveStart}
+          waveEnd={theme.waveEnd}
+          canvasColor={theme.canvas}
+          paddingTop={topPadding}
+          paddingBottom={34}
+          showRipples
+          rippleAlign="center"
+        >
+          <View style={styles.waveCenter}>
+            <AikoLiveAvatar
+              size={72}
+              onDark
+              pose={aikoPose}
+              mood={aikoFocus.mood}
+            />
+            <TouchableOpacity
+              style={styles.waveTitleBtn}
+              onPress={() => setIsTaskPickerOpen(true)}
+              activeOpacity={0.82}
+            >
+              <Text style={styles.waveTitle} numberOfLines={1}>
+                Mode fokus · {getTaskSubjectName(activeTask)}
+              </Text>
+              <ChevronDown size={15} color="#D6ECFF" />
+            </TouchableOpacity>
+            <Text style={styles.waveSub} numberOfLines={1}>
+              {activeTask ? activeTask.title : 'Ketuk di atas untuk hubungkan tugas'}
             </Text>
           </View>
-        </View>
+        </WaterWaveHeader>
 
-        {/* Celebration Banner */}
-        {sessionCompletedCelebration && (
-          <View style={styles.celebrationBanner}>
-            <Sparkles size={18} color="#059669" />
-            <Text style={styles.celebrationText}>
-              Sesi Fokus Tuntas! Kamu mendapatkan +10 EXP
-            </Text>
-          </View>
-        )}
+        {/* BODY CONTENT */}
+        <View style={styles.bodyWrap}>
+          {/* Session Celebration Banner */}
+          {sessionCompletedCelebration ? (
+            <View
+              style={[
+                styles.celebrationBanner,
+                { backgroundColor: theme.doneBg, borderColor: theme.border },
+              ]}
+            >
+              <CheckCircle2 size={16} color={theme.doneText} />
+              <Text style={[styles.celebrationText, { color: theme.doneText }]}>
+                Sesi fokus tuntas! +{lastEarnedExp} XP ditambahkan
+              </Text>
+            </View>
+          ) : null}
 
-        {/* Active Task Card (Shown when task is linked) */}
-        {activeTask && (
-          <TouchableOpacity
-            style={styles.taskCard}
-            activeOpacity={0.9}
-            onPress={() => setIsTaskPickerOpen(true)}
+          {/* 2. SPLIT TIMER & PROGRESSIVE DURATION-SCALED EXP CARD */}
+          <View
+            style={[
+              styles.splitCard,
+              { backgroundColor: theme.surface, borderColor: theme.border },
+            ]}
           >
-            <View style={styles.taskBadgeBox}>
-              <Text style={styles.taskBadgeText}>
-                {getTaskSubjectName(activeTask).charAt(0).toUpperCase()}
+            <View style={styles.splitLeft}>
+              <Text style={[styles.metaLabel, { color: theme.textMuted }]}>Timer sesi</Text>
+              <Text style={[styles.timerDigits, { color: theme.text }]}>{timeString}</Text>
+              {progressRatio > 0 ? (
+                <View style={[styles.progressTrack, { backgroundColor: theme.rangeTrack }]}>
+                  <View
+                    style={[
+                      styles.progressFill,
+                      {
+                        width: `${Math.round(progressRatio * 100)}%`,
+                        backgroundColor: theme.accent,
+                      },
+                    ]}
+                  />
+                </View>
+              ) : null}
+            </View>
+
+            <View style={[styles.splitRight, { borderLeftColor: theme.border }]}>
+              <Text style={[styles.metaLabel, { color: theme.textMuted }]}>Target selesai</Text>
+              <Text style={[styles.expValue, { color: theme.accent }]}>+{exp.totalExp} XP</Text>
+              <Text
+                style={[
+                  styles.expSubLabel,
+                  { color: exp.bonusExp > 0 ? theme.cyan : theme.textMuted },
+                ]}
+                numberOfLines={1}
+              >
+                {expSub}
               </Text>
             </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.taskCardLabel}>Sedang dikerjakan</Text>
-              <Text style={styles.taskCardTitle} numberOfLines={1}>
-                {activeTask.title}
+          </View>
+
+          {/* 3. DIRECT MANIPULATION SLIDER (10 mnt · 50 mnt · 90 mnt) + PRIMARY ACTION */}
+          <View
+            style={[
+              styles.sliderCard,
+              { backgroundColor: theme.surface, borderColor: theme.border },
+            ]}
+          >
+            <View style={styles.sliderHeaderRow}>
+              <Text style={[styles.sliderLabel, { color: theme.textSub }]}>
+                Atur durasi langsung
               </Text>
+              <TouchableOpacity
+                style={styles.minsValueBtn}
+                onPress={() => {
+                  if (!focus.isRunning) setIsCustomModalOpen(true);
+                }}
+                disabled={focus.isRunning}
+                activeOpacity={0.75}
+              >
+                <Text style={[styles.minsValueText, { color: theme.accent }]}>
+                  {focus.durationMinutes} menit
+                </Text>
+                <SlidersHorizontal size={12} color={theme.accent} />
+              </TouchableOpacity>
             </View>
-            <ChevronDown size={18} color="#4A5670" />
-          </TouchableOpacity>
-        )}
 
-        {/* 1. Timer Ring Component */}
-        <TimerRing
-          timeString={timeString}
-          durationMinutes={focus.durationMinutes}
-          isRunning={focus.isRunning}
-          strokeDashoffset={strokeDashoffset}
-          circumference={circumference}
-          pulseAnim={pulseAnim}
-        />
+            <FocusDurationSlider
+              value={focus.durationMinutes}
+              min={10}
+              max={90}
+              step={5}
+              disabled={focus.isRunning}
+              onChange={(m) => dispatch(setDuration(m))}
+            />
 
-        {/* 2. Duration Chips Component */}
-        <DurationChips
-          durationMinutes={focus.durationMinutes}
-          onSelectPreset={handleSelectPreset}
-          onOpenCustomModal={() => setIsCustomModalOpen(true)}
-        />
+            <View style={styles.ctaRow}>
+              <TouchableOpacity
+                style={[
+                  styles.primaryCta,
+                  {
+                    backgroundColor: focus.isRunning ? theme.ctaPauseBg : theme.ctaBg,
+                  },
+                ]}
+                onPress={handleTogglePlay}
+                activeOpacity={0.86}
+              >
+                {focus.isRunning ? (
+                  <Pause size={16} color={theme.ctaPauseText} fill={theme.ctaPauseText} />
+                ) : (
+                  <Play size={16} color={theme.ctaText} fill={theme.ctaText} />
+                )}
+                <Text
+                  style={[
+                    styles.primaryCtaText,
+                    { color: focus.isRunning ? theme.ctaPauseText : theme.ctaText },
+                  ]}
+                >
+                  {focus.isRunning ? 'Jeda sesi fokus' : 'Mulai sesi fokus'}
+                </Text>
+              </TouchableOpacity>
 
-        {/* 3. Focus Controls (Centered Play/Pause & Balanced Reset) */}
-        <FocusControls
-          isRunning={focus.isRunning}
-          canReset={canReset}
-          onTogglePlay={handleTogglePlay}
-          onResetTimer={handleResetTimer}
-        />
+              {canReset ? (
+                <TouchableOpacity
+                  style={[
+                    styles.resetBtn,
+                    { backgroundColor: theme.surfaceAlt, borderColor: theme.border },
+                  ]}
+                  onPress={handleResetTimer}
+                  activeOpacity={0.8}
+                  accessibilityLabel="Reset timer fokus"
+                >
+                  <RotateCcw size={17} color={theme.textSub} />
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          </View>
 
-        {/* 4. Subtasks List or Free Guidance Component */}
-        {activeTask ? (
-          <FocusSubtaskList
-            subtasks={activeTask.subtasks || []}
-            onToggleSubtask={handleToggleSubtask}
-            newSubtaskTitle={newSubtaskTitle}
-            onChangeNewSubtaskTitle={setNewSubtaskTitle}
-            onAddNewSubtask={handleAddNewSubtask}
-          />
-        ) : (
-          <FreeFocusGuidance
-            activeTasksCount={tasks.filter((t) => !t.isCompleted).length}
-            onOpenTaskPicker={() => setIsTaskPickerOpen(true)}
-          />
-        )}
+          {/* 4. WIDE ROUNDED-RECTANGLE WEEKLY STUDY BAR CHART (Values Above Every Bar) */}
+          <WeeklyStudyChart dailyFocusMinutes={dailyFocusMinutes} />
+
+          {/* 5. LINKED TASK SUBTASKS (When a task is linked) */}
+          {activeTask ? (
+            <FocusSubtaskList
+              subtasks={activeTask.subtasks || []}
+              onToggleSubtask={handleToggleSubtask}
+              newSubtaskTitle={newSubtaskTitle}
+              onChangeNewSubtaskTitle={setNewSubtaskTitle}
+              onAddNewSubtask={handleAddNewSubtask}
+            />
+          ) : null}
+        </View>
       </ScrollView>
 
-      {/* Task Picker Modal */}
+      {/* Modals */}
       <TaskPickerModal
         visible={isTaskPickerOpen}
         onClose={() => setIsTaskPickerOpen(false)}
@@ -387,7 +438,6 @@ export const FocusScreen: React.FC = () => {
         onClearTask={() => dispatch(clearActiveTask())}
       />
 
-      {/* Custom Duration Modal */}
       <CustomDurationModal
         visible={isCustomModalOpen}
         onClose={() => setIsCustomModalOpen(false)}
@@ -396,14 +446,13 @@ export const FocusScreen: React.FC = () => {
         onApplyCustomMinutes={handleApplyCustomMinutes}
       />
 
-      {/* Action Feedback Toast */}
       <ActionFeedbackToast
         visible={toast.visible}
         message={toast.message}
         subMessage={toast.subMessage}
         type={toast.type}
         onDismiss={() => setToast((prev) => ({ ...prev, visible: false }))}
-        topOffset={topPadding + 10}
+        topOffset={topPadding + 8}
       />
     </View>
   );
@@ -412,90 +461,148 @@ export const FocusScreen: React.FC = () => {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: '#F3F6FA',
   },
-  container: {
-    paddingHorizontal: 20,
-    paddingBottom: 40,
-  },
-  topHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
+  waveCenter: {
     alignItems: 'center',
-    marginBottom: 16,
-    paddingTop: 4,
   },
-  screenTitle: {
-    fontSize: 28,
-    fontWeight: '800',
-    color: '#0F1B33',
-    letterSpacing: -0.5,
-  },
-  sessionBadge: {
+  waveTitleBtn: {
+    marginTop: 4,
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#DBEAFE',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 999,
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 2,
   },
-  sessionBadgeText: {
-    color: '#2563EB',
-    fontSize: 12,
+  waveTitle: {
+    fontSize: 17,
     fontWeight: '700',
+    color: '#FFFFFF',
+    letterSpacing: -0.2,
+  },
+  waveSub: {
+    fontSize: 12,
+    color: '#D6ECFF',
+    marginTop: 1,
+  },
+  bodyWrap: {
+    paddingHorizontal: 20,
+    marginTop: 6,
+    gap: 12,
   },
   celebrationBanner: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    backgroundColor: '#D1FAE5',
+    paddingHorizontal: 14,
     paddingVertical: 10,
-    paddingHorizontal: 16,
     borderRadius: 14,
-    marginBottom: 16,
     borderWidth: 1,
-    borderColor: '#A7F3D0',
   },
   celebrationText: {
-    color: '#065F46',
+    fontSize: 12.5,
     fontWeight: '700',
-    fontSize: 13,
   },
-  taskCard: {
+  splitCard: {
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 15,
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#EFF4FB',
-    borderRadius: 16,
-    padding: 12,
-    gap: 12,
-    marginBottom: 10,
   },
-  taskBadgeBox: {
-    width: 38,
-    height: 38,
-    borderRadius: 10,
-    backgroundColor: '#DBEAFE',
+  splitLeft: {
+    flex: 1,
+    paddingRight: 12,
+  },
+  splitRight: {
+    flex: 1,
+    paddingLeft: 14,
+    borderLeftWidth: 1,
+    alignItems: 'flex-end',
+  },
+  metaLabel: {
+    fontSize: 11.5,
+    fontWeight: '500',
+  },
+  timerDigits: {
+    fontSize: 28,
+    fontWeight: '700',
+    marginTop: 2,
+    fontVariant: ['tabular-nums'],
+    letterSpacing: -0.5,
+  },
+  progressTrack: {
+    marginTop: 8,
+    height: 4,
+    borderRadius: 99,
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: '100%',
+    borderRadius: 99,
+  },
+  expValue: {
+    fontSize: 20,
+    fontWeight: '700',
+    marginTop: 2,
+    fontVariant: ['tabular-nums'],
+  },
+  expSubLabel: {
+    fontSize: 11,
+    fontWeight: '500',
+    marginTop: 2,
+  },
+  sliderCard: {
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 15,
+    gap: 10,
+  },
+  sliderHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  sliderLabel: {
+    fontSize: 12.5,
+    fontWeight: '500',
+  },
+  minsValueBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  minsValueText: {
+    fontSize: 13,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  ctaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 2,
+  },
+  primaryCta: {
+    flex: 1,
+    height: 44,
+    borderRadius: 12,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 8,
   },
-  taskBadgeText: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: '#2563EB',
-  },
-  taskCardLabel: {
-    fontSize: 10,
+  primaryCtaText: {
+    fontSize: 13.5,
     fontWeight: '700',
-    color: '#64748B',
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
   },
-  taskCardTitle: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#0F1B33',
-    marginTop: 1,
+  resetBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });
 

@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
   Text,
+  TextInput,
   ScrollView,
   StyleSheet,
   TouchableOpacity,
@@ -12,50 +13,257 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppSelector, useAppDispatch } from '../../store/store';
-import { addExp } from '../user/userSlice';
+import { updateProfile } from '../user/userSlice';
 import { clearSession, updateNeedsCredentials } from '../auth/authSlice';
+import {
+  setManualOfflineMode,
+  selectIsEffectiveOffline,
+} from '../network/networkSlice';
+import {
+  AIKO_VOICE_OPTIONS,
+  AikoVoicePresetId,
+  deriveFallbackUsername,
+  NotificationPrefs,
+  setUsername,
+  setVoicePreset,
+  toggleDarkMode,
+  toggleNotificationPref,
+} from '../settings/settingsSlice';
+import {
+  supabase,
+  SUPABASE_URL,
+  SUPABASE_ANON_KEY,
+  isSupabaseConfigured,
+} from '../auth/services/supabaseAuth';
+import { synthesizeGeminiVoiceReply } from '../ai/services/aiCommandExecutor';
+import { SpeechRecognitionService } from '../ai/services/speechRecognitionService';
+import { AiPreferencesCard } from './components/AiPreferencesCard';
+import { NetworkMonitorService } from '../network/services/networkMonitorService';
+import { GoogleIntegrationService } from '../auth/services/googleIntegrationService';
+import { GoogleDriveSyncOrchestrator } from '../storage/services/googleDriveSyncOrchestrator';
 import { SecureCredentialsBanner } from '../auth/components/SecureCredentialsBanner';
 import { CompleteCredentialsModal } from '../auth/components/CompleteCredentialsModal';
-import { MascotPuppetView } from './mascot/MascotPuppetView';
-import { Cloud, Settings, Share2, RotateCcw, LogOut } from 'lucide-react-native';
-import { EditProfileModal } from './components/EditProfileModal';
+import { AikoVectorRig } from '../mascot/components/AikoVectorRig';
+import { AikoLiveAvatar } from '../mascot/components/AikoLiveAvatar';
+import { WaterWaveHeader } from '../../shared/components/WaterWaveHeader';
+import { useAppTheme } from '../../shared/theme/appTheme';
 import { RestoreDataModal } from './components/RestoreDataModal';
 import { GoogleDriveConnectionCard } from './components/GoogleDriveConnectionCard';
-import { AiPreferencesCard } from './components/AiPreferencesCard';
-import { OfflineModeCard } from './components/OfflineModeCard';
 import { LocalDataRepository } from '../../db/repository';
+import { triggerHaptic } from '../../shared/utils/haptics';
+import {
+  User as UserIcon,
+  Bell,
+  Settings,
+  ChevronRight,
+  ChevronLeft,
+  Moon,
+  WifiOff,
+  Cloud,
+  Volume2,
+  Share2,
+  RotateCcw,
+  LogOut,
+  Check,
+  Play,
+} from 'lucide-react-native';
+
+type ProfileView = 'main' | 'account' | 'notifications' | 'settings';
 
 export const ProfileScreen: React.FC = () => {
   const dispatch = useAppDispatch();
+  const theme = useAppTheme();
   const insets = useSafeAreaInsets();
+
   const user = useAppSelector((state) => state.user);
   const authUser = useAppSelector((state) => state.auth.user);
   const tasks = useAppSelector((state) => state.tasks.tasks);
   const focus = useAppSelector((state) => state.focus);
+  const settings = useAppSelector((state) => state.settings);
+  const isDeviceOnline = useAppSelector((state) => state.network.isDeviceOnline);
+  const manualOfflineMode = useAppSelector((state) => state.network.manualOfflineMode);
+  const isEffectiveOffline = useAppSelector(selectIsEffectiveOffline);
 
-  const [isEditProfileVisible, setIsEditProfileVisible] = useState(false);
+  const [view, setView] = useState<ProfileView>('main');
+  const [driveExpanded, setDriveExpanded] = useState(false);
+  const [voiceExpanded, setVoiceExpanded] = useState(false);
+  const [previewingVoice, setPreviewingVoice] = useState<AikoVoicePresetId | null>(null);
+  const [driveConnected, setDriveConnected] = useState(false);
   const [isRestoreModalVisible, setIsRestoreModalVisible] = useState(false);
   const [isCompleteModalVisible, setIsCompleteModalVisible] = useState(false);
+  const [aikoImpulse, setAikoImpulse] = useState(0);
+
+  // Account editor fields
+  const effectiveUsername =
+    settings.username || user.username || deriveFallbackUsername(user.name, authUser?.email);
+  const [nameInput, setNameInput] = useState(user.name || '');
+  const [usernameInput, setUsernameInput] = useState(effectiveUsername);
+  const [schoolInput, setSchoolInput] = useState(user.school || '');
+  const [gradeInput, setGradeInput] = useState(user.grade || '');
+  const [accountSaved, setAccountSaved] = useState(false);
+
+  const refreshDriveStatus = useCallback(async () => {
+    try {
+      const conn = await GoogleIntegrationService.getConnectionStatus();
+      setDriveConnected(conn.isConnected);
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    refreshDriveStatus();
+  }, [refreshDriveStatus, view]);
+
+  useEffect(() => {
+    if (view === 'account') {
+      setNameInput(user.name || '');
+      setUsernameInput(effectiveUsername);
+      setSchoolInput(user.school || '');
+      setGradeInput(user.grade || '');
+      setAccountSaved(false);
+    }
+  }, [view, user.name, user.school, user.grade, effectiveUsername]);
 
   const completedTasksCount = tasks.filter((t) => t.isCompleted).length;
   const focusSessionsCount = focus.completedSessions || 0;
+  const activeNotifsCount = Object.values(settings.notifications).filter(Boolean).length;
+  const activeVoiceOption =
+    AIKO_VOICE_OPTIONS.find((v) => v.id === settings.voicePreset) || AIKO_VOICE_OPTIONS[0];
 
-  const isBadge1Unlocked = (user.streakDays || 0) >= 1;
-  const isBadge7Unlocked = (user.streakDays || 0) >= 7;
-  const isBadge14Unlocked = (user.streakDays || 0) >= 14;
-  const isBadge30Unlocked = (user.streakDays || 0) >= 30;
-  const unlockedBadgesCount = [isBadge1Unlocked, isBadge7Unlocked, isBadge14Unlocked, isBadge30Unlocked].filter(Boolean).length;
+  const milestones = [1, 7, 14, 30];
 
-  const handleExpBonus = (exp: number) => {
-    dispatch(addExp(exp));
-    LocalDataRepository.recordExpAndActivity(exp);
+  const handleSaveAccount = () => {
+    const trimmedName = nameInput.trim();
+    if (!trimmedName) {
+      Alert.alert('Nama Wajib Diisi', 'Silakan masukkan nama lengkapmu.');
+      return;
+    }
+    const trimmedSchool = schoolInput.trim();
+    const trimmedGrade = gradeInput.trim();
+
+    const cleanUsername = (
+      usernameInput || deriveFallbackUsername(trimmedName, authUser?.email)
+    )
+      .trim()
+      .toLowerCase()
+      .replace(/^@+/, '')
+      .replace(/[^a-z0-9._-]/g, '');
+
+    LocalDataRepository.saveUserProfile({
+      name: trimmedName,
+      username: cleanUsername,
+      school: trimmedSchool,
+      grade: trimmedGrade,
+      currentLevel: user.currentLevel,
+      levelTitle: user.levelTitle,
+      currentExp: user.currentExp,
+      maxExp: user.maxExp,
+      streakDays: user.streakDays,
+      lastActiveDate: user.lastActiveDate,
+      hasCompletedOnboarding: true,
+    });
+
+    dispatch(
+      updateProfile({
+        name: trimmedName,
+        username: cleanUsername,
+        school: trimmedSchool,
+        grade: trimmedGrade,
+      })
+    );
+    dispatch(setUsername(cleanUsername));
+    triggerHaptic('success');
+    setAccountSaved(true);
+    setTimeout(() => setAccountSaved(false), 2200);
+  };
+
+  const handlePreviewVoice = async (voiceId: AikoVoicePresetId) => {
+    if (isEffectiveOffline) {
+      Alert.alert('Mode Offline', 'Matikan Mode Offline untuk mencoba pratinjau suara Aiko.');
+      return;
+    }
+    if (!isSupabaseConfigured) {
+      Alert.alert('Suara Dipilih', `Suara Aiko disetel ke ${voiceId}.`);
+      return;
+    }
+    setPreviewingVoice(voiceId);
+    try {
+      const { data } = await supabase.auth.getSession();
+      const token = data?.session?.access_token;
+      if (!token) {
+        Alert.alert('Suara Dipilih', `Suara Aiko disetel ke ${voiceId}.`);
+        return;
+      }
+      const tts = await synthesizeGeminiVoiceReply(
+        'Halo! Aku Aiko, siap menemani jadwal dan sesi fokus belajarmu hari ini.',
+        {
+          supabaseUrl: SUPABASE_URL,
+          supabaseAnonKey: SUPABASE_ANON_KEY,
+          accessToken: token,
+          voiceName: voiceId,
+        }
+      );
+      if (tts.ok && tts.audioBase64) {
+        await SpeechRecognitionService.playAudioBase64(tts.audioBase64, tts.mimeType);
+      }
+    } catch {
+      // Quiet fallback
+    } finally {
+      setPreviewingVoice(null);
+    }
+  };
+
+  const handleToggleOffline = async () => {
+    const nextValue = !manualOfflineMode;
+    triggerHaptic('selection');
+    dispatch(setManualOfflineMode(nextValue));
+    await NetworkMonitorService.saveManualOfflinePreference(nextValue);
+
+    if (!nextValue && isDeviceOnline) {
+      GoogleIntegrationService.getConnectionStatus()
+        .then((conn) => {
+          if (conn.isConnected) {
+            GoogleDriveSyncOrchestrator.syncNow().catch(() => {});
+          }
+        })
+        .catch(() => {});
+    }
+  };
+
+  const handleBackupNow = async () => {
+    try {
+      const backupData = {
+        app: 'MyAsisten',
+        exportedAt: new Date().toISOString(),
+        profile: {
+          name: user.name || 'Siswa',
+          username: effectiveUsername,
+          school: user.school || '',
+          grade: user.grade || '',
+          streakDays: user.streakDays || 0,
+          currentExp: user.currentExp || 0,
+          currentLevel: user.currentLevel || 1,
+          levelTitle: user.levelTitle || 'Pelajar Baru',
+        },
+        subjects: LocalDataRepository.loadSubjects(),
+        schedules: LocalDataRepository.loadSchedules(),
+        tasks: LocalDataRepository.loadTasks(),
+        exams: LocalDataRepository.loadExams(),
+        notes: LocalDataRepository.loadNotes(),
+      };
+      await Share.share({
+        title: `Backup_MyAsisten_${new Date().toISOString().split('T')[0]}.json`,
+        message: JSON.stringify(backupData, null, 2),
+      });
+    } catch {
+      Alert.alert('Gagal Mencadangkan', 'Terjadi kendala saat mengekspor data cadangan.');
+    }
   };
 
   const handleLogout = () => {
     if (authUser?.needsCredentials) {
       Alert.alert(
-        'Perhatian: Akun Belum Aman',
-        'Akun ini belum memiliki email dan kata sandi. Jika kamu keluar sekarang, kamu tidak akan dapat masuk kembali ke akun ini. Apakah ingin melengkapi kredensial terlebih dahulu?',
+        'Akun Belum Memiliki Sandi',
+        'Lengkapi email & kata sandi terlebih dahulu agar kamu bisa masuk kembali ke akun ini.',
         [
           { text: 'Batal', style: 'cancel' },
           {
@@ -68,345 +276,786 @@ export const ProfileScreen: React.FC = () => {
           },
           {
             text: 'Lengkapi Akun',
-            style: 'default',
             onPress: () => setIsCompleteModalVisible(true),
           },
         ]
       );
-    } else {
-      Alert.alert(
-        'Konfirmasi Keluar',
-        'Apakah kamu yakin ingin keluar dari akun ini?',
-        [
-          { text: 'Batal', style: 'cancel' },
-          {
-            text: 'Keluar',
-            style: 'destructive',
-            onPress: async () => {
-              await LocalDataRepository.clearActiveSession();
-              dispatch(clearSession());
-            },
-          },
-        ]
-      );
+      return;
     }
+
+    Alert.alert('Konfirmasi Keluar', 'Apakah kamu yakin ingin keluar dari akun ini?', [
+      { text: 'Batal', style: 'cancel' },
+      {
+        text: 'Keluar',
+        style: 'destructive',
+        onPress: async () => {
+          await LocalDataRepository.clearActiveSession();
+          dispatch(clearSession());
+        },
+      },
+    ]);
   };
 
-  const expPercentage = Math.min(100, Math.round((user.currentExp / user.maxExp) * 100));
+  const topPadding =
+    Math.max(insets.top, Platform.OS === 'android' ? StatusBar.currentHeight || 0 : 0, 20) + 8;
+  const bottomScrollPadding = Math.max(insets.bottom, Platform.OS === 'ios' ? 24 : 12) + 88;
 
-  // Dynamic safe top padding to prevent ANY status bar overlap on Android & iOS
-  const topPadding = Math.max(
-    insets.top,
-    Platform.OS === 'android' ? (StatusBar.currentHeight || 0) : 0,
-    24
-  ) + 10;
-  const bottomScrollPadding = Math.max(insets.bottom, Platform.OS === 'ios' ? 24 : 12) + 80;
+  const renderSubHeader = (title: string) => (
+    <View
+      style={[
+        styles.subHeader,
+        {
+          paddingTop: topPadding,
+          backgroundColor: theme.surface,
+          borderBottomColor: theme.border,
+        },
+      ]}
+    >
+      <TouchableOpacity
+        style={[styles.backBtn, { backgroundColor: theme.surfaceAlt }]}
+        onPress={() => {
+          triggerHaptic('light');
+          setView('main');
+        }}
+        activeOpacity={0.8}
+        accessibilityLabel="Kembali ke Profil"
+      >
+        <ChevronLeft size={19} color={theme.text} strokeWidth={2} />
+      </TouchableOpacity>
+      <Text style={[styles.subHeaderTitle, { color: theme.text }]}>{title}</Text>
+    </View>
+  );
 
-  const handleBackupNow = async () => {
-    try {
-      const subjects = LocalDataRepository.loadSubjects();
-      const schedules = LocalDataRepository.loadSchedules();
-      const tasksList = LocalDataRepository.loadTasks();
-      const exams = LocalDataRepository.loadExams();
-      const notes = LocalDataRepository.loadNotes();
-      const profile = LocalDataRepository.loadUserProfile();
+  // =========================================================================
+  // SUB-VIEW 1: AKUN (Username, Nama, Sekolah, Kelas, Email)
+  // =========================================================================
+  if (view === 'account') {
+    return (
+      <View style={[styles.safeArea, { backgroundColor: theme.canvas }]}>
+        {renderSubHeader('Akun')}
+        <ScrollView
+          contentContainerStyle={[styles.subContent, { paddingBottom: bottomScrollPadding }]}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+        >
+          <View
+            style={[
+              styles.accountPreviewCard,
+              { backgroundColor: theme.surface, borderColor: theme.border },
+            ]}
+          >
+            <View style={[styles.accountAikoBox, { backgroundColor: theme.accentSoft }]}>
+              <AikoLiveAvatar size={46} pose="senang" onDark={theme.dark} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.accountPreviewName, { color: theme.text }]} numberOfLines={1}>
+                {nameInput.trim() || user.name || 'Teman Belajar'}
+              </Text>
+              <Text style={[styles.accountPreviewMeta, { color: theme.textMuted }]} numberOfLines={1}>
+                @{usernameInput || effectiveUsername} · Lv. {user.currentLevel || 1}
+              </Text>
+            </View>
+          </View>
 
-      // Zero Credential Leakage: Sanitize exported profile data
-      const safeProfile = {
-        name: profile?.name || user.name || 'Siswa',
-        school: profile?.school || user.school || '',
-        grade: profile?.grade || user.grade || '',
-        streakDays: profile?.streakDays || user.streakDays || 0,
-        currentExp: profile?.currentExp || user.currentExp || 0,
-        currentLevel: profile?.currentLevel || user.currentLevel || 1,
-        levelTitle: profile?.levelTitle || user.levelTitle || 'Pelajar Baru',
-      };
+          <View
+            style={[
+              styles.formCard,
+              { backgroundColor: theme.surface, borderColor: theme.border },
+            ]}
+          >
+            <View style={styles.fieldBlock}>
+              <Text style={[styles.fieldLabel, { color: theme.textMuted }]}>Nama lengkap</Text>
+              <TextInput
+                style={[
+                  styles.input,
+                  {
+                    backgroundColor: theme.inputBg,
+                    borderColor: theme.borderStrong,
+                    color: theme.text,
+                  },
+                ]}
+                value={nameInput}
+                onChangeText={setNameInput}
+                placeholder="Nama lengkapmu"
+                placeholderTextColor={theme.textMuted}
+                maxLength={50}
+              />
+            </View>
 
-      const backupData = {
-        app: 'MyAsisten',
-        exportedAt: new Date().toISOString(),
-        profile: safeProfile,
-        subjects,
-        schedules,
-        tasks: tasksList,
-        exams,
-        notes,
-      };
+            <View style={styles.fieldBlock}>
+              <Text style={[styles.fieldLabel, { color: theme.textMuted }]}>Username</Text>
+              <View
+                style={[
+                  styles.usernameWrap,
+                  { backgroundColor: theme.inputBg, borderColor: theme.borderStrong },
+                ]}
+              >
+                <Text style={[styles.atPrefix, { color: theme.textMuted }]}>@</Text>
+                <TextInput
+                  style={[styles.usernameInput, { color: theme.text }]}
+                  value={usernameInput}
+                  onChangeText={setUsernameInput}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  placeholder="username"
+                  placeholderTextColor={theme.textMuted}
+                  maxLength={32}
+                />
+              </View>
+            </View>
 
-      const jsonString = JSON.stringify(backupData, null, 2);
-      await Share.share({
-        title: `Backup_MyAsisten_${new Date().toISOString().split('T')[0]}.json`,
-        message: jsonString,
-      });
-    } catch {
-      Alert.alert('Gagal Mencadangkan', 'Terjadi kendala saat mengekspor data cadangan.');
-    }
-  };
+            <View style={styles.twoColRow}>
+              <View style={[styles.fieldBlock, { flex: 1 }]}>
+                <Text style={[styles.fieldLabel, { color: theme.textMuted }]}>Sekolah</Text>
+                <TextInput
+                  style={[
+                    styles.input,
+                    {
+                      backgroundColor: theme.inputBg,
+                      borderColor: theme.borderStrong,
+                      color: theme.text,
+                    },
+                  ]}
+                  value={schoolInput}
+                  onChangeText={setSchoolInput}
+                  placeholder="SMA / Kampus"
+                  placeholderTextColor={theme.textMuted}
+                  maxLength={50}
+                />
+              </View>
 
+              <View style={[styles.fieldBlock, { flex: 1 }]}>
+                <Text style={[styles.fieldLabel, { color: theme.textMuted }]}>Kelas</Text>
+                <TextInput
+                  style={[
+                    styles.input,
+                    {
+                      backgroundColor: theme.inputBg,
+                      borderColor: theme.borderStrong,
+                      color: theme.text,
+                    },
+                  ]}
+                  value={gradeInput}
+                  onChangeText={setGradeInput}
+                  placeholder="XI IPA 2"
+                  placeholderTextColor={theme.textMuted}
+                  maxLength={40}
+                />
+              </View>
+            </View>
+
+            <View style={[styles.emailRow, { borderTopColor: theme.border }]}>
+              <Text style={[styles.fieldLabel, { color: theme.textMuted }]}>Email akun</Text>
+              <Text style={[styles.emailValue, { color: theme.textSub }]} numberOfLines={1}>
+                {authUser?.email || 'Akun lokal'}
+              </Text>
+            </View>
+          </View>
+
+          <TouchableOpacity
+            style={[styles.savePrimaryBtn, { backgroundColor: theme.ctaBg }]}
+            onPress={handleSaveAccount}
+            activeOpacity={0.86}
+          >
+            <Text style={[styles.savePrimaryBtnText, { color: theme.ctaText }]}>
+              {accountSaved ? 'Informasi akun tersimpan' : 'Simpan perubahan'}
+            </Text>
+          </TouchableOpacity>
+        </ScrollView>
+      </View>
+    );
+  }
+
+  // =========================================================================
+  // SUB-VIEW 2: NOTIFIKASI
+  // =========================================================================
+  if (view === 'notifications') {
+    const notifItems: Array<{
+      key: keyof NotificationPrefs;
+      title: string;
+      desc: string;
+    }> = [
+      { key: 'classes', title: 'Pengingat kelas', desc: '15 menit sebelum pelajaran mulai' },
+      { key: 'exams', title: 'Hitung mundur ujian', desc: 'Pengingat H-3, H-1 & hari H' },
+      { key: 'focus', title: 'Selesai sesi fokus', desc: 'Notifikasi klaim EXP & streak' },
+      { key: 'aiko', title: 'Sapaan proaktif Aiko', desc: 'Saran review singkat harian' },
+    ];
+
+    return (
+      <View style={[styles.safeArea, { backgroundColor: theme.canvas }]}>
+        {renderSubHeader('Notifikasi')}
+        <ScrollView
+          contentContainerStyle={[styles.subContent, { paddingBottom: bottomScrollPadding }]}
+          showsVerticalScrollIndicator={false}
+        >
+          <Text style={[styles.subSectionHint, { color: theme.textSub }]}>
+            Atur jenis pengingat yang boleh dikirim
+          </Text>
+
+          <View
+            style={[
+              styles.menuListCard,
+              { backgroundColor: theme.surface, borderColor: theme.border },
+            ]}
+          >
+            {notifItems.map((it, idx) => {
+              const isOn = settings.notifications[it.key];
+              const isLast = idx === notifItems.length - 1;
+              return (
+                <TouchableOpacity
+                  key={it.key}
+                  style={[
+                    styles.menuRow,
+                    !isLast && { borderBottomWidth: 1, borderBottomColor: theme.border },
+                  ]}
+                  onPress={() => {
+                    triggerHaptic('selection');
+                    dispatch(toggleNotificationPref(it.key));
+                  }}
+                  activeOpacity={0.78}
+                >
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.menuRowTitle, { color: theme.text }]}>{it.title}</Text>
+                    <Text style={[styles.menuRowSub, { color: theme.textMuted }]}>{it.desc}</Text>
+                  </View>
+                  <View
+                    style={[
+                      styles.togglePill,
+                      { backgroundColor: isOn ? '#2474EB' : theme.badgeBg },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.togglePillText,
+                        { color: isOn ? '#FFFFFF' : theme.badgeText },
+                      ]}
+                    >
+                      {isOn ? 'Aktif' : 'Mati'}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        </ScrollView>
+      </View>
+    );
+  }
+
+  // =========================================================================
+  // SUB-VIEW 3: PENGATURAN (Dark Mode, Mode Offline, Google Drive, Suara Aiko)
+  // =========================================================================
+  if (view === 'settings') {
+    return (
+      <View style={[styles.safeArea, { backgroundColor: theme.canvas }]}>
+        {renderSubHeader('Pengaturan')}
+        <ScrollView
+          contentContainerStyle={[styles.subContent, { paddingBottom: bottomScrollPadding }]}
+          showsVerticalScrollIndicator={false}
+        >
+          <Text style={[styles.subSectionHint, { color: theme.textSub }]}>
+            Tampilan, koneksi, cadangan &amp; suara Aiko
+          </Text>
+
+          <View
+            style={[
+              styles.menuListCard,
+              { backgroundColor: theme.surface, borderColor: theme.border },
+            ]}
+          >
+            {/* 1. Mode Gelap */}
+            <TouchableOpacity
+              style={[styles.menuRow, { borderBottomWidth: 1, borderBottomColor: theme.border }]}
+              onPress={() => {
+                triggerHaptic('selection');
+                dispatch(toggleDarkMode());
+              }}
+              activeOpacity={0.78}
+            >
+              <View style={styles.menuRowLeft}>
+                <Moon
+                  size={19}
+                  color={settings.darkMode ? theme.accent : theme.textSub}
+                  strokeWidth={1.75}
+                />
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.menuRowTitle, { color: theme.text }]}>Mode gelap</Text>
+                  <Text style={[styles.menuRowSub, { color: theme.textMuted }]}>
+                    {settings.darkMode ? 'Tema air malam aktif' : 'Tema terang porselen'}
+                  </Text>
+                </View>
+              </View>
+              <View
+                style={[
+                  styles.togglePill,
+                  { backgroundColor: settings.darkMode ? '#2474EB' : theme.badgeBg },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.togglePillText,
+                    { color: settings.darkMode ? '#FFFFFF' : theme.badgeText },
+                  ]}
+                >
+                  {settings.darkMode ? 'Aktif' : 'Mati'}
+                </Text>
+              </View>
+            </TouchableOpacity>
+
+            {/* 2. Mode Offline */}
+            <TouchableOpacity
+              style={[styles.menuRow, { borderBottomWidth: 1, borderBottomColor: theme.border }]}
+              onPress={handleToggleOffline}
+              activeOpacity={0.78}
+            >
+              <View style={styles.menuRowLeft}>
+                <WifiOff
+                  size={19}
+                  color={isEffectiveOffline ? theme.accent : theme.textSub}
+                  strokeWidth={1.75}
+                />
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.menuRowTitle, { color: theme.text }]}>Mode offline</Text>
+                  <Text style={[styles.menuRowSub, { color: theme.textMuted }]}>
+                    {!isDeviceOnline
+                      ? 'Perangkat tanpa internet · AI nonaktif'
+                      : manualOfflineMode
+                        ? 'Perintah suara & chat AI nonaktif'
+                        : 'Nonaktifkan suara & chat AI'}
+                  </Text>
+                </View>
+              </View>
+              <View
+                style={[
+                  styles.togglePill,
+                  { backgroundColor: manualOfflineMode ? '#2474EB' : theme.badgeBg },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.togglePillText,
+                    { color: manualOfflineMode ? '#FFFFFF' : theme.badgeText },
+                  ]}
+                >
+                  {manualOfflineMode ? 'Aktif' : 'Mati'}
+                </Text>
+              </View>
+            </TouchableOpacity>
+
+            {/* 3. Google Drive */}
+            <TouchableOpacity
+              style={[styles.menuRow, { borderBottomWidth: 1, borderBottomColor: theme.border }]}
+              onPress={() => {
+                triggerHaptic('light');
+                setDriveExpanded((prev) => !prev);
+              }}
+              activeOpacity={0.78}
+            >
+              <View style={styles.menuRowLeft}>
+                <Cloud size={19} color={theme.textSub} strokeWidth={1.75} />
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.menuRowTitle, { color: theme.text }]}>Google Drive</Text>
+                  <Text style={[styles.menuRowSub, { color: theme.textMuted }]}>
+                    {driveConnected ? 'Cadangan otomatis aktif' : 'Ketuk untuk kelola sinkronisasi'}
+                  </Text>
+                </View>
+              </View>
+              <Text
+                style={[
+                  styles.driveStatusText,
+                  { color: driveConnected ? theme.doneText : theme.textMuted },
+                ]}
+              >
+                {driveConnected ? 'Terhubung' : 'Atur'}
+              </Text>
+            </TouchableOpacity>
+
+            {/* 4. Suara Aiko */}
+            <TouchableOpacity
+              style={styles.menuRow}
+              onPress={() => {
+                triggerHaptic('selection');
+                setVoiceExpanded((prev) => !prev);
+              }}
+              activeOpacity={0.78}
+            >
+              <View style={styles.menuRowLeft}>
+                <Volume2 size={19} color={theme.textSub} strokeWidth={1.75} />
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.menuRowTitle, { color: theme.text }]}>Suara Aiko</Text>
+                  <Text style={[styles.menuRowSub, { color: theme.textMuted }]}>
+                    {activeVoiceOption.label} · {activeVoiceOption.subtitle}
+                  </Text>
+                </View>
+              </View>
+              <ChevronRight
+                size={17}
+                color={theme.chevColor}
+                style={voiceExpanded ? { transform: [{ rotate: '90deg' }] } : undefined}
+              />
+            </TouchableOpacity>
+          </View>
+
+          {/* Expandable Voice Preset Picker with Preview */}
+          {voiceExpanded ? (
+            <View
+              style={[
+                styles.menuListCard,
+                { backgroundColor: theme.surface, borderColor: theme.border },
+              ]}
+            >
+              {AIKO_VOICE_OPTIONS.map((opt, idx) => {
+                const selected = opt.id === settings.voicePreset;
+                const isLast = idx === AIKO_VOICE_OPTIONS.length - 1;
+                return (
+                  <View
+                    key={opt.id}
+                    style={[
+                      styles.voiceOptionRow,
+                      !isLast && { borderBottomWidth: 1, borderBottomColor: theme.border },
+                    ]}
+                  >
+                    <TouchableOpacity
+                      style={styles.voiceOptionSelect}
+                      onPress={() => {
+                        triggerHaptic('selection');
+                        dispatch(setVoicePreset(opt.id));
+                      }}
+                      activeOpacity={0.78}
+                    >
+                      <View
+                        style={[
+                          styles.voiceRadio,
+                          {
+                            borderColor: selected ? theme.accent : theme.borderStrong,
+                            backgroundColor: selected ? theme.accent : 'transparent',
+                          },
+                        ]}
+                      >
+                        {selected ? <Check size={11} color="#FFFFFF" strokeWidth={2.6} /> : null}
+                      </View>
+                      <View style={{ flex: 1 }}>
+                        <Text style={[styles.menuRowTitle, { color: theme.text }]}>{opt.label}</Text>
+                        <Text style={[styles.menuRowSub, { color: theme.textMuted }]}>
+                          {opt.subtitle}
+                        </Text>
+                      </View>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={[styles.voicePreviewBtn, { backgroundColor: theme.accentSoft }]}
+                      onPress={() => handlePreviewVoice(opt.id)}
+                      disabled={previewingVoice !== null}
+                      activeOpacity={0.8}
+                    >
+                      <Play size={11} color={theme.accent} fill={theme.accent} />
+                      <Text style={[styles.voicePreviewText, { color: theme.accent }]}>
+                        {previewingVoice === opt.id ? 'Memutar…' : 'Uji'}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+                );
+              })}
+            </View>
+          ) : null}
+
+          {/* Expandable Full Google Drive Controls */}
+          {driveExpanded ? (
+            <View style={{ marginHorizontal: -16, marginTop: 4 }}>
+              <GoogleDriveConnectionCard />
+            </View>
+          ) : null}
+
+          {/* AI Autonomy & Timezone Preferences */}
+          <AiPreferencesCard />
+
+          {/* Local JSON Backup & Restore Actions */}
+          <View
+            style={[
+              styles.backupCard,
+              { backgroundColor: theme.surface, borderColor: theme.border },
+            ]}
+          >
+            <Text style={[styles.backupTitle, { color: theme.text }]}>Cadangan lokal (JSON)</Text>
+            <Text style={[styles.backupSub, { color: theme.textMuted }]}>
+              Ekspor atau pulihkan seluruh jadwal, tugas, ujian, dan catatan ke perangkatmu.
+            </Text>
+            <View style={styles.backupBtnsRow}>
+              <TouchableOpacity
+                style={[
+                  styles.backupSecondaryBtn,
+                  { backgroundColor: theme.surfaceAlt, borderColor: theme.borderStrong },
+                ]}
+                onPress={handleBackupNow}
+                activeOpacity={0.8}
+              >
+                <Share2 size={14} color={theme.text} />
+                <Text style={[styles.backupBtnText, { color: theme.text }]}>Cadangkan</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.backupSecondaryBtn,
+                  { backgroundColor: theme.accentSoft, borderColor: theme.borderActive },
+                ]}
+                onPress={() => setIsRestoreModalVisible(true)}
+                activeOpacity={0.8}
+              >
+                <RotateCcw size={14} color={theme.accent} />
+                <Text style={[styles.backupBtnText, { color: theme.accent }]}>Pulihkan</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </ScrollView>
+
+        <RestoreDataModal
+          visible={isRestoreModalVisible}
+          onClose={() => setIsRestoreModalVisible(false)}
+        />
+      </View>
+    );
+  }
+
+  // =========================================================================
+  // MAIN HUB VIEW: PROFIL
+  // =========================================================================
   return (
-    <View style={[styles.safeArea, { paddingTop: topPadding }]}>
+    <View style={[styles.safeArea, { backgroundColor: theme.canvas }]}>
       <ScrollView
-        contentContainerStyle={[styles.container, { paddingBottom: bottomScrollPadding }]}
+        contentContainerStyle={{ paddingBottom: bottomScrollPadding }}
         showsVerticalScrollIndicator={false}
       >
-        {/* Top Header Bar */}
-        <View style={styles.topBar}>
-          <Text style={styles.topBarTitle}>Profil Siswa</Text>
-          <TouchableOpacity
-            style={styles.settingsBtn}
-            activeOpacity={0.8}
-            onPress={() => setIsEditProfileVisible(true)}
-            accessibilityLabel="Edit Profil"
+        {/* 1. CLEAR-WATER WAVE HEADER WITH INTERACTIVE WATER-DROPLET AIKO */}
+        <WaterWaveHeader
+          waveStart={theme.waveStart}
+          waveEnd={theme.waveEnd}
+          canvasColor={theme.canvas}
+          paddingTop={topPadding}
+          paddingBottom={44}
+          showRipples
+          rippleAlign="center"
+        >
+          <View style={styles.hubWaveCenter}>
+            <AikoVectorRig
+              size={92}
+              onDark
+              pose="senang"
+              impulseNonce={aikoImpulse}
+              actionClip="jumpSplash"
+              onPress={() => {
+                triggerHaptic('light');
+                setAikoImpulse((n) => n + 1);
+              }}
+              accessibilityLabel="Ketuk Aiko untuk melompat"
+            />
+            <Text style={styles.hubName} numberOfLines={1}>
+              {user.name || 'Teman Belajar'}
+            </Text>
+            <Text style={styles.hubMeta} numberOfLines={1}>
+              @{effectiveUsername}
+              {user.school ? ` · ${user.school}` : ''} · Lv. {user.currentLevel || 1}
+            </Text>
+          </View>
+        </WaterWaveHeader>
+
+        <View style={styles.hubBody}>
+          {authUser?.needsCredentials ? (
+            <SecureCredentialsBanner onPress={() => setIsCompleteModalVisible(true)} />
+          ) : null}
+
+          {/* 2. QUIET 3-METRIC SUMMARY CARD WITH EXPLICIT UNITS (hari · sesi · tugas) */}
+          <View
+            style={[
+              styles.metricsCard,
+              {
+                backgroundColor: theme.surface,
+                borderColor: theme.border,
+                shadowColor: theme.shadowColor,
+              },
+            ]}
           >
-            <Settings size={18} color="#4A5670" />
+            <View style={styles.metricCol}>
+              <View style={styles.metricValRow}>
+                <Text style={[styles.metricNum, { color: theme.accent }]}>
+                  {user.streakDays || 0}
+                </Text>
+                <Text style={[styles.metricUnit, { color: theme.textMuted }]}>hari</Text>
+              </View>
+              <Text style={[styles.metricLabel, { color: theme.textSub }]}>Streak</Text>
+            </View>
+
+            <View
+              style={[
+                styles.metricCol,
+                {
+                  borderLeftWidth: 1,
+                  borderRightWidth: 1,
+                  borderColor: theme.border,
+                },
+              ]}
+            >
+              <View style={styles.metricValRow}>
+                <Text style={[styles.metricNum, { color: theme.text }]}>
+                  {focusSessionsCount}
+                </Text>
+                <Text style={[styles.metricUnit, { color: theme.textMuted }]}>sesi</Text>
+              </View>
+              <Text style={[styles.metricLabel, { color: theme.textSub }]}>Fokus</Text>
+            </View>
+
+            <View style={styles.metricCol}>
+              <View style={styles.metricValRow}>
+                <Text style={[styles.metricNum, { color: theme.text }]}>
+                  {completedTasksCount}
+                </Text>
+                <Text style={[styles.metricUnit, { color: theme.textMuted }]}>tugas</Text>
+              </View>
+              <Text style={[styles.metricLabel, { color: theme.textSub }]}>Tuntas</Text>
+            </View>
+          </View>
+
+          {/* 3. MENU PROFIL (Bare Line Icons, Generous Spacing, Zero Repetitive Boxes) */}
+          <View style={styles.menuSection}>
+            <Text style={[styles.menuSectionLabel, { color: theme.textSub }]}>Menu profil</Text>
+
+            <View
+              style={[
+                styles.menuListCard,
+                { backgroundColor: theme.surface, borderColor: theme.border },
+              ]}
+            >
+              <TouchableOpacity
+                style={[styles.menuRow, { borderBottomWidth: 1, borderBottomColor: theme.border }]}
+                onPress={() => {
+                  triggerHaptic('light');
+                  setView('account');
+                }}
+                activeOpacity={0.78}
+              >
+                <View style={styles.menuRowLeft}>
+                  <UserIcon size={19} color={theme.accent} strokeWidth={1.75} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.menuRowTitle, { color: theme.text }]}>Akun</Text>
+                    <Text style={[styles.menuRowSub, { color: theme.textMuted }]}>
+                      Username, nama &amp; info profil
+                    </Text>
+                  </View>
+                </View>
+                <ChevronRight size={17} color={theme.chevColor} />
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.menuRow, { borderBottomWidth: 1, borderBottomColor: theme.border }]}
+                onPress={() => {
+                  triggerHaptic('light');
+                  setView('notifications');
+                }}
+                activeOpacity={0.78}
+              >
+                <View style={styles.menuRowLeft}>
+                  <Bell size={19} color={theme.textSub} strokeWidth={1.75} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.menuRowTitle, { color: theme.text }]}>Notifikasi</Text>
+                    <Text style={[styles.menuRowSub, { color: theme.textMuted }]}>
+                      {activeNotifsCount} pengingat aktif
+                    </Text>
+                  </View>
+                </View>
+                <ChevronRight size={17} color={theme.chevColor} />
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.menuRow}
+                onPress={() => {
+                  triggerHaptic('light');
+                  setView('settings');
+                }}
+                activeOpacity={0.78}
+              >
+                <View style={styles.menuRowLeft}>
+                  <Settings size={19} color={theme.textSub} strokeWidth={1.75} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={[styles.menuRowTitle, { color: theme.text }]}>Pengaturan</Text>
+                    <Text style={[styles.menuRowSub, { color: theme.textMuted }]}>
+                      Mode gelap, offline, Drive &amp; suara Aiko
+                    </Text>
+                  </View>
+                </View>
+                <ChevronRight size={17} color={theme.chevColor} />
+              </TouchableOpacity>
+            </View>
+          </View>
+
+          {/* 4. COMPACT STREAK MILESTONES */}
+          <View style={styles.menuSection}>
+            <View style={styles.badgesHeader}>
+              <Text style={[styles.menuSectionLabel, { color: theme.textSub }]}>Lencana streak</Text>
+              <Text style={[styles.badgesCount, { color: theme.textMuted }]}>
+                {milestones.filter((m) => (user.streakDays || 0) >= m).length}/{milestones.length}
+              </Text>
+            </View>
+
+            <View
+              style={[
+                styles.badgesRowCard,
+                { backgroundColor: theme.surface, borderColor: theme.border },
+              ]}
+            >
+              {milestones.map((days) => {
+                const unlocked = (user.streakDays || 0) >= days;
+                return (
+                  <TouchableOpacity
+                    key={days}
+                    style={[
+                      styles.badgeChip,
+                      {
+                        backgroundColor: unlocked ? theme.accentSoft : theme.surfaceAlt,
+                        borderColor: unlocked ? theme.borderActive : theme.border,
+                      },
+                    ]}
+                    onPress={() =>
+                      Alert.alert(
+                        `Lencana ${days} Hari`,
+                        unlocked
+                          ? `Mantap! Kamu sudah menuntaskan target streak ${days} hari.`
+                          : `Pertahankan belajar ${days} hari berturut-turut untuk membuka lencana ini.`
+                      )
+                    }
+                    activeOpacity={0.8}
+                  >
+                    <Text
+                      style={[
+                        styles.badgeNum,
+                        { color: unlocked ? theme.accent : theme.textMuted },
+                      ]}
+                    >
+                      {days}
+                    </Text>
+                    <Text style={[styles.badgeUnit, { color: theme.textMuted }]}>hari</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
+
+          {/* 5. LOGOUT ACTION */}
+          <TouchableOpacity
+            style={[
+              styles.logoutBtn,
+              { backgroundColor: theme.dangerBg, borderColor: theme.dangerBorder },
+            ]}
+            onPress={handleLogout}
+            activeOpacity={0.8}
+            accessibilityRole="button"
+            accessibilityLabel="Keluar dari akun"
+          >
+            <LogOut size={16} color={theme.dangerText} />
+            <Text style={[styles.logoutText, { color: theme.dangerText }]}>Keluar akun</Text>
           </TouchableOpacity>
         </View>
-
-        {/* Banner Lengkapi Akun (Migration / Needs Credentials) */}
-        {authUser?.needsCredentials && (
-          <SecureCredentialsBanner onPress={() => setIsCompleteModalVisible(true)} />
-        )}
-
-        {/* 1. Main Mascot Stage Card (Exact Match Design Image 2) */}
-        <View style={styles.mascotStageCard}>
-          <MascotPuppetView onExpReward={handleExpBonus} />
-
-          {/* User Name & Class */}
-          <Text style={styles.profileName}>{user.name || 'Teman Belajar'}</Text>
-          {(user.school || user.grade) ? (
-            <Text style={styles.profileSchool}>
-              {user.school && user.grade
-                ? `${user.school} · ${user.grade}`
-                : user.school || user.grade}
-            </Text>
-          ) : (
-            <Text style={styles.profileSchool}>Belajar Mandiri</Text>
-          )}
-
-          {/* EXP Level Badge Card (Image 2) */}
-          <View style={styles.expCard}>
-            <View style={styles.expHeader}>
-              <Text style={styles.levelText}>
-                Level {user.currentLevel} · {user.levelTitle}
-              </Text>
-              <Text style={styles.expNumberText}>
-                {user.currentExp} / {user.maxExp} EXP
-              </Text>
-            </View>
-            <View style={styles.expProgressBarBg}>
-              <View style={[styles.expProgressBarFill, { width: `${expPercentage}%` }]} />
-            </View>
-            <Text style={styles.expBonusHint}>
-              Capai Level {user.currentLevel + 1} ({user.currentLevel >= 4 ? 'Legend' : 'Master'}) untuk membuka tema maskot baru!
-            </Text>
-          </View>
-        </View>
-
-        {/* 2. 3 Stat Cards in a Row (Real Data) */}
-        <View style={styles.statsRow}>
-          <View style={styles.statBox}>
-            <Text style={styles.statNumber}>{user.streakDays || 0}</Text>
-            <Text style={styles.statLabel}>Streak hari</Text>
-          </View>
-
-          <View style={styles.statBox}>
-            <Text style={styles.statNumber}>{focusSessionsCount}</Text>
-            <Text style={styles.statLabel}>Sesi fokus</Text>
-          </View>
-
-          <View style={styles.statBox}>
-            <Text style={styles.statNumber}>{completedTasksCount}</Text>
-            <Text style={styles.statLabel}>Tugas selesai</Text>
-          </View>
-        </View>
-
-        {/* 3. Section Lencana (Real Unlocked Status) */}
-        <View style={styles.badgesSection}>
-          <View style={styles.sectionHeaderRow}>
-            <Text style={styles.sectionTitle}>Lencana</Text>
-            <Text style={styles.sectionSubtitle}>{unlockedBadgesCount} dari 12</Text>
-          </View>
-
-          <View style={styles.badgesCard}>
-            {/* Badge 1: 1 Hari Streak */}
-            <TouchableOpacity
-              style={[
-                styles.badgeBox,
-                { backgroundColor: isBadge1Unlocked ? '#FFF1CC' : '#F1F5F9' },
-              ]}
-              activeOpacity={0.8}
-              onPress={() =>
-                Alert.alert(
-                  'Lencana 1 Hari',
-                  isBadge1Unlocked
-                    ? 'Langkah Pertama! Belajar konsisten selama 1 hari (Tuntas)'
-                    : 'Pertahankan belajar 1 hari untuk membuka lencana ini.'
-                )
-              }
-            >
-              <Text
-                style={[
-                  styles.badgeNumber,
-                  { color: isBadge1Unlocked ? '#92400E' : '#94A3B8' },
-                ]}
-              >
-                1
-              </Text>
-            </TouchableOpacity>
-
-            {/* Badge 2: 7 Hari Streak */}
-            <TouchableOpacity
-              style={[
-                styles.badgeBox,
-                { backgroundColor: isBadge7Unlocked ? '#DBEAFE' : '#F1F5F9' },
-              ]}
-              activeOpacity={0.8}
-              onPress={() =>
-                Alert.alert(
-                  'Lencana 7 Hari',
-                  isBadge7Unlocked
-                    ? 'Pejuang Sepekan! Pertahankan 7 hari streak berturut-turut (Tuntas)'
-                    : 'Pertahankan 7 hari streak untuk membuka lencana ini.'
-                )
-              }
-            >
-              <Text
-                style={[
-                  styles.badgeNumber,
-                  { color: isBadge7Unlocked ? '#1D4ED8' : '#94A3B8' },
-                ]}
-              >
-                7
-              </Text>
-            </TouchableOpacity>
-
-            {/* Badge 3: 14 Hari Streak */}
-            <TouchableOpacity
-              style={[
-                styles.badgeBox,
-                { backgroundColor: isBadge14Unlocked ? '#EDE9FE' : '#F1F5F9' },
-              ]}
-              activeOpacity={0.8}
-              onPress={() =>
-                Alert.alert(
-                  'Lencana 14 Hari',
-                  isBadge14Unlocked
-                    ? 'Master Konsistensi! Belajar tekun selama 14 hari (Tuntas)'
-                    : 'Pertahankan 14 hari streak untuk membuka lencana ini.'
-                )
-              }
-            >
-              <Text
-                style={[
-                  styles.badgeNumber,
-                  { color: isBadge14Unlocked ? '#5B21B6' : '#94A3B8' },
-                ]}
-              >
-                14
-              </Text>
-            </TouchableOpacity>
-
-            {/* Badge 4: 30 Hari Streak */}
-            <TouchableOpacity
-              style={[
-                styles.badgeBox,
-                { backgroundColor: isBadge30Unlocked ? '#FEF3C7' : '#F1F5F9' },
-              ]}
-              activeOpacity={0.8}
-              onPress={() =>
-                Alert.alert(
-                  'Lencana 30 Hari',
-                  isBadge30Unlocked
-                    ? 'Legenda Belajar! Capai 30 hari streak untuk membuka lencana emas ini (Tuntas)'
-                    : 'Pertahankan 30 hari streak untuk membuka lencana ini.'
-                )
-              }
-            >
-              <Text
-                style={[
-                  styles.badgeNumber,
-                  { color: isBadge30Unlocked ? '#B45309' : '#94A3B8' },
-                ]}
-              >
-                30
-              </Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-
-        {/* 4. Pengaturan Mode Offline & Input Manual */}
-        <OfflineModeCard />
-
-        {/* 5. Google Drive & Cloud AI Connection */}
-        <GoogleDriveConnectionCard />
-
-        {/* 6. AI Preferences & Timezone */}
-        <AiPreferencesCard />
-
-        {/* 6. Section Pencadangan & Ekspor Data */}
-        <View style={styles.syncCard}>
-          <View style={styles.syncHeaderRow}>
-            <View style={styles.syncTitleLeft}>
-              <View style={styles.cloudIconCircle}>
-                <Cloud size={18} color="#2563EB" />
-              </View>
-              <Text style={styles.syncTitle}>Cadangan & Ekspor Data</Text>
-            </View>
-            <View style={styles.connectedPill}>
-              <Text style={styles.connectedText}>Tersedia</Text>
-            </View>
-          </View>
-          <Text style={styles.syncDesc}>
-            Ekspor seluruh jadwal, tugas, catatan, dan profil belajar Anda ke Google Drive, penyimpanan lokal, atau dibagikan ke perangkat lain secara aman.
-          </Text>
-          <View style={styles.syncButtonsRow}>
-            <TouchableOpacity
-              style={styles.backupButton}
-              onPress={handleBackupNow}
-              activeOpacity={0.8}
-            >
-              <Share2 size={15} color="#0F1B33" style={{ marginRight: 6 }} />
-              <Text style={styles.backupButtonText}>Cadangkan Data</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.restoreButton}
-              onPress={() => setIsRestoreModalVisible(true)}
-              activeOpacity={0.8}
-            >
-              <RotateCcw size={15} color="#2563EB" style={{ marginRight: 6 }} />
-              <Text style={styles.restoreButtonText}>Pulihkan Data</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-
-        {/* 6. Logout Action */}
-        <TouchableOpacity
-          style={styles.logoutButton}
-          onPress={handleLogout}
-          activeOpacity={0.8}
-          accessibilityRole="button"
-          accessibilityLabel="Keluar dari akun"
-        >
-          <LogOut size={16} color="#DC2626" style={{ marginRight: 8 }} />
-          <Text style={styles.logoutButtonText}>Keluar Akun</Text>
-        </TouchableOpacity>
       </ScrollView>
 
-      {/* Modal Edit Profil Pengguna */}
-      <EditProfileModal
-        visible={isEditProfileVisible}
-        onClose={() => setIsEditProfileVisible(false)}
-      />
-
-      {/* Modal Pulihkan Data Cadangan */}
-      <RestoreDataModal
-        visible={isRestoreModalVisible}
-        onClose={() => setIsRestoreModalVisible(false)}
-      />
-
-      {/* Modal Lengkapi Kredensial Akun */}
-      {authUser && (
+      {authUser ? (
         <CompleteCredentialsModal
           visible={isCompleteModalVisible}
           userId={authUser.id}
@@ -420,9 +1069,9 @@ export const ProfileScreen: React.FC = () => {
             );
           }}
           onDismiss={() => setIsCompleteModalVisible(false)}
-          canDismiss={true}
+          canDismiss
         />
-      )}
+      ) : null}
     </View>
   );
 };
@@ -430,295 +1079,342 @@ export const ProfileScreen: React.FC = () => {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: '#F3F6FA',
   },
-  container: {
-    paddingHorizontal: 16,
-    paddingTop: 8,
-    paddingBottom: 100,
-  },
-  topBar: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
+  hubWaveCenter: {
     alignItems: 'center',
-    marginBottom: 10,
-    paddingHorizontal: 4,
   },
-  topBarTitle: {
-    fontSize: 22,
-    fontWeight: '800',
-    color: '#0F1B33',
-    letterSpacing: -0.3,
+  hubName: {
+    fontSize: 19,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    marginTop: 4,
+    letterSpacing: -0.2,
   },
-  settingsBtn: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: '#FFFFFF',
+  hubMeta: {
+    fontSize: 12,
+    color: '#D6ECFF',
+    marginTop: 2,
+  },
+  hubBody: {
+    paddingHorizontal: 20,
+    marginTop: -22,
+    gap: 16,
+    zIndex: 5,
+  },
+  metricsCard: {
+    borderRadius: 18,
+    borderWidth: 1,
+    paddingVertical: 14,
+    paddingHorizontal: 8,
+    flexDirection: 'row',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.06,
+    shadowRadius: 12,
+    elevation: 4,
+  },
+  metricCol: {
+    flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    shadowColor: '#0F1B33',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.04,
-    shadowRadius: 3,
-    elevation: 1,
   },
-  mascotStageCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 24,
-    padding: 18,
-    alignItems: 'center',
-    shadowColor: '#0F1B33',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.03,
-    shadowRadius: 10,
-    elevation: 2,
-    borderWidth: 1,
-    borderColor: '#EBF0F7',
-  },
-  profileName: {
-    fontSize: 22,
-    fontWeight: '800',
-    color: '#0F1B33',
-    marginTop: 8,
-    textAlign: 'center',
-  },
-  profileSchool: {
-    fontSize: 13,
-    color: '#4A5670',
-    fontWeight: '600',
-    marginTop: 2,
-    textAlign: 'center',
-  },
-  expCard: {
-    marginTop: 14,
-    width: '100%',
-    backgroundColor: '#F3F6FA',
-    borderRadius: 18,
-    padding: 12,
-    paddingHorizontal: 14,
-  },
-  expHeader: {
+  metricValRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+    alignItems: 'baseline',
+    gap: 3,
   },
-  levelText: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: '#0F1B33',
+  metricNum: {
+    fontSize: 19,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
-  expNumberText: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: '#0F1B33',
+  metricUnit: {
+    fontSize: 11.5,
+    fontWeight: '500',
   },
-  expProgressBarBg: {
-    height: 8,
-    backgroundColor: '#DCE5F2',
-    borderRadius: 99,
-    overflow: 'hidden',
-    marginTop: 8,
-    marginBottom: 6,
-  },
-  expProgressBarFill: {
-    height: '100%',
-    backgroundColor: '#2563EB',
-    borderRadius: 99,
-  },
-  expBonusHint: {
-    fontSize: 11,
-    color: '#4A5670',
-    fontWeight: '600',
-    marginTop: 2,
-    lineHeight: 15,
-  },
-  statsRow: {
-    marginTop: 12,
-    flexDirection: 'row',
-    gap: 10,
-  },
-  statBox: {
-    flex: 1,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 20,
-    paddingVertical: 14,
-    paddingHorizontal: 6,
-    alignItems: 'center',
-    shadowColor: '#0F1B33',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.03,
-    shadowRadius: 8,
-    elevation: 2,
-    borderWidth: 1,
-    borderColor: '#EBF0F7',
-  },
-  statNumber: {
-    fontSize: 22,
-    fontWeight: '800',
-    color: '#0F1B33',
-  },
-  statLabel: {
-    fontSize: 12,
-    color: '#4A5670',
-    fontWeight: '600',
+  metricLabel: {
+    fontSize: 11.5,
     marginTop: 2,
   },
-  badgesSection: {
-    marginTop: 14,
+  menuSection: {
+    gap: 8,
   },
-  sectionHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 8,
+  menuSectionLabel: {
+    fontSize: 12.5,
+    fontWeight: '500',
     paddingHorizontal: 2,
   },
-  sectionTitle: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: '#0F1B33',
-  },
-  sectionSubtitle: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#4A5670',
-  },
-  badgesCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 22,
-    padding: 14,
-    paddingHorizontal: 16,
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    shadowColor: '#0F1B33',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.03,
-    shadowRadius: 8,
-    elevation: 2,
-    borderWidth: 1,
-    borderColor: '#EBF0F7',
-  },
-  badgeBox: {
-    width: 54,
-    height: 54,
+  menuListCard: {
     borderRadius: 18,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  menuRow: {
+    paddingHorizontal: 16,
+    paddingVertical: 15,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  menuRowLeft: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 15,
+  },
+  menuRowTitle: {
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  menuRowSub: {
+    fontSize: 12,
+    marginTop: 2,
+  },
+  badgesHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 2,
+  },
+  badgesCount: {
+    fontSize: 11.5,
+    fontVariant: ['tabular-nums'],
+  },
+  badgesRowCard: {
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 12,
+    flexDirection: 'row',
+    gap: 8,
+  },
+  badgeChip: {
+    flex: 1,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingVertical: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  badgeNumber: {
-    fontSize: 18,
-    fontWeight: '800',
+  badgeNum: {
+    fontSize: 16,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
-  syncCard: {
-    marginTop: 14,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 22,
-    padding: 16,
-    shadowColor: '#0F1B33',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.03,
-    shadowRadius: 8,
-    elevation: 2,
+  badgeUnit: {
+    fontSize: 10.5,
+    marginTop: 1,
+  },
+  logoutBtn: {
+    height: 46,
+    borderRadius: 14,
     borderWidth: 1,
-    borderColor: '#EBF0F7',
-  },
-  syncHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  syncTitleLeft: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
   },
-  cloudIconCircle: {
+  logoutText: {
+    fontSize: 13.5,
+    fontWeight: '700',
+  },
+  subHeader: {
+    paddingHorizontal: 20,
+    paddingBottom: 14,
+    borderBottomWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  backBtn: {
     width: 36,
     height: 36,
-    borderRadius: 12,
-    backgroundColor: '#EFF6FF',
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  syncTitle: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: '#0F1B33',
-    marginLeft: 10,
-  },
-  connectedPill: {
-    backgroundColor: '#DCFCE7',
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 999,
-  },
-  connectedText: {
-    fontSize: 11,
+  subHeaderTitle: {
+    fontSize: 18,
     fontWeight: '700',
-    color: '#166534',
+    letterSpacing: -0.2,
   },
-  syncDesc: {
-    fontSize: 12,
-    color: '#4A5670',
-    fontWeight: '600',
-    marginTop: 8,
-    lineHeight: 17,
+  subContent: {
+    paddingHorizontal: 20,
+    paddingTop: 16,
+    gap: 14,
   },
-  syncButtonsRow: {
-    flexDirection: 'row',
-    gap: 10,
-    marginTop: 12,
+  subSectionHint: {
+    fontSize: 12.5,
+    paddingHorizontal: 2,
   },
-  backupButton: {
-    flex: 1,
-    height: 42,
-    borderRadius: 14,
+  accountPreviewCard: {
+    borderRadius: 16,
     borderWidth: 1,
-    borderColor: '#DCE5F2',
-    backgroundColor: '#F8FAFC',
+    padding: 14,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    gap: 12,
   },
-  backupButtonText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#0F1B33',
-  },
-  restoreButton: {
-    flex: 1,
-    height: 42,
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: '#BFDBFE',
-    backgroundColor: '#EFF6FF',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  restoreButtonText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#2563EB',
-  },
-  logoutButton: {
+  accountAikoBox: {
+    width: 48,
     height: 48,
     borderRadius: 14,
-    borderWidth: 1.5,
-    borderColor: '#FECACA',
-    backgroundColor: '#FEF2F2',
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  accountPreviewName: {
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  accountPreviewMeta: {
+    fontSize: 12,
+    marginTop: 2,
+    fontVariant: ['tabular-nums'],
+  },
+  formCard: {
+    borderRadius: 18,
+    borderWidth: 1,
+    padding: 16,
+    gap: 12,
+  },
+  fieldBlock: {
+    gap: 6,
+  },
+  fieldLabel: {
+    fontSize: 11.5,
+    fontWeight: '500',
+  },
+  input: {
+    height: 42,
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    fontSize: 13.5,
+    fontWeight: '500',
+  },
+  usernameWrap: {
+    height: 42,
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  atPrefix: {
+    fontSize: 13.5,
+    fontWeight: '600',
+    marginRight: 3,
+  },
+  usernameInput: {
+    flex: 1,
+    fontSize: 13.5,
+    fontWeight: '500',
+  },
+  twoColRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  emailRow: {
+    paddingTop: 10,
+    borderTopWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  emailValue: {
+    fontSize: 12,
+    fontWeight: '500',
+    flexShrink: 1,
+  },
+  savePrimaryBtn: {
+    height: 46,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  savePrimaryBtnText: {
+    fontSize: 13.5,
+    fontWeight: '700',
+  },
+  togglePill: {
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+    borderRadius: 8,
+  },
+  togglePillText: {
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
+  driveStatusText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  voiceOptionRow: {
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  voiceOptionSelect: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  voiceRadio: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    borderWidth: 1.6,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  voicePreviewBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 9,
+  },
+  voicePreviewText: {
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
+  backupCard: {
+    borderRadius: 18,
+    borderWidth: 1,
+    padding: 16,
+    gap: 8,
+  },
+  backupTitle: {
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  backupSub: {
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  backupBtnsRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 4,
+  },
+  backupSecondaryBtn: {
+    flex: 1,
+    height: 40,
+    borderRadius: 11,
+    borderWidth: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 16,
-    marginBottom: 8,
+    gap: 6,
   },
-  logoutButtonText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#DC2626',
+  backupBtnText: {
+    fontSize: 12.5,
+    fontWeight: '600',
   },
 });

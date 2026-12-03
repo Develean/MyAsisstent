@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import {
   View,
   Text,
-  Image,
   TextInput,
   TouchableOpacity,
   ScrollView,
@@ -10,52 +9,55 @@ import {
   Platform,
   StatusBar,
 } from 'react-native';
+import Svg, { Defs, LinearGradient, Stop, Rect, Circle } from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useAppDispatch } from '../../store/store';
+import { useAppDispatch, useAppSelector } from '../../store/store';
 import { completeOnboarding } from '../user/userSlice';
+import { deriveFallbackUsername, setUsername } from '../settings/settingsSlice';
 import { LocalDataRepository } from '../../db/repository';
 import { getDateOnlyString } from '../../shared/utils/dateUtils';
-import { Calendar, Clock, Sparkles, ArrowRight } from 'lucide-react-native';
+import { ArrowRight } from 'lucide-react-native';
+import { AikoLiveAvatar } from '../mascot/components/AikoLiveAvatar';
+import { AikoMood, AikoPose } from '../mascot/services/aikoBrain';
 
-const slides = [
+const slides: Array<{
+  id: number;
+  title: string;
+  desc: string;
+  pose: AikoPose;
+  mood: AikoMood;
+}> = [
   {
     id: 1,
-    title: 'Jadwal & Countdown Ujian',
-    desc: 'Atur jadwal kelas mingguan dan pantau hitung mundur ujian (H-5) agar kamu selalu siap belajar tanpa panik sistem kebut semalam!',
-    image: require('../../../assets/semangat.png'),
-    badge: 'Jadwal Adaptif',
-    icon: <Calendar size={13} color="#2563EB" />,
+    title: 'Kenalan dengan Aiko, pendamping belajarmu',
+    desc: 'Tahan tombol mikrofon untuk atur jadwal kelas, hitung mundur ujian, dan cicil tugas dengan tenang.',
+    pose: 'senang',
+    mood: 'normal',
   },
   {
     id: 2,
-    title: 'Timer Pomodoro & Kustom',
-    desc: 'Cicil belajarmu dengan timer fokus 25/50 menit atau atur durasi bebas sesuai ritme belajarmu. Bebas distraksi dan 100% offline!',
-    image: require('../../../assets/fokus.png'),
-    badge: 'Mode Fokus',
-    icon: <Clock size={13} color="#2563EB" />,
-  },
-  {
-    id: 3,
-    title: 'Maskot Teman Belajar Pintar',
-    desc: 'Ditemani maskot hamster ceria yang hidup! Wajahnya berubah sesuai sisa deadline, melirik, dan selalu siap menemani harimu.',
-    image: require('../../../assets/senang.png'),
-    badge: 'Maskot Interaktif',
-    icon: <Sparkles size={13} color="#2563EB" />,
+    title: 'Ritme belajar jernih setiap hari',
+    desc: 'Aiko hadir duluan saat ujian semakin dekat dan menemani sesi fokusmu sampai tuntas.',
+    pose: 'semangat',
+    mood: 'sparkle',
   },
 ];
 
 export const OnboardingScreen: React.FC = () => {
   const dispatch = useAppDispatch();
+  const existingName = useAppSelector((s) => s.user.name || s.auth.user?.name || '');
+  const authEmail = useAppSelector((s) => s.auth.user?.email || '');
   const [activeSlide, setActiveSlide] = useState(0);
-  const [name, setName] = useState('');
+  const [name, setName] = useState(existingName);
   const [grade, setGrade] = useState('');
   const [school, setSchool] = useState('');
 
+  const isFormSlide = activeSlide >= slides.length;
   const isNameValid = name.trim().length > 0;
-  const isButtonDisabled = activeSlide === 3 && !isNameValid;
+  const isButtonDisabled = isFormSlide && !isNameValid;
 
   const handleNext = () => {
-    if (activeSlide < slides.length) {
+    if (!isFormSlide) {
       setActiveSlide(activeSlide + 1);
     } else {
       handleFinish();
@@ -67,11 +69,12 @@ export const OnboardingScreen: React.FC = () => {
     const trimmedName = name.trim();
     const trimmedGrade = grade.trim();
     const trimmedSchool = school.trim();
+    const initialUsername = deriveFallbackUsername(trimmedName, authEmail);
     const today = getDateOnlyString();
 
-    // Persist to local SQLite
     LocalDataRepository.saveUserProfile({
       name: trimmedName,
+      username: initialUsername,
       grade: trimmedGrade,
       school: trimmedSchool,
       currentLevel: 1,
@@ -83,7 +86,7 @@ export const OnboardingScreen: React.FC = () => {
       hasCompletedOnboarding: true,
     });
 
-    // Update Redux state
+    dispatch(setUsername(initialUsername));
     dispatch(
       completeOnboarding({
         name: trimmedName,
@@ -94,19 +97,34 @@ export const OnboardingScreen: React.FC = () => {
   };
 
   const insets = useSafeAreaInsets();
-  const topPadding = Math.max(
-    insets.top,
-    Platform.OS === 'android' ? (StatusBar.currentHeight || 0) : 0,
-    24
-  ) + 8;
+  const topPadding =
+    Math.max(insets.top, Platform.OS === 'android' ? StatusBar.currentHeight || 0 : 0, 20) + 10;
 
   return (
     <View style={[styles.root, { paddingTop: topPadding }]}>
-      <View style={styles.container}>
-        {/* Top Header / Progress Dots */}
+      {/* Deep Clear Ocean Background Gradient */}
+      <Svg
+        style={StyleSheet.absoluteFill}
+        width="100%"
+        height="100%"
+        preserveAspectRatio="none"
+        viewBox="0 0 100 100"
+        pointerEvents="none"
+      >
+        <Defs>
+          <LinearGradient id="oceanOnboardGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+            <Stop offset="0%" stopColor="#0F234A" />
+            <Stop offset="100%" stopColor="#0B162C" />
+          </LinearGradient>
+        </Defs>
+        <Rect x={0} y={0} width={100} height={100} fill="url(#oceanOnboardGrad)" />
+      </Svg>
+
+      <View style={[styles.container, { paddingBottom: Math.max(insets.bottom + 18, 28) }]}>
+        {/* Top Row: Quiet Skip */}
         <View style={styles.headerRow}>
           <View style={styles.dotsRow}>
-            {[0, 1, 2, 3].map((idx) => (
+            {[0, 1, 2].map((idx) => (
               <View
                 key={idx}
                 style={[
@@ -116,128 +134,109 @@ export const OnboardingScreen: React.FC = () => {
               />
             ))}
           </View>
-          {activeSlide < 3 && (
-            <TouchableOpacity onPress={() => setActiveSlide(3)} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+          {!isFormSlide ? (
+            <TouchableOpacity
+              onPress={() => setActiveSlide(slides.length)}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            >
               <Text style={styles.skipText}>Lewati</Text>
             </TouchableOpacity>
-          )}
+          ) : null}
         </View>
 
-        {/* Carousel Content (Slides 0, 1, 2) */}
-        {activeSlide < 3 ? (
+        {!isFormSlide ? (
           <View style={styles.carouselContainer}>
-            {/* Mascot Art */}
-            <View style={styles.mascotBox}>
-              <Image
-                source={slides[activeSlide].image}
-                style={styles.mascotImage}
-                resizeMode="contain"
+            {/* Centered Translucent Water-Droplet Aiko with Concentric Ripple Rings */}
+            <View style={styles.rippleStage}>
+              <Svg
+                style={StyleSheet.absoluteFill}
+                width="100%"
+                height="100%"
+                viewBox="0 0 220 220"
+                pointerEvents="none"
+              >
+                <Circle cx={110} cy={110} r={66} fill="none" stroke="rgba(125,211,252,0.18)" strokeWidth={1.1} />
+                <Circle cx={110} cy={110} r={96} fill="none" stroke="rgba(125,211,252,0.10)" strokeWidth={1.0} />
+              </Svg>
+              <AikoLiveAvatar
+                size={156}
+                onDark
+                pose={slides[activeSlide].pose}
+                mood={slides[activeSlide].mood}
               />
             </View>
 
-            {/* Feature Badge */}
-            <View style={styles.featureBadge}>
-              {slides[activeSlide].icon}
-              <Text style={styles.badgeText}>
-                {slides[activeSlide].badge}
-              </Text>
-            </View>
-
-            {/* Title & Description */}
-            <Text style={styles.slideTitle}>
-              {slides[activeSlide].title}
-            </Text>
-            <Text style={styles.slideDesc}>
-              {slides[activeSlide].desc}
-            </Text>
+            <Text style={styles.slideTitle}>{slides[activeSlide].title}</Text>
+            <Text style={styles.slideDesc}>{slides[activeSlide].desc}</Text>
           </View>
         ) : (
-          /* Slide 3: Input Nama & Jenjang Siswa (General Input Form - Zero Emojis) */
-          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.formContainer}>
+          <ScrollView
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={styles.formContainer}
+            keyboardShouldPersistTaps="handled"
+          >
             <View style={styles.formHero}>
-              <Image
-                source={require('../../../assets/merayakan.png')}
-                style={styles.formMascotImage}
-                resizeMode="contain"
-              />
-              <Text style={styles.formTitle}>
-                Kenalan Dulu Yuk!
-              </Text>
+              <AikoLiveAvatar size={112} onDark pose="merayakan" mood="sparkle" />
+              <Text style={styles.formTitle}>Kenalan dulu yuk</Text>
               <Text style={styles.formSubtitle}>
-                Siapa nama panggilanmu? Maskot kami ingin menyapamu setiap hari.
+                Tulis nama panggilanmu supaya Aiko bisa menyapamu setiap hari.
               </Text>
             </View>
 
-            {/* 1. Input Nama Panggilan (Wajib) */}
             <View style={styles.inputCard}>
-              <View style={styles.inputHeaderRow}>
-                <Text style={styles.inputLabel}>
-                  NAMA PANGGILAN
-                </Text>
-                <View style={styles.requiredBadge}>
-                  <Text style={styles.requiredBadgeText}>Wajib</Text>
-                </View>
-              </View>
+              <Text style={styles.inputLabel}>Nama panggilan (wajib)</Text>
               <TextInput
                 value={name}
                 onChangeText={setName}
-                placeholder="Misal: Develean atau Budi"
-                placeholderTextColor="#94A3B8"
+                placeholder="Misal: Raka"
+                placeholderTextColor="#64799B"
                 style={styles.textInputBold}
                 autoFocus
               />
             </View>
 
-            {/* 2. Input Jenjang / Status (General Form Input) */}
             <View style={styles.inputCard}>
-              <Text style={styles.inputLabel}>
-                JENJANG / STATUS (OPSIONAL)
-              </Text>
+              <Text style={styles.inputLabel}>Kelas / jenjang (opsional)</Text>
               <TextInput
                 value={grade}
                 onChangeText={setGrade}
-                placeholder="Misal: Kelas 11 MIPA, Mahasiswa, atau Umum"
-                placeholderTextColor="#94A3B8"
+                placeholder="Misal: XI IPA 2 atau Mahasiswa"
+                placeholderTextColor="#64799B"
                 style={styles.textInputRegular}
               />
             </View>
 
-            {/* 3. Input Asal Sekolah / Kampus / Instansi (Opsional) */}
             <View style={styles.inputCard}>
-              <Text style={styles.inputLabel}>
-                ASAL SEKOLAH / KAMPUS / INSTANSI (OPSIONAL)
-              </Text>
+              <Text style={styles.inputLabel}>Sekolah / kampus (opsional)</Text>
               <TextInput
                 value={school}
                 onChangeText={setSchool}
-                placeholder="Misal: SMAN 1 Jakarta atau Universitas Indonesia"
-                placeholderTextColor="#94A3B8"
+                placeholder="Misal: SMA Negeri 3"
+                placeholderTextColor="#64799B"
                 style={styles.textInputRegular}
               />
             </View>
           </ScrollView>
         )}
 
-        {/* Bottom CTA Button */}
+        {/* Quiet Off-White Primary Button (Unslop Dark-Theme Standard — Zero Neon) */}
         <View style={styles.bottomBar}>
           <TouchableOpacity
             onPress={handleNext}
             disabled={isButtonDisabled}
-            style={[
-              styles.ctaButton,
-              isButtonDisabled ? styles.ctaButtonDisabled : styles.ctaButtonActive,
-            ]}
-            activeOpacity={0.85}
+            style={[styles.ctaButton, isButtonDisabled && styles.ctaButtonDisabled]}
+            activeOpacity={0.86}
           >
             <Text style={styles.ctaButtonText}>
-              {activeSlide < 3
+              {!isFormSlide
                 ? 'Lanjut'
                 : isNameValid
-                ? 'Mulai Belajar Sekarang'
-                : 'Isi Nama Panggilan Terlebih Dahulu'}
+                  ? 'Mulai belajar'
+                  : 'Isi nama panggilan dahulu'}
             </Text>
-            {activeSlide < 3 && <ArrowRight size={18} color="#FFFFFF" />}
-            {activeSlide === 3 && isNameValid && <ArrowRight size={18} color="#FFFFFF" />}
+            {(!isFormSlide || isNameValid) ? (
+              <ArrowRight size={17} color="#0E1B33" strokeWidth={2.2} />
+            ) : null}
           </TouchableOpacity>
         </View>
       </View>
@@ -248,190 +247,136 @@ export const OnboardingScreen: React.FC = () => {
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: '#F3F6FA',
+    backgroundColor: '#0B162C',
   },
   container: {
     flex: 1,
-    paddingHorizontal: 24,
+    paddingHorizontal: 26,
     justifyContent: 'space-between',
-    paddingBottom: 24,
+    zIndex: 2,
   },
   headerRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginTop: 8,
+    marginTop: 6,
   },
   dotsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
   },
   dot: {
-    height: 8,
-    borderRadius: 4,
+    height: 6,
+    borderRadius: 3,
   },
   dotActive: {
-    width: 32,
-    backgroundColor: '#2563EB',
+    width: 24,
+    backgroundColor: '#56C4FF',
   },
   dotInactive: {
-    width: 8,
-    backgroundColor: '#E2E8F0',
+    width: 6,
+    backgroundColor: 'rgba(226, 242, 255, 0.24)',
   },
   skipText: {
-    color: '#64748B',
-    fontWeight: '700',
-    fontSize: 14,
+    color: '#9EB2D0',
+    fontWeight: '600',
+    fontSize: 13.5,
   },
   carouselContainer: {
     alignItems: 'center',
     marginVertical: 'auto',
   },
-  mascotBox: {
-    width: 208,
-    height: 208,
+  rippleStage: {
+    width: 216,
+    height: 216,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 24,
   },
-  mascotImage: {
-    width: 192,
-    height: 192,
-  },
-  featureBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#EFF6FF',
-    borderWidth: 1,
-    borderColor: '#BFDBFE',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 20,
-    marginBottom: 12,
-    gap: 6,
-  },
-  badgeText: {
-    color: '#2563EB',
-    fontWeight: '700',
-    fontSize: 12,
-  },
   slideTitle: {
     fontSize: 24,
-    fontWeight: '800',
-    color: '#0F1B33',
+    fontWeight: '700',
+    color: '#FFFFFF',
     textAlign: 'center',
-    marginBottom: 12,
+    lineHeight: 31,
+    letterSpacing: -0.3,
+    marginBottom: 10,
   },
   slideDesc: {
-    color: '#64748B',
+    color: '#A6B9D8',
     textAlign: 'center',
     fontSize: 14,
-    lineHeight: 22,
-    paddingHorizontal: 16,
+    lineHeight: 21,
+    paddingHorizontal: 10,
   },
   formContainer: {
-    paddingVertical: 12,
+    paddingVertical: 14,
+    gap: 12,
   },
   formHero: {
     alignItems: 'center',
-    marginBottom: 20,
-  },
-  formMascotImage: {
-    width: 130,
-    height: 130,
     marginBottom: 8,
   },
   formTitle: {
-    fontSize: 24,
-    fontWeight: '800',
-    color: '#0F1B33',
-    textAlign: 'center',
+    fontSize: 23,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    marginTop: 6,
   },
   formSubtitle: {
-    color: '#64748B',
+    color: '#A6B9D8',
     textAlign: 'center',
     fontSize: 13,
     marginTop: 4,
-    paddingHorizontal: 24,
-    lineHeight: 18,
+    paddingHorizontal: 18,
+    lineHeight: 19,
   },
   inputCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    padding: 16,
+    backgroundColor: 'rgba(21, 34, 56, 0.92)',
+    borderRadius: 15,
+    paddingHorizontal: 15,
+    paddingVertical: 12,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
-    marginBottom: 14,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.04,
-    shadowRadius: 3,
-    elevation: 2,
-  },
-  inputHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 8,
+    borderColor: 'rgba(226, 242, 255, 0.12)',
   },
   inputLabel: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#64748B',
-    marginBottom: 6,
-    letterSpacing: 0.5,
-  },
-  requiredBadge: {
-    backgroundColor: '#EFF6FF',
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 10,
-  },
-  requiredBadgeText: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: '#2563EB',
+    fontSize: 11.5,
+    fontWeight: '500',
+    color: '#9EB2D0',
+    marginBottom: 5,
   },
   textInputBold: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: '#0F1B33',
-    paddingVertical: 4,
+    fontSize: 15.5,
+    fontWeight: '600',
+    color: '#EEF4FF',
+    paddingVertical: 2,
   },
   textInputRegular: {
     fontSize: 14,
-    fontWeight: '600',
-    color: '#0F1B33',
-    paddingVertical: 4,
+    fontWeight: '500',
+    color: '#EEF4FF',
+    paddingVertical: 2,
   },
   bottomBar: {
     marginTop: 12,
   },
   ctaButton: {
-    borderRadius: 16,
-    paddingVertical: 16,
+    borderRadius: 14,
+    paddingVertical: 15,
+    backgroundColor: '#FFFFFF',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
   },
-  ctaButtonActive: {
-    backgroundColor: '#2563EB',
-    shadowColor: '#2563EB',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
-    elevation: 4,
-  },
   ctaButtonDisabled: {
-    backgroundColor: '#CBD5E1',
-    elevation: 0,
+    opacity: 0.45,
   },
   ctaButtonText: {
-    color: '#FFFFFF',
+    color: '#0E1B33',
     fontWeight: '700',
-    fontSize: 15,
+    fontSize: 14.5,
   },
 });
 

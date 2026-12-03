@@ -19,6 +19,7 @@ import { generateId } from '../../../shared/utils/idGenerator';
 import { ActionFeedbackToast, ToastType } from '../../../shared/components/ActionFeedbackToast';
 import { formatIndonesianFullDate } from '../../../shared/utils/dateUtils';
 import { triggerHaptic } from '../../../shared/utils/haptics';
+import { useAppTheme } from '../../../shared/theme/appTheme';
 import {
   X,
   FileText,
@@ -42,6 +43,7 @@ export const NotesModal: React.FC<NotesModalProps> = ({
   defaultSubjectId,
 }) => {
   const dispatch = useAppDispatch();
+  const theme = useAppTheme();
   const notes = useAppSelector((state) => state.notes.notes);
   const subjects = useAppSelector((state) => state.schedule.subjects);
 
@@ -120,28 +122,36 @@ export const NotesModal: React.FC<NotesModalProps> = ({
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <TouchableWithoutFeedback onPress={onClose}>
-        <View style={styles.overlay}>
+        <View style={[styles.overlay, { backgroundColor: theme.overlayBg }]}>
           <TouchableWithoutFeedback>
             <KeyboardAvoidingView
               behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-              style={styles.modalContent}
+              style={[styles.modalContent, { backgroundColor: theme.surface }]}
             >
               {/* Header */}
               <View style={styles.header}>
                 <View style={styles.headerTitleRow}>
-                  <View style={styles.headerIconCircle}>
-                    <FileText size={18} color="#2563EB" />
+                  <View style={[styles.headerIconCircle, { backgroundColor: theme.accentSoft }]}>
+                    <FileText size={18} color={theme.accent} />
                   </View>
-                  <Text style={styles.headerTitle}>Catatan & Rangkuman</Text>
+                  <Text style={[styles.headerTitle, { color: theme.text }]}>Catatan &amp; Rangkuman</Text>
                 </View>
-                <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-                  <X size={18} color="#64748B" />
+                <TouchableOpacity
+                  onPress={onClose}
+                  style={[styles.closeBtn, { backgroundColor: theme.surfaceAlt }]}
+                >
+                  <X size={18} color={theme.textSub} />
                 </TouchableOpacity>
               </View>
 
               {/* Compose New Note */}
-              <View style={styles.composeCard}>
-                <Text style={styles.sectionLabel}>Tulis Catatan Baru</Text>
+              <View
+                style={[
+                  styles.composeCard,
+                  { backgroundColor: theme.canvas, borderColor: theme.border },
+                ]}
+              >
+                <Text style={[styles.sectionLabel, { color: theme.textSub }]}>Tulis Catatan Baru</Text>
 
                 {/* Subject Selector Chips */}
                 {subjects.length > 0 && (
@@ -176,11 +186,13 @@ export const NotesModal: React.FC<NotesModalProps> = ({
                   </ScrollView>
                 )}
 
-                {/* Content Input */}
                 <TextInput
-                  style={styles.textInput}
-                  placeholder="Tulis rumus penting, PR, atau rangkuman guru..."
-                  placeholderTextColor="#94A3B8"
+                  style={[
+                    styles.textInput,
+                    { backgroundColor: theme.inputBg, borderColor: theme.borderStrong, color: theme.text },
+                  ]}
+                  placeholder="Tulis rumus penting, PR, atau rangkuman guru…"
+                  placeholderTextColor={theme.textMuted}
                   value={content}
                   onChangeText={setContent}
                   maxLength={1000}
@@ -269,15 +281,23 @@ export const NotesModal: React.FC<NotesModalProps> = ({
                   displayedNotes.map((n) => {
                     const subName = n.subject?.name || 'Umum';
                     return (
-                      <View key={n.id} style={styles.noteCard}>
+                      <View
+                        key={n.id}
+                        style={[
+                          styles.noteCard,
+                          { backgroundColor: theme.canvas, borderColor: theme.border },
+                        ]}
+                      >
                         <View style={styles.noteTopRow}>
                           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                            <View style={styles.subjectTag}>
-                              <Text style={styles.subjectTagText}>{subName}</Text>
+                            <View style={[styles.subjectTag, { backgroundColor: theme.accentSoft }]}>
+                              <Text style={[styles.subjectTagText, { color: theme.accent }]}>
+                                {subName}
+                              </Text>
                             </View>
                             <View style={styles.noteDateTag}>
-                              <Calendar size={10} color="#64748B" />
-                              <Text style={styles.noteDateTagText}>
+                              <Calendar size={10} color={theme.textMuted} />
+                              <Text style={[styles.noteDateTagText, { color: theme.textMuted }]}>
                                 {formatIndonesianFullDate(n.date)}
                               </Text>
                             </View>
@@ -287,10 +307,10 @@ export const NotesModal: React.FC<NotesModalProps> = ({
                             style={styles.deleteNoteBtn}
                             hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                           >
-                            <Trash2 size={15} color="#94A3B8" />
+                            <Trash2 size={15} color={theme.textMuted} />
                           </TouchableOpacity>
                         </View>
-                        <Text style={styles.noteContentText}>{n.content}</Text>
+                        <Text style={[styles.noteContentText, { color: theme.text }]}>{n.content}</Text>
                       </View>
                     );
                   })

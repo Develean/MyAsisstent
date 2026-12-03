@@ -9,6 +9,7 @@ import {
   TouchableWithoutFeedback,
 } from 'react-native';
 import { X } from 'lucide-react-native';
+import { useAppTheme } from '../../../shared/theme/appTheme';
 
 interface CustomDurationModalProps {
   visible: boolean;
@@ -25,6 +26,7 @@ export const CustomDurationModal: React.FC<CustomDurationModalProps> = ({
   onChangeCustomInputText,
   onApplyCustomMinutes,
 }) => {
+  const theme = useAppTheme();
   return (
     <Modal
       visible={visible}
@@ -33,25 +35,32 @@ export const CustomDurationModal: React.FC<CustomDurationModalProps> = ({
       onRequestClose={onClose}
     >
       <TouchableWithoutFeedback onPress={onClose}>
-        <View style={styles.modalOverlay}>
+        <View style={[styles.modalOverlay, { backgroundColor: theme.overlayBg }]}>
           <TouchableWithoutFeedback>
-            <View style={styles.modalContent}>
+            <View style={[styles.modalContent, { backgroundColor: theme.surface }]}>
               <View style={styles.modalHeader}>
-                <Text style={styles.modalTitle}>Atur Durasi Kustom</Text>
+                <Text style={[styles.modalTitle, { color: theme.text }]}>Atur Durasi Kustom</Text>
                 <TouchableOpacity
                   onPress={onClose}
                   hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                 >
-                  <X size={20} color="#0F1B33" />
+                  <X size={20} color={theme.textSub} />
                 </TouchableOpacity>
               </View>
-              <Text style={styles.modalSubtitle}>
-                Tentukan berapa menit kamu ingin fokus (1 - 180 menit):
+              <Text style={[styles.modalSubtitle, { color: theme.textSub }]}>
+                Tentukan berapa menit kamu ingin fokus (1 – 180 menit):
               </Text>
               <TextInput
-                style={styles.modalInput}
+                style={[
+                  styles.modalInput,
+                  {
+                    backgroundColor: theme.inputBg,
+                    borderColor: theme.borderStrong,
+                    color: theme.text,
+                  },
+                ]}
                 placeholder="Contoh: 35"
-                placeholderTextColor="#94A3B8"
+                placeholderTextColor={theme.textMuted}
                 keyboardType="number-pad"
                 maxLength={3}
                 returnKeyType="done"
@@ -61,11 +70,13 @@ export const CustomDurationModal: React.FC<CustomDurationModalProps> = ({
                 autoFocus
               />
               <TouchableOpacity
-                style={styles.modalSubmitBtn}
+                style={[styles.modalSubmitBtn, { backgroundColor: theme.ctaBg }]}
                 onPress={onApplyCustomMinutes}
                 activeOpacity={0.85}
               >
-                <Text style={styles.modalSubmitText}>Pasang Durasi</Text>
+                <Text style={[styles.modalSubmitText, { color: theme.ctaText }]}>
+                  Pasang Durasi
+                </Text>
               </TouchableOpacity>
             </View>
           </TouchableWithoutFeedback>

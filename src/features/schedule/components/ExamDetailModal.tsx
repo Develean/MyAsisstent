@@ -1,26 +1,33 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Modal,
   View,
   Text,
+  TextInput,
   TouchableOpacity,
   StyleSheet,
   TouchableWithoutFeedback,
   Alert,
+  Platform,
 } from 'react-native';
 import { useAppDispatch } from '../../../store/store';
-import { ExamWithSubject, deleteExam } from '../scheduleSlice';
+import { ExamWithSubject, deleteExam, updateExam } from '../scheduleSlice';
 import { LocalDataRepository } from '../../../db/repository';
-import { formatIndonesianFullDate } from '../../../shared/utils/dateUtils';
+import {
+  formatIndonesianFullDate,
+  isValidDateString,
+  calculateDaysLeft,
+} from '../../../shared/utils/dateUtils';
 import { triggerHaptic } from '../../../shared/utils/haptics';
 import { getExamUrgencyConfig } from '../../../shared/utils/examUrgency';
+import { useAppTheme } from '../../../shared/theme/appTheme';
 import {
   X,
-  AlertCircle,
   Calendar,
   Trash2,
   Play,
-  CheckCircle2,
+  Pencil,
+  Check,
 } from 'lucide-react-native';
 
 interface ExamDetailModalProps {
@@ -37,138 +44,216 @@ export const ExamDetailModal: React.FC<ExamDetailModalProps> = ({
   onStartFocus,
 }) => {
   const dispatch = useAppDispatch();
+  const theme = useAppTheme();
+  const [isEditing, setIsEditing] = useState(false);
+  const [editTitle, setEditTitle] = useState('');
+  const [editDate, setEditDate] = useState('');
+
+  useEffect(() => {
+    if (exam && visible) {
+      setIsEditing(false);
+      setEditTitle(exam.title);
+      setEditDate(exam.examDate);
+    }
+  }, [exam, visible]);
 
   if (!exam) return null;
 
   const isPassed = exam.daysLeft < 0;
-  const isToday = exam.daysLeft === 0;
   const urgencyConfig = !isPassed ? getExamUrgencyConfig(exam.daysLeft) : null;
 
+  const handleSaveEdit = () => {
+    const cleanTitle = editTitle.trim();
+    if (!cleanTitle) {
+      Alert.alert('Judul Kosong', 'Judul ujian tidak boleh kosong.');
+      return;
+    }
+    if (!isValidDateString(editDate.trim())) {
+      Alert.alert('Tanggal Tidak Valid', 'Gunakan format YYYY-MM-DD (mis. 2026-12-10).');
+      return;
+    }
+    const nextDate = editDate.trim();
+    const updated: ExamWithSubject = {
+      ...exam,
+      title: cleanTitle.slice(0, 100),
+      examDate: nextDate,
+      daysLeft: calculateDaysLeft(nextDate),
+    };
+    triggerHaptic('success');
+    dispatch(updateExam(updated));
+    LocalDataRepository.saveExam(updated, 'user');
+    setIsEditing(false);
+    onClose();
+  };
+
   const handleDelete = () => {
-    Alert.alert(
-      'Hapus Jadwal Ujian',
-      `Apakah Anda yakin ingin menghapus jadwal "${exam.title}"?`,
-      [
-        { text: 'Batal', style: 'cancel' },
-        {
-          text: 'Hapus',
-          style: 'destructive',
-          onPress: () => {
-            triggerHaptic('medium');
-            dispatch(deleteExam(exam.id));
-            LocalDataRepository.deleteExam(exam.id);
-            onClose();
-          },
+    Alert.alert('Hapus Jadwal Ujian', `Hapus jadwal "${exam.title}"?`, [
+      { text: 'Batal', style: 'cancel' },
+      {
+        text: 'Hapus',
+        style: 'destructive',
+        onPress: () => {
+          triggerHaptic('medium');
+          dispatch(deleteExam(exam.id));
+          LocalDataRepository.deleteExam(exam.id);
+          onClose();
         },
-      ]
-    );
+      },
+    ]);
   };
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <TouchableWithoutFeedback onPress={onClose}>
-        <View style={styles.overlay}>
+        <View style={[styles.overlay, { backgroundColor: theme.overlayBg }]}>
           <TouchableWithoutFeedback>
-            <View style={styles.modalContent}>
+            <View style={[styles.modalContent, { backgroundColor: theme.surface }]}>
+              <View style={[styles.handleBar, { backgroundColor: theme.borderStrong }]} />
+
               {/* Header */}
               <View style={styles.header}>
-                <View style={styles.headerBadgeRow}>
-                  <View style={styles.alertIconBox}>
-                    <AlertCircle size={18} color="#DC2626" />
-                  </View>
-                  <Text style={styles.headerTag}>TARGET EVALUASI UJIAN</Text>
-                </View>
-                <TouchableOpacity
-                  onPress={onClose}
-                  style={styles.closeBtn}
-                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                >
-                  <X size={18} color="#64748B" />
-                </TouchableOpacity>
-              </View>
-
-              {/* Title & Subject */}
-              <Text style={styles.examTitle}>{exam.title}</Text>
-              {exam.subject && (
-                <View style={styles.subjectBadge}>
-                  <View
-                    style={[
-                      styles.subjectDot,
-                      { backgroundColor: exam.subject.color || '#2563EB' },
-                    ]}
-                  />
-                  <Text style={styles.subjectText}>{exam.subject.name}</Text>
-                </View>
-              )}
-
-              {/* Countdown & Date Card */}
-              <View
-                style={[
-                  styles.dateCard,
-                  urgencyConfig && {
-                    backgroundColor: urgencyConfig.cardBg,
-                    borderColor: urgencyConfig.cardBorder,
-                  },
-                ]}
-              >
-                <View style={styles.dateRow}>
-                  <Calendar
-                    size={18}
-                    color={urgencyConfig ? urgencyConfig.tagColor : '#64748B'}
-                    style={{ marginRight: 8 }}
-                  />
-                  <Text
-                    style={[
-                      styles.dateText,
-                      urgencyConfig && { color: urgencyConfig.subTextColor },
-                    ]}
-                  >
-                    {formatIndonesianFullDate(exam.examDate)}
-                  </Text>
-                </View>
-                <View
-                  style={[
-                    styles.countdownPill,
-                    urgencyConfig && { backgroundColor: urgencyConfig.badgeBg },
-                    isPassed && styles.countdownPillPassed,
-                  ]}
-                >
-                  <Text style={styles.countdownText}>
-                    {isPassed
-                      ? 'Telah Lewat'
-                      : urgencyConfig
-                      ? urgencyConfig.urgencyLabel
-                      : `H-${exam.daysLeft}`}
-                  </Text>
-                </View>
-              </View>
-
-              {/* Action Buttons */}
-              <View style={styles.actionsRow}>
-                {onStartFocus && !isPassed && (
+                <Text style={[styles.headerEyebrow, { color: theme.accent }]}>
+                  Ujian terdekat
+                </Text>
+                <View style={styles.headerRight}>
                   <TouchableOpacity
-                    style={styles.focusBtn}
-                    onPress={() => {
-                      triggerHaptic('medium');
-                      onClose();
-                      onStartFocus();
-                    }}
+                    onPress={() => setIsEditing((prev) => !prev)}
+                    style={[styles.editBtnSmall, { backgroundColor: theme.accentSoft }]}
+                    accessibilityLabel="Edit ujian"
+                  >
+                    <Pencil size={13} color={theme.accent} />
+                    <Text style={[styles.editBtnSmallText, { color: theme.accent }]}>
+                      {isEditing ? 'Batal' : 'Edit'}
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={onClose}
+                    style={[styles.closeBtn, { backgroundColor: theme.surfaceAlt }]}
+                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                  >
+                    <X size={17} color={theme.textSub} />
+                  </TouchableOpacity>
+                </View>
+              </View>
+
+              {isEditing ? (
+                <View style={{ gap: 10 }}>
+                  <Text style={[styles.editLabel, { color: theme.textMuted }]}>Judul ujian</Text>
+                  <TextInput
+                    style={[
+                      styles.editInput,
+                      { backgroundColor: theme.inputBg, borderColor: theme.borderStrong, color: theme.text },
+                    ]}
+                    value={editTitle}
+                    onChangeText={setEditTitle}
+                    placeholder="Mis. UTS Fisika"
+                    placeholderTextColor={theme.textMuted}
+                  />
+                  <Text style={[styles.editLabel, { color: theme.textMuted }]}>
+                    Tanggal ujian (YYYY-MM-DD)
+                  </Text>
+                  <TextInput
+                    style={[
+                      styles.editInput,
+                      { backgroundColor: theme.inputBg, borderColor: theme.borderStrong, color: theme.text },
+                    ]}
+                    value={editDate}
+                    onChangeText={setEditDate}
+                    placeholder="2026-12-10"
+                    placeholderTextColor={theme.textMuted}
+                  />
+                  <TouchableOpacity
+                    style={[styles.saveEditBtn, { backgroundColor: theme.ctaBg }]}
+                    onPress={handleSaveEdit}
                     activeOpacity={0.85}
                   >
-                    <Play size={16} color="#FFFFFF" fill="#FFFFFF" style={{ marginRight: 6 }} />
-                    <Text style={styles.focusBtnText}>Review Materi</Text>
+                    <Check size={16} color={theme.ctaText} strokeWidth={2.5} />
+                    <Text style={[styles.focusBtnText, { color: theme.ctaText }]}>
+                      Simpan perubahan
+                    </Text>
                   </TouchableOpacity>
-                )}
+                </View>
+              ) : (
+                <>
+                  <Text style={[styles.examTitle, { color: theme.text }]}>{exam.title}</Text>
+                  {exam.subject ? (
+                    <View style={[styles.subjectBadge, { backgroundColor: theme.surfaceAlt }]}>
+                      <View
+                        style={[
+                          styles.subjectDot,
+                          { backgroundColor: theme.accent },
+                        ]}
+                      />
+                      <Text style={[styles.subjectText, { color: theme.textSub }]}>
+                        {exam.subject.name}
+                      </Text>
+                    </View>
+                  ) : null}
 
-                <TouchableOpacity
-                  style={[styles.deleteBtn, (isPassed || !onStartFocus) && { flex: 1 }]}
-                  onPress={handleDelete}
-                  activeOpacity={0.8}
-                >
-                  <Trash2 size={16} color="#DC2626" style={{ marginRight: 6 }} />
-                  <Text style={styles.deleteBtnText}>Hapus Ujian</Text>
-                </TouchableOpacity>
-              </View>
+                  <View
+                    style={[
+                      styles.dateCard,
+                      { backgroundColor: theme.canvas, borderColor: theme.border },
+                    ]}
+                  >
+                    <View style={styles.dateRow}>
+                      <Calendar size={16} color={theme.accent} />
+                      <Text style={[styles.dateText, { color: theme.text }]}>
+                        {formatIndonesianFullDate(exam.examDate)}
+                      </Text>
+                    </View>
+                    <View
+                      style={[
+                        styles.countdownPill,
+                        { backgroundColor: isPassed ? theme.surfaceAlt : theme.accentSoft },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.countdownText,
+                          { color: isPassed ? theme.textMuted : theme.accent },
+                        ]}
+                      >
+                        {isPassed
+                          ? 'Telah lewat'
+                          : urgencyConfig
+                            ? urgencyConfig.urgencyLabel
+                            : `H-${exam.daysLeft}`}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View style={styles.actionsRow}>
+                    {onStartFocus && !isPassed ? (
+                      <TouchableOpacity
+                        style={[styles.focusBtn, { backgroundColor: theme.ctaBg }]}
+                        onPress={() => {
+                          triggerHaptic('medium');
+                          onClose();
+                          onStartFocus();
+                        }}
+                        activeOpacity={0.85}
+                      >
+                        <Play size={15} color={theme.ctaText} fill={theme.ctaText} />
+                        <Text style={[styles.focusBtnText, { color: theme.ctaText }]}>Riview</Text>
+                      </TouchableOpacity>
+                    ) : null}
+
+                    <TouchableOpacity
+                      style={[
+                        styles.deleteBtn,
+                        { backgroundColor: theme.dangerBg, borderColor: theme.dangerBorder },
+                        (isPassed || !onStartFocus) && { flex: 1 },
+                      ]}
+                      onPress={handleDelete}
+                      activeOpacity={0.8}
+                    >
+                      <Trash2 size={15} color={theme.dangerText} />
+                      <Text style={[styles.deleteBtnText, { color: theme.dangerText }]}>Hapus</Text>
+                    </TouchableOpacity>
+                  </View>
+                </>
+              )}
             </View>
           </TouchableWithoutFeedback>
         </View>
@@ -180,50 +265,59 @@ export const ExamDetailModal: React.FC<ExamDetailModalProps> = ({
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.45)',
     justifyContent: 'flex-end',
   },
   modalContent: {
-    backgroundColor: '#FFFFFF',
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
-    padding: 22,
-    paddingBottom: 36,
+    paddingHorizontal: 20,
+    paddingTop: 10,
+    paddingBottom: Platform.OS === 'ios' ? 34 : 22,
+  },
+  handleBar: {
+    width: 38,
+    height: 4,
+    borderRadius: 2,
+    alignSelf: 'center',
+    marginBottom: 12,
   },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 14,
+    marginBottom: 10,
   },
-  headerBadgeRow: {
+  headerEyebrow: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  headerRight: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
   },
-  alertIconBox: {
+  editBtnSmall: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 9,
+  },
+  editBtnSmallText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  closeBtn: {
     width: 32,
     height: 32,
-    borderRadius: 16,
-    backgroundColor: '#FEE2E2',
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  headerTag: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: '#DC2626',
-    letterSpacing: 0.5,
-  },
-  closeBtn: {
-    padding: 6,
-    borderRadius: 12,
-    backgroundColor: '#F1F5F9',
-  },
   examTitle: {
     fontSize: 20,
-    fontWeight: '800',
-    color: '#0F1B33',
+    fontWeight: '700',
     lineHeight: 26,
     marginBottom: 8,
   },
@@ -231,94 +325,101 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     alignSelf: 'flex-start',
-    backgroundColor: '#F1F5F9',
     paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 8,
-    marginBottom: 16,
+    paddingVertical: 5,
+    borderRadius: 9,
+    marginBottom: 14,
     gap: 6,
   },
   subjectDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
+    width: 7,
+    height: 7,
+    borderRadius: 3.5,
   },
   subjectText: {
     fontSize: 12,
-    fontWeight: '700',
-    color: '#334155',
+    fontWeight: '600',
   },
   dateCard: {
-    backgroundColor: '#FEF2F2',
-    borderRadius: 16,
-    borderWidth: 1.5,
-    borderColor: '#FECACA',
-    padding: 16,
-    marginBottom: 20,
+    borderRadius: 15,
+    borderWidth: 1,
+    padding: 14,
+    marginBottom: 18,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     gap: 10,
   },
   dateRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 8,
+    flex: 1,
   },
   dateText: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: '#991B1B',
+    fontSize: 13.5,
+    fontWeight: '600',
   },
   countdownPill: {
-    backgroundColor: '#DC2626',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 999,
-    alignSelf: 'flex-start',
-  },
-  countdownPillToday: {
-    backgroundColor: '#059669',
-  },
-  countdownPillPassed: {
-    backgroundColor: '#64748B',
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+    borderRadius: 9,
   },
   countdownText: {
-    color: '#FFFFFF',
-    fontSize: 12,
-    fontWeight: '800',
+    fontSize: 12.5,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
   actionsRow: {
     flexDirection: 'row',
     gap: 10,
   },
   focusBtn: {
-    flex: 1.6,
-    height: 48,
-    borderRadius: 14,
-    backgroundColor: '#2563EB',
+    flex: 1.5,
+    height: 46,
+    borderRadius: 12,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: '#2563EB',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.25,
-    shadowRadius: 8,
-    elevation: 4,
+    gap: 7,
   },
   focusBtnText: {
-    color: '#FFFFFF',
-    fontSize: 14,
+    fontSize: 13.5,
     fontWeight: '700',
   },
   deleteBtn: {
     flex: 1,
-    height: 48,
-    borderRadius: 14,
-    backgroundColor: '#FEE2E2',
+    height: 46,
+    borderRadius: 12,
+    borderWidth: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 6,
   },
   deleteBtnText: {
-    color: '#DC2626',
-    fontSize: 14,
+    fontSize: 13.5,
     fontWeight: '700',
+  },
+  editLabel: {
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
+  editInput: {
+    borderWidth: 1,
+    borderRadius: 11,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 13.5,
+    fontWeight: '500',
+  },
+  saveEditBtn: {
+    height: 46,
+    borderRadius: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    marginTop: 4,
   },
 });

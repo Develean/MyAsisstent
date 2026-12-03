@@ -1,10 +1,9 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   View,
   Text,
   ScrollView,
   TouchableOpacity,
-  Image,
   StyleSheet,
   Platform,
   StatusBar,
@@ -13,123 +12,208 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppSelector, useAppDispatch } from '../../store/store';
 import { selectIsEffectiveOffline } from '../network/networkSlice';
+import { setDuration, setActiveTask } from '../focus/focusSlice';
+import { setSchedules, ScheduleWithSubject, ExamWithSubject } from '../schedule/scheduleSlice';
+import { AiGatewayClient } from '../ai/services/aiGatewayClient';
 import {
-  TaskWithSubtasks,
-  toggleTaskCompletion,
-  toggleSubtaskCompletion,
-} from '../tasks/taskSlice';
+  buildAikoProactiveBriefs,
+  doesScheduleMatchDate,
+  AikoAction,
+} from '../mascot/services/aikoBrain';
+import { AikoProactiveCard } from '../mascot/components/AikoProactiveCard';
+import { TaskWithSubtasks, toggleTaskCompletion } from '../tasks/taskSlice';
 import { addExp, recordDailyActivity } from '../user/userSlice';
-import { setActiveTask } from '../focus/focusSlice';
 import { TaskDetailModal } from '../tasks/components/TaskDetailModal';
+import { SubjectDetailModal } from '../schedule/components/SubjectDetailModal';
 import { LocalDataRepository } from '../../db/repository';
+import { useAppTheme } from '../../shared/theme/appTheme';
 import {
   Flame,
-  User as UserIcon,
-  ChevronRight,
   Calendar,
   CheckCircle2,
-  Plus,
-  Sparkles,
-  BookOpen,
-  AlertCircle,
+  PlayCircle,
   Clock,
+  Plus,
+  Check,
+  History,
+  FileText,
+  Sparkles,
 } from 'lucide-react-native';
 import { ActionFeedbackToast, ToastType } from '../../shared/components/ActionFeedbackToast';
-import { formatDeadlineDisplay, formatIndonesianFullDate } from '../../shared/utils/dateUtils';
+import { formatDeadlineDisplay } from '../../shared/utils/dateUtils';
 import { triggerHaptic } from '../../shared/utils/haptics';
-import { getExamUrgencyConfig } from '../../shared/utils/examUrgency';
 import { NotesModal } from '../notes/components/NotesModal';
 import { ExamDetailModal } from '../schedule/components/ExamDetailModal';
 import { AllTasksModal } from '../tasks/components/AllTasksModal';
-import { ExamWithSubject } from '../schedule/scheduleSlice';
 import { updateNeedsCredentials } from '../auth/authSlice';
 import { SecureCredentialsBanner } from '../auth/components/SecureCredentialsBanner';
 import { CompleteCredentialsModal } from '../auth/components/CompleteCredentialsModal';
 import { AutonomousController } from '../ai/services/autonomousController';
 import { PendingProposalModal } from '../ai/components/PendingProposalModal';
 import { ActivityLogModal } from '../ai/components/ActivityLogModal';
-import { History } from 'lucide-react-native';
 
 interface HomeScreenProps {
-  onOpenAddModal?: () => void;
+  onOpenAddModal?: (mode?: 'task' | 'exam' | 'subject') => void;
   onNavigateTab?: (tab: string) => void;
+  onOpenAikoVoice?: () => void;
 }
 
-export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenAddModal, onNavigateTab }) => {
+const DAY_NAMES = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+
+const parseMins = (t?: string) => {
+  if (!t) return 0;
+  const [h, m] = t.split(':').map((x) => parseInt(x, 10) || 0);
+  return h * 60 + m;
+};
+
+export const HomeScreen: React.FC<HomeScreenProps> = ({
+  onOpenAddModal,
+  onNavigateTab,
+  onOpenAikoVoice,
+}) => {
   const dispatch = useAppDispatch();
+  const theme = useAppTheme();
   const insets = useSafeAreaInsets();
   const isEffectiveOffline = useAppSelector(selectIsEffectiveOffline);
   const user = useAppSelector((state) => state.user);
   const authUser = useAppSelector((state) => state.auth.user);
   const tasks = useAppSelector((state) => state.tasks.tasks);
   const schedules = useAppSelector((state) => state.schedule.schedules);
+  const subjects = useAppSelector((state) => state.schedule.subjects);
   const exams = useAppSelector((state) => state.schedule.exams);
 
+  const [homeSegment, setHomeSegment] = useState<'today' | 'tasks'>('today');
+  const [selectedSchedule, setSelectedSchedule] = useState<ScheduleWithSubject | null>(null);
   const [selectedTask, setSelectedTask] = useState<TaskWithSubtasks | null>(null);
   const [selectedExam, setSelectedExam] = useState<ExamWithSubject | null>(null);
   const [isAllTasksModalOpen, setIsAllTasksModalOpen] = useState(false);
   const [isCompleteModalVisible, setIsCompleteModalVisible] = useState(false);
-  const [toast, setToast] = useState<{
-    visible: boolean;
-    message: string;
-    subMessage?: string;
-    type: ToastType;
-  }>({
-    visible: false,
-    message: '',
-    subMessage: '',
-    type: 'success',
-  });
-
   const [isNotesModalVisible, setIsNotesModalVisible] = useState(false);
   const [pendingProposals, setPendingProposals] = useState<any[]>([]);
   const [activityLogs, setActivityLogs] = useState<any[]>([]);
   const [isPendingModalVisible, setIsPendingModalVisible] = useState(false);
   const [isActivityLogModalVisible, setIsActivityLogModalVisible] = useState(false);
+  const [toast, setToast] = useState<{
+    visible: boolean;
+    message: string;
+    subMessage?: string;
+    type: ToastType;
+  }>({ visible: false, message: '', subMessage: '', type: 'success' });
+
+  const [nowTick, setNowTick] = useState(() => new Date());
 
   const refreshAiState = () => {
     setPendingProposals(AutonomousController.getPendingProposals());
     setActivityLogs(AutonomousController.getActivityLogs());
   };
 
-  React.useEffect(() => {
+  useEffect(() => {
     refreshAiState();
+    const timer = setInterval(() => setNowTick(new Date()), 60000);
+    return () => clearInterval(timer);
   }, []);
 
   const showToast = (message: string, subMessage?: string, type: ToastType = 'success') => {
     setToast({ visible: true, message, subMessage, type });
   };
 
-  // Active uncompleted tasks
-  const activeTasks = tasks.filter((t) => !t.isCompleted);
-
-  // Filter only upcoming / today's exams for hero countdown banner (exclude past exams)
-  const upcomingExams = exams
-    .filter((e) => e.daysLeft >= 0)
-    .sort((a, b) => a.daysLeft - b.daysLeft);
+  const activeTasks = useMemo(() => tasks.filter((t) => !t.isCompleted), [tasks]);
+  const upcomingExams = useMemo(
+    () => exams.filter((e) => e.daysLeft >= 0).sort((a, b) => a.daysLeft - b.daysLeft),
+    [exams]
+  );
   const nearestExam = upcomingExams.length > 0 ? upcomingExams[0] : null;
-  const examConfig = nearestExam ? getExamUrgencyConfig(nearestExam.daysLeft) : null;
 
-  // Real date & schedules for today
-  const DAY_NAMES = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
-  const MONTH_NAMES_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agt', 'Sep', 'Okt', 'Nov', 'Des'];
-  const now = new Date();
-  const currentDayName = DAY_NAMES[now.getDay()];
-  const currentDateStr = `${currentDayName}, ${now.getDate()} ${MONTH_NAMES_SHORT[now.getMonth()]}`;
-  const todaySchedules = schedules.filter((s) => s.dayOfWeek === currentDayName);
+  const currentDayName = DAY_NAMES[nowTick.getDay()];
+  const currentDateISO = `${nowTick.getFullYear()}-${String(nowTick.getMonth() + 1).padStart(2, '0')}-${String(nowTick.getDate()).padStart(2, '0')}`;
+  const curMins = nowTick.getHours() * 60 + nowTick.getMinutes();
 
-  // Real EXP percentage calculation (fixed 670% bug)
-  const currentExp = user.currentExp ?? 0;
-  const maxExp = user.maxExp || 1000;
-  const expPercentage = Math.min(100, Math.max(5, Math.round((currentExp / maxExp) * 100)));
+  const todaySchedules = useMemo(
+    () =>
+      schedules
+        .filter((s) => doesScheduleMatchDate(s, currentDayName, currentDateISO))
+        .sort((a, b) => parseMins(a.startTime) - parseMins(b.startTime)),
+    [schedules, currentDayName, currentDateISO]
+  );
 
-  // Dynamic safe top & bottom padding to prevent ANY status bar overlap or floating tab bar occlusion
-  const topPadding = Math.max(
-    insets.top,
-    Platform.OS === 'android' ? (StatusBar.currentHeight || 0) : 0,
-    24
-  ) + 10;
-  const bottomScrollPadding = Math.max(insets.bottom, Platform.OS === 'ios' ? 24 : 12) + 80;
+  const aikoBriefs = useMemo(
+    () =>
+      buildAikoProactiveBriefs({
+        userName: user.name,
+        streakDays: user.streakDays,
+        currentLevel: user.currentLevel,
+        currentExp: user.currentExp,
+        maxExp: user.maxExp,
+        schedules,
+        tasks,
+        exams,
+        now: nowTick,
+      }),
+    [user.name, user.streakDays, user.currentLevel, user.currentExp, user.maxExp, schedules, tasks, exams, nowTick]
+  );
+
+  const handleAikoAction = async (action: AikoAction) => {
+    switch (action.type) {
+      case 'navigate_tab':
+        if (action.tab && onNavigateTab) onNavigateTab(action.tab);
+        break;
+      case 'start_focus_task':
+        if (action.taskId) dispatch(setActiveTask({ taskId: action.taskId }));
+        if (onNavigateTab) onNavigateTab('Fokus');
+        break;
+      case 'start_focus':
+        if (action.minutes) dispatch(setDuration(action.minutes));
+        if (onNavigateTab) onNavigateTab('Fokus');
+        break;
+      case 'open_tasks':
+        setHomeSegment('tasks');
+        break;
+      case 'open_exam': {
+        const targetExam = action.examId
+          ? exams.find((e) => e.id === action.examId) || null
+          : nearestExam;
+        if (targetExam) setSelectedExam(targetExam);
+        break;
+      }
+      case 'open_voice':
+        if (isEffectiveOffline) {
+          showToast('Aiko Lagi Offline', 'Sambungkan internet untuk memakai perintah AI.', 'info');
+        } else {
+          onOpenAikoVoice?.();
+        }
+        break;
+      case 'resolve_conflicts': {
+        AiGatewayClient.resetSnapshotCache();
+        const slots = schedules.map((s) => ({
+          id: s.id,
+          dayOfWeek: s.specificDate || s.dayOfWeek,
+          startTime: s.startTime,
+          endTime: s.endTime || '09:00',
+          subjectName: s.subject?.name || 'Mapel',
+        }));
+        const taskDeadlines = tasks.map((t) => ({
+          id: t.id,
+          title: t.title,
+          deadlineDate: t.deadlineDate,
+          priority: (t.priority === 'urgent' || t.priority === 'high'
+            ? 'high'
+            : t.priority === 'low'
+              ? 'low'
+              : 'normal') as 'low' | 'normal' | 'high',
+          isCompleted: t.isCompleted,
+        }));
+        const res = await AiGatewayClient.optimizeSchedule(slots, taskDeadlines);
+        if (!res.skipped && res.proposal) {
+          await AutonomousController.handleGeneratedProposal(res.proposal, 'Minta Konfirmasi');
+          refreshAiState();
+          setIsPendingModalVisible(true);
+        } else {
+          showToast('Jadwal Dicek Aiko', res.reason || 'Semua jadwal aman terkendali!', 'info');
+        }
+        break;
+      }
+    }
+  };
 
   const handleApplyPendingProposal = async () => {
     if (pendingProposals.length > 0) {
@@ -142,9 +226,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenAddModal, onNaviga
         },
         'Otomatis Penuh'
       );
+      dispatch(setSchedules(LocalDataRepository.loadSchedules()));
       refreshAiState();
       setIsPendingModalVisible(false);
-      showToast('Usulan Diterapkan', 'Jadwal berhasil disesuaikan.');
+      showToast('Usulan Aiko Diterapkan', 'Jadwal berhasil dirapikan!');
     }
   };
 
@@ -160,11 +245,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenAddModal, onNaviga
 
   const handleToggleTask = (task: TaskWithSubtasks) => {
     const willComplete = !task.isCompleted;
-    if (willComplete) {
-      triggerHaptic('success');
-    } else {
-      triggerHaptic('light');
-    }
+    triggerHaptic(willComplete ? 'success' : 'light');
     dispatch(toggleTaskCompletion(task.id));
     LocalDataRepository.updateTaskCompletion(task.id, willComplete);
     if (willComplete) {
@@ -177,349 +258,404 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenAddModal, onNaviga
     }
   };
 
-  const handleQuickNote = () => {
-    setIsNotesModalVisible(true);
-  };
+  const topPadding =
+    Math.max(insets.top, Platform.OS === 'android' ? StatusBar.currentHeight || 0 : 0, 20) + 10;
+  const bottomScrollPadding = Math.max(insets.bottom, Platform.OS === 'ios' ? 24 : 12) + 88;
 
   return (
-    <View style={[styles.safeArea, { paddingTop: topPadding }]}>
+    <View style={[styles.safeArea, { backgroundColor: theme.canvas, paddingTop: topPadding }]}>
       <ScrollView
         contentContainerStyle={[styles.scrollContent, { paddingBottom: bottomScrollPadding }]}
         showsVerticalScrollIndicator={false}
       >
-        {/* =========================================================
-            1. TOP HEADER: Streak Pill & Profile Avatar
-            ========================================================= */}
-        <View style={styles.topHeaderRow}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-            <View style={styles.streakPill}>
-              <Flame color="#F59E0B" size={18} fill="#F59E0B" />
-              <Text style={styles.streakPillText}>
-                Streak {user.streakDays ?? 0} hari
+        {/* 1. CLEAN MASTHEAD: Title "Beranda" ONLY (no date above) + Vector Flame Streak Chip */}
+        <View style={styles.mastheadRow}>
+          <Text style={[styles.mastheadTitle, { color: theme.text }]}>Beranda</Text>
+
+          <View style={styles.mastheadRight}>
+            {activityLogs.length > 0 ? (
+              <TouchableOpacity
+                style={[
+                  styles.iconChipBtn,
+                  { backgroundColor: theme.surface, borderColor: theme.border },
+                ]}
+                onPress={() => setIsActivityLogModalVisible(true)}
+                activeOpacity={0.8}
+                accessibilityLabel="Riwayat Aktivitas AI"
+              >
+                <History size={15} color={theme.textSub} strokeWidth={1.85} />
+              </TouchableOpacity>
+            ) : null}
+
+            <View
+              style={[
+                styles.streakChip,
+                { backgroundColor: theme.surface, borderColor: theme.border },
+              ]}
+            >
+              <Flame color={theme.flameColor} size={15} strokeWidth={2} />
+              <Text style={[styles.streakChipText, { color: theme.text }]}>
+                {user.streakDays ?? 0} hari
               </Text>
             </View>
-            <TouchableOpacity
-              style={styles.aiBadgeBtn}
-              onPress={() => setIsActivityLogModalVisible(true)}
-              activeOpacity={0.8}
-            >
-              <Sparkles size={14} color="#2563EB" />
-              <Text style={styles.aiBadgeText}>AI Log</Text>
-            </TouchableOpacity>
-          </View>
-
-          <TouchableOpacity
-            style={styles.profileAvatarBtn}
-            onPress={() => onNavigateTab && onNavigateTab('Profil')}
-            activeOpacity={0.8}
-            accessibilityLabel="Buka Profil"
-          >
-            <UserIcon color="#0F1B33" size={20} strokeWidth={2.2} />
-          </TouchableOpacity>
-        </View>
-
-        {/* =========================================================
-            2. GREETING & LEVEL SCHOLAR PROGRESS BAR
-            ========================================================= */}
-        <View style={styles.greetingSection}>
-          <Text style={styles.greetingTitle}>
-            Halo, {user.name || 'Teman Belajar'}
-          </Text>
-          <View style={styles.levelProgressRow}>
-            <Text style={styles.levelText}>
-              Level {user.currentLevel || 1} · {user.levelTitle || 'Pelajar Baru'}
-            </Text>
-            <View style={styles.progressBarTrack}>
-              <View
-                style={[
-                  styles.progressBarFill,
-                  { width: `${expPercentage}%` },
-                ]}
-              />
-            </View>
-            <Text style={styles.percentText}>{expPercentage}%</Text>
           </View>
         </View>
 
-        {/* Banner Usulan AI Tertunda */}
-        {pendingProposals.length > 0 && (
+        {/* Pending AI Proposal Banner */}
+        {pendingProposals.length > 0 ? (
           <TouchableOpacity
-            style={styles.pendingAiBanner}
+            style={[
+              styles.pendingBanner,
+              { backgroundColor: theme.accentSoft, borderColor: theme.borderActive },
+            ]}
             onPress={() => setIsPendingModalVisible(true)}
             activeOpacity={0.85}
           >
-            <View style={styles.pendingAiLeft}>
-              <View style={styles.pendingAiIconBox}>
-                <Sparkles size={16} color="#2563EB" />
-              </View>
+            <View style={styles.pendingLeft}>
+              <Sparkles size={15} color={theme.accent} />
               <View style={{ flex: 1 }}>
-                <Text style={styles.pendingAiTitle}>Usulan Optimasi Jadwal</Text>
-                <Text style={styles.pendingAiSubtitle} numberOfLines={1}>
+                <Text style={[styles.pendingTitle, { color: theme.text }]}>
+                  Usulan Optimasi Jadwal
+                </Text>
+                <Text style={[styles.pendingSub, { color: theme.textSub }]} numberOfLines={1}>
                   {pendingProposals[0].reasoning}
                 </Text>
               </View>
             </View>
-            <View style={styles.pendingAiPill}>
-              <Text style={styles.pendingAiPillText}>Tinjau</Text>
+            <View style={styles.pendingPill}>
+              <Text style={styles.pendingPillText}>Tinjau</Text>
             </View>
           </TouchableOpacity>
-        )}
+        ) : null}
 
-        {/* Banner Lengkapi Akun (Migration / Needs Credentials) */}
-        {authUser?.needsCredentials && (
+        {/* Security Migration Banner */}
+        {authUser?.needsCredentials ? (
           <SecureCredentialsBanner onPress={() => setIsCompleteModalVisible(true)} />
-        )}
+        ) : null}
 
-        {/* =========================================================
-            3. HERO CARD: Hitung Mundur Ujian & Maskot Hamster (Dynamic Urgency)
-            ========================================================= */}
-        {nearestExam && examConfig ? (
+        {/* 2. ONE BRIGHT MOMENT: Clear-Water Hero Card with 60fps Water-Droplet Aiko */}
+        <AikoProactiveCard briefs={aikoBriefs} onExecuteAction={handleAikoAction} />
+
+        {/* 3. NESTED-RADIUS SEGMENTED SWITCHER: Jadwal hari ini | Tugas */}
+        <View style={[styles.segmentTrack, { backgroundColor: theme.surfaceSoft }]}>
           <TouchableOpacity
             style={[
-              styles.examHeroCard,
-              {
-                borderColor: examConfig.cardBorder,
-                backgroundColor: examConfig.cardBg,
-                shadowColor: examConfig.tagColor,
-              },
+              styles.segmentBtn,
+              homeSegment === 'today' && { backgroundColor: theme.surface },
             ]}
-            onPress={() => setSelectedExam(nearestExam)}
-            activeOpacity={0.9}
-          >
-            <View style={styles.examHeroLeft}>
-              <View style={styles.examTagRow}>
-                <AlertCircle size={13} color={examConfig.tagColor} style={{ marginRight: 4 }} />
-                <Text style={[styles.examTag, { color: examConfig.tagColor }]}>JADWAL UJIAN</Text>
-                <View style={[styles.countdownPillSmall, { backgroundColor: examConfig.badgeBg }]}>
-                  <Text style={[styles.countdownPillSmallText, { color: examConfig.badgeText }]}>
-                    {examConfig.urgencyLabel}
-                  </Text>
-                </View>
-              </View>
-              <Text style={styles.examTitle} numberOfLines={2}>
-                {nearestExam.subject?.name
-                  ? `${nearestExam.subject.name} - ${nearestExam.title}`
-                  : nearestExam.title}
-              </Text>
-              <View style={styles.examDateMetaRow}>
-                <Calendar size={12} color={examConfig.subTextColor} style={{ marginRight: 4 }} />
-                <Text style={[styles.examDateMetaText, { color: examConfig.subTextColor }]}>
-                  {formatIndonesianFullDate(nearestExam.examDate)}
-                </Text>
-              </View>
-              <TouchableOpacity
-                style={[styles.reviewBtn, { backgroundColor: examConfig.btnBg }]}
-                onPress={() => onNavigateTab && onNavigateTab('Fokus')}
-                activeOpacity={0.85}
-              >
-                <Text style={styles.reviewBtnText}>Review Materi Ujian</Text>
-              </TouchableOpacity>
-            </View>
-
-            <Image
-              source={examConfig.mascotImage}
-              style={styles.heroMascotImg}
-              resizeMode="contain"
-            />
-          </TouchableOpacity>
-        ) : null}
-
-        {/* =========================================================
-            4. JADWAL HARI INI
-            ========================================================= */}
-        <View style={styles.sectionHeaderRow}>
-          <Text style={styles.sectionLabel}>Jadwal hari ini</Text>
-          <TouchableOpacity onPress={() => onNavigateTab && onNavigateTab('Jadwal')}>
-            <Text style={styles.sectionDate}>{currentDateStr}</Text>
-          </TouchableOpacity>
-        </View>
-
-        {todaySchedules.length > 0 ? (
-          <View style={styles.whiteCardBox}>
-            {todaySchedules.map((sch, idx) => {
-              const isLast = idx === todaySchedules.length - 1;
-              const initial = sch.subject?.initial || sch.subject?.name?.charAt(0) || 'M';
-              const bgColor = sch.subject?.bgColor || '#DBEAFE';
-              const color = sch.subject?.color || '#1D4ED8';
-
-              const curMins = now.getHours() * 60 + now.getMinutes();
-              const parseM = (t?: string) => {
-                if (!t) return 0;
-                const [h, m] = t.split(':').map((x) => parseInt(x, 10) || 0);
-                return h * 60 + m;
-              };
-              const isOngoing = curMins >= parseM(sch.startTime) && curMins < parseM(sch.endTime || '09:00');
-
-              return (
-                <TouchableOpacity
-                  key={sch.id}
-                  style={[
-                    styles.scheduleRow,
-                    isOngoing && { backgroundColor: '#F0FDF4' },
-                    isLast && { borderBottomWidth: 0 },
-                  ]}
-                  onPress={() => onNavigateTab && onNavigateTab('Jadwal')}
-                  activeOpacity={0.7}
-                >
-                  <View style={[styles.subjectIconBox, { backgroundColor: bgColor }]}>
-                    <Text style={[styles.subjectInitial, { color: color }]}>{initial}</Text>
-                  </View>
-                  <View style={{ flex: 1, marginRight: 8 }}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                      <Text style={styles.subjectName} numberOfLines={1}>{sch.subject?.name || 'Mata Pelajaran'}</Text>
-                      {isOngoing && (
-                        <View style={{ backgroundColor: '#DCFCE7', paddingHorizontal: 6, paddingVertical: 1, borderRadius: 4 }}>
-                          <Text style={{ fontSize: 10, fontWeight: '800', color: '#15803D' }}>Sedang Berlangsung</Text>
-                        </View>
-                      )}
-                    </View>
-                    <Text style={{ fontSize: 11, color: '#64748B', fontWeight: '500' }}>{sch.subject?.room || 'Ruang Kelas'}</Text>
-                  </View>
-                  <Text style={[styles.subjectTime, isOngoing && { color: '#15803D', fontWeight: '800' }]}>
-                    {sch.startTime} - {sch.endTime || '09:00'}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        ) : (
-          <View style={styles.actionableEmptyCard}>
-            <View style={styles.emptyIconCircle}>
-              <Calendar size={22} color="#2563EB" />
-            </View>
-            <Text style={styles.emptyTitle}>
-              {currentDayName === 'Minggu'
-                ? 'Hari Libur Sekolah 🎉'
-                : 'Hari ini belum ada jadwal pelajaran'}
-            </Text>
-            <Text style={styles.emptySubtitle}>
-              {currentDayName === 'Minggu'
-                ? 'Manfaatkan akhir pekan untuk istirahat, hobi, atau mencicil target tugas belajarmu dengan santai.'
-                : isEffectiveOffline
-                  ? 'Atur jadwal kelas mingguanmu agar maskot pintar bisa mengingatkan kelas tepat waktu.'
-                  : 'Tahan ikon mikrofon di tengah dan ucapkan "Set jadwal..." untuk mengatur kelas dengan AI.'}
-            </Text>
-            {isEffectiveOffline ? (
-              <TouchableOpacity
-                style={styles.emptyCtaButton}
-                onPress={() => onNavigateTab ? onNavigateTab('Jadwal') : onOpenAddModal && onOpenAddModal()}
-                activeOpacity={0.85}
-              >
-                <Plus size={15} color="#FFFFFF" style={{ marginRight: 6 }} />
-                <Text style={styles.emptyCtaText}>
-                  {currentDayName === 'Minggu' ? 'Kelola Jadwal Mingguan' : 'Tambah Jadwal Pelajaran'}
-                </Text>
-              </TouchableOpacity>
-            ) : null}
-          </View>
-        )}
-
-        {/* =========================================================
-            5. TUGAS PRIORITAS
-            ========================================================= */}
-        <View style={styles.sectionHeaderRow}>
-          <Text style={styles.sectionLabel}>Tugas prioritas</Text>
-          <TouchableOpacity
-            style={styles.taskCountBadgeBtn}
-            onPress={() => setIsAllTasksModalOpen(true)}
-            activeOpacity={0.8}
-          >
-            <Text style={styles.taskCountBadge}>{activeTasks.length} tugas</Text>
-            <ChevronRight size={13} color="#2563EB" />
-          </TouchableOpacity>
-        </View>
-
-        {activeTasks.length > 0 ? (
-          <View style={styles.whiteCardBoxPadded}>
-            {activeTasks.slice(0, 3).map((t, idx) => {
-              const isLast = idx === Math.min(activeTasks.length, 3) - 1;
-              const sub = schedules.find((s) => s.subjectId === t.subjectId)?.subject;
-              const initial = sub?.initial || t.title.charAt(0).toUpperCase() || 'T';
-              const bgColor = sub?.bgColor || '#DBEAFE';
-              const textColor = sub?.color || '#1D4ED8';
-
-              return (
-                <View
-                  key={t.id}
-                  style={[
-                    styles.taskPriorityRow,
-                    isLast && { borderBottomWidth: 0, paddingBottom: 0 },
-                  ]}
-                >
-                  <View style={[styles.subjectIconBox, { backgroundColor: bgColor }]}>
-                    <Text style={[styles.subjectInitial, { color: textColor }]}>{initial}</Text>
-                  </View>
-                  <TouchableOpacity
-                    style={{ flex: 1 }}
-                    onPress={() => setSelectedTask(t)}
-                  >
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                      <Text style={styles.taskTitleText} numberOfLines={1}>{t.title}</Text>
-                      {t.priority === 'urgent' && (
-                        <View style={styles.urgentPriorityTag}>
-                          <Text style={styles.urgentPriorityText}>Penting</Text>
-                        </View>
-                      )}
-                    </View>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', marginTop: 3, gap: 4 }}>
-                      <Clock size={11} color="#64748B" />
-                      <Text style={styles.taskDeadlineText}>Tenggat: {formatDeadlineDisplay(t.deadlineDate)}</Text>
-                    </View>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={styles.cicilBtn}
-                    onPress={() => {
-                      dispatch(setActiveTask({ taskId: t.id }));
-                      onNavigateTab && onNavigateTab('Fokus');
-                    }}
-                    activeOpacity={0.85}
-                  >
-                    <Text style={styles.cicilBtnText}>Cicil</Text>
-                  </TouchableOpacity>
-                </View>
-              );
-            })}
-          </View>
-        ) : (
-          <View style={styles.actionableEmptyCard}>
-            <View style={[styles.emptyIconCircle, { backgroundColor: '#ECFDF5' }]}>
-              <CheckCircle2 size={22} color="#059669" />
-            </View>
-            <Text style={styles.emptyTitle}>Belum Ada Tugas Tertunda</Text>
-            <Text style={styles.emptySubtitle}>
-              {isEffectiveOffline
-                ? 'Semua tugasmu sudah tuntas! Catat PR atau target materi baru agar progres belajarmu terus berjalan.'
-                : 'Semua tugasmu sudah tuntas! Tahan ikon mikrofon di tengah untuk menambahkan tugas baru dengan suara.'}
-            </Text>
-            {isEffectiveOffline ? (
-              <TouchableOpacity
-                style={[styles.emptyCtaButton, { backgroundColor: '#059669' }]}
-                onPress={onOpenAddModal}
-                activeOpacity={0.85}
-              >
-                <Plus size={15} color="#FFFFFF" style={{ marginRight: 6 }} />
-                <Text style={styles.emptyCtaText}>Buat Tugas Baru</Text>
-              </TouchableOpacity>
-            ) : null}
-          </View>
-        )}
-
-        {/* =========================================================
-            6. QUICK ACTION: + Tambah Catatan Cepat (Offline / Manual Input Only)
-            ========================================================= */}
-        {isEffectiveOffline ? (
-          <TouchableOpacity
-            style={styles.quickNoteBtn}
-            onPress={handleQuickNote}
+            onPress={() => {
+              triggerHaptic('selection');
+              setHomeSegment('today');
+            }}
             activeOpacity={0.85}
           >
-            <Text style={styles.quickNoteText}>+ Tambah Catatan Cepat</Text>
+            <Text
+              style={[
+                styles.segmentText,
+                { color: homeSegment === 'today' ? theme.text : theme.textSub },
+              ]}
+            >
+              Jadwal hari ini
+            </Text>
           </TouchableOpacity>
-        ) : null}
+
+          <TouchableOpacity
+            style={[
+              styles.segmentBtn,
+              homeSegment === 'tasks' && { backgroundColor: theme.surface },
+            ]}
+            onPress={() => {
+              triggerHaptic('selection');
+              setHomeSegment('tasks');
+            }}
+            activeOpacity={0.85}
+          >
+            <Text
+              style={[
+                styles.segmentText,
+                { color: homeSegment === 'tasks' ? theme.text : theme.textSub },
+              ]}
+            >
+              Tugas ({activeTasks.length})
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* 4. SEGMENT CONTENT */}
+        {homeSegment === 'today' ? (
+          <View style={styles.listSection}>
+            <View style={styles.sectionHeaderRow}>
+              <Text style={[styles.sectionSubLabel, { color: theme.textSub }]}>Hari ini</Text>
+              <TouchableOpacity
+                onPress={() => onNavigateTab && onNavigateTab('Jadwal')}
+                activeOpacity={0.75}
+              >
+                <Text style={[styles.sectionLink, { color: theme.accent }]}>Semua jadwal</Text>
+              </TouchableOpacity>
+            </View>
+
+            {todaySchedules.length > 0 ? (
+              <View style={styles.cardsStack}>
+                {todaySchedules.map((sch) => {
+                  const startM = parseMins(sch.startTime);
+                  const endM = parseMins(sch.endTime || '09:00');
+                  const isDone = curMins >= endM;
+                  const isNow = curMins >= startM && curMins < endM;
+
+                  const iconBg = isDone
+                    ? theme.doneBg
+                    : isNow
+                      ? theme.accentSoft
+                      : theme.nextBg;
+                  const iconColor = isDone
+                    ? theme.doneText
+                    : isNow
+                      ? theme.accent
+                      : theme.nextText;
+                  const statusLabel = isDone ? 'Selesai' : isNow ? 'Berjalan' : 'Berikutnya';
+                  const statusColor = iconColor;
+
+                  return (
+                    <TouchableOpacity
+                      key={sch.id}
+                      style={[
+                        styles.itemRowCard,
+                        {
+                          backgroundColor: theme.surface,
+                          borderColor: isNow ? theme.borderActive : theme.border,
+                        },
+                      ]}
+                      onPress={() => {
+                        triggerHaptic('light');
+                        setSelectedSchedule(sch);
+                      }}
+                      activeOpacity={0.78}
+                    >
+                      <View style={[styles.stateIconBox, { backgroundColor: iconBg }]}>
+                        {isDone ? (
+                          <CheckCircle2 size={18} color={iconColor} strokeWidth={1.85} />
+                        ) : isNow ? (
+                          <PlayCircle size={18} color={iconColor} strokeWidth={1.85} />
+                        ) : (
+                          <Clock size={18} color={iconColor} strokeWidth={1.8} />
+                        )}
+                      </View>
+
+                      <View style={styles.itemMiddle}>
+                        <Text
+                          style={[
+                            styles.itemTitle,
+                            { color: isDone ? theme.textSub : theme.text },
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {sch.subject?.name || 'Mata Pelajaran'}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.itemStatusText,
+                            { color: statusColor, fontWeight: isNow ? '600' : '500' },
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {statusLabel}
+                        </Text>
+                      </View>
+
+                      <Text
+                        style={[
+                          styles.itemTimeText,
+                          {
+                            color: isNow ? theme.accent : theme.textMuted,
+                            fontWeight: isNow ? '700' : '500',
+                          },
+                        ]}
+                      >
+                        {sch.startTime}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            ) : (
+              <View
+                style={[
+                  styles.emptyCard,
+                  { backgroundColor: theme.surface, borderColor: theme.border },
+                ]}
+              >
+                <View style={[styles.emptyIconCircle, { backgroundColor: theme.accentSoft }]}>
+                  <Calendar size={20} color={theme.accent} strokeWidth={1.8} />
+                </View>
+                <Text style={[styles.emptyTitle, { color: theme.text }]}>
+                  {currentDayName === 'Minggu'
+                    ? 'Hari libur akhir pekan'
+                    : 'Belum ada jadwal hari ini'}
+                </Text>
+                <Text style={[styles.emptyDesc, { color: theme.textSub }]}>
+                  {currentDayName === 'Minggu'
+                    ? 'Waktu yang pas untuk istirahat atau cicil materi ujian dengan santai.'
+                    : 'Tambahkan jadwal pelajaranmu supaya Aiko bisa mengingatkan tepat waktu.'}
+                </Text>
+                <TouchableOpacity
+                  style={styles.emptyPrimaryBtn}
+                  onPress={() =>
+                    onNavigateTab
+                      ? onNavigateTab('Jadwal')
+                      : onOpenAddModal && onOpenAddModal('subject')
+                  }
+                  activeOpacity={0.85}
+                >
+                  <Plus size={14} color="#FFFFFF" />
+                  <Text style={styles.emptyPrimaryBtnText}>Atur jadwal</Text>
+                </TouchableOpacity>
+              </View>
+            )}
+          </View>
+        ) : (
+          <View style={styles.listSection}>
+            <View style={styles.sectionHeaderRow}>
+              <Text style={[styles.sectionSubLabel, { color: theme.textSub }]}>
+                Tugas aktif · +20 XP / selesai
+              </Text>
+              <TouchableOpacity
+                onPress={() => setIsAllTasksModalOpen(true)}
+                activeOpacity={0.75}
+              >
+                <Text style={[styles.sectionLink, { color: theme.accent }]}>Semua</Text>
+              </TouchableOpacity>
+            </View>
+
+            {activeTasks.length > 0 ? (
+              <View style={styles.cardsStack}>
+                {activeTasks.slice(0, 5).map((t) => {
+                  const sub =
+                    subjects.find((s) => s.id === t.subjectId) ||
+                    schedules.find((s) => s.subjectId === t.subjectId)?.subject;
+                  const metaLine = [sub?.name, formatDeadlineDisplay(t.deadlineDate)]
+                    .filter(Boolean)
+                    .join(' · ');
+
+                  return (
+                    <TouchableOpacity
+                      key={t.id}
+                      style={[
+                        styles.itemRowCard,
+                        { backgroundColor: theme.surface, borderColor: theme.border },
+                      ]}
+                      onPress={() => {
+                        triggerHaptic('light');
+                        setSelectedTask(t);
+                      }}
+                      activeOpacity={0.78}
+                    >
+                      <TouchableOpacity
+                        style={[
+                          styles.taskCheckBox,
+                          {
+                            borderColor: t.isCompleted ? '#2474EB' : theme.textMuted,
+                            backgroundColor: t.isCompleted ? '#2474EB' : 'transparent',
+                          },
+                        ]}
+                        onPress={() => handleToggleTask(t)}
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                        accessibilityLabel={`Tandai selesai ${t.title}`}
+                      >
+                        {t.isCompleted ? <Check size={12} color="#FFFFFF" strokeWidth={2.5} /> : null}
+                      </TouchableOpacity>
+
+                      <View style={styles.itemMiddle}>
+                        <Text
+                          style={[styles.itemTitle, { color: theme.text }]}
+                          numberOfLines={1}
+                        >
+                          {t.title}
+                        </Text>
+                        <Text
+                          style={[styles.itemMetaText, { color: theme.textMuted }]}
+                          numberOfLines={1}
+                        >
+                          {metaLine || 'Tugas belajar'}
+                        </Text>
+                      </View>
+
+                      <TouchableOpacity
+                        style={[styles.focusMiniPill, { backgroundColor: theme.accentSoft }]}
+                        onPress={() => {
+                          triggerHaptic('light');
+                          dispatch(setActiveTask({ taskId: t.id }));
+                          onNavigateTab && onNavigateTab('Fokus');
+                        }}
+                        activeOpacity={0.8}
+                      >
+                        <Text style={[styles.focusMiniText, { color: theme.accent }]}>Fokus</Text>
+                      </TouchableOpacity>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            ) : (
+              <View
+                style={[
+                  styles.emptyCard,
+                  { backgroundColor: theme.surface, borderColor: theme.border },
+                ]}
+              >
+                <View style={[styles.emptyIconCircle, { backgroundColor: theme.doneBg }]}>
+                  <CheckCircle2 size={20} color={theme.doneText} strokeWidth={1.85} />
+                </View>
+                <Text style={[styles.emptyTitle, { color: theme.text }]}>Semua tugas tuntas</Text>
+                <Text style={[styles.emptyDesc, { color: theme.textSub }]}>
+                  Catat PR atau target belajar baru supaya ritme belajarmu terus terjaga.
+                </Text>
+                <TouchableOpacity
+                  style={styles.emptyPrimaryBtn}
+                  onPress={() => onOpenAddModal && onOpenAddModal('task')}
+                  activeOpacity={0.85}
+                >
+                  <Plus size={14} color="#FFFFFF" />
+                  <Text style={styles.emptyPrimaryBtnText}>Tambah tugas</Text>
+                </TouchableOpacity>
+              </View>
+            )}
+          </View>
+        )}
+
+        {/* 5. QUIET QUICK ACTIONS ROW (Manual CRUD Always Accessible) */}
+        <View style={styles.quickActionsRow}>
+          <TouchableOpacity
+            style={[
+              styles.quickActionBtn,
+              { backgroundColor: theme.surface, borderColor: theme.border },
+            ]}
+            onPress={() => setIsNotesModalVisible(true)}
+            activeOpacity={0.8}
+          >
+            <FileText size={14} color={theme.accent} strokeWidth={1.85} />
+            <Text style={[styles.quickActionText, { color: theme.textSub }]}>Catatan cepat</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[
+              styles.quickActionBtn,
+              { backgroundColor: theme.surface, borderColor: theme.border },
+            ]}
+            onPress={() => onOpenAddModal && onOpenAddModal('task')}
+            activeOpacity={0.8}
+          >
+            <Plus size={14} color={theme.accent} strokeWidth={2} />
+            <Text style={[styles.quickActionText, { color: theme.textSub }]}>Tambah tugas</Text>
+          </TouchableOpacity>
+        </View>
       </ScrollView>
 
-      {/* Task Detail Modal with Interactive Subtasks */}
+      {/* Progressive Disclosure Modals (Room, Teacher, Subtasks & Notes revealed on tap!) */}
+      <SubjectDetailModal
+        schedule={selectedSchedule}
+        visible={!!selectedSchedule}
+        onClose={() => setSelectedSchedule(null)}
+      />
+
       <TaskDetailModal
         task={selectedTask}
         visible={!!selectedTask}
@@ -530,13 +666,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenAddModal, onNaviga
         }}
       />
 
-      {/* Quick Notes Management Modal */}
       <NotesModal
         visible={isNotesModalVisible}
         onClose={() => setIsNotesModalVisible(false)}
       />
 
-      {/* Exam Detail & Management Modal */}
       <ExamDetailModal
         exam={selectedExam}
         visible={!!selectedExam}
@@ -544,29 +678,26 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenAddModal, onNaviga
         onStartFocus={() => onNavigateTab && onNavigateTab('Fokus')}
       />
 
-      {/* All Tasks Modal */}
       <AllTasksModal
         visible={isAllTasksModalOpen}
         onClose={() => setIsAllTasksModalOpen(false)}
         tasks={tasks}
-        subjects={schedules.map((s) => s.subject)}
-        isManualInputEnabled={isEffectiveOffline}
+        subjects={subjects.length > 0 ? subjects : schedules.map((s) => s.subject)}
+        isManualInputEnabled
         onSelectTask={(task) => setSelectedTask(task)}
-        onOpenQuickAdd={() => onOpenAddModal && onOpenAddModal()}
+        onOpenQuickAdd={() => onOpenAddModal && onOpenAddModal('task')}
       />
 
-      {/* Floating Action Feedback Toast */}
       <ActionFeedbackToast
         visible={toast.visible}
         message={toast.message}
         subMessage={toast.subMessage}
         type={toast.type}
         onDismiss={() => setToast((prev) => ({ ...prev, visible: false }))}
-        topOffset={topPadding + 10}
+        topOffset={topPadding + 8}
       />
 
-      {/* Modal Lengkapi Kredensial Akun */}
-      {authUser && (
+      {authUser ? (
         <CompleteCredentialsModal
           visible={isCompleteModalVisible}
           userId={authUser.id}
@@ -580,11 +711,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenAddModal, onNaviga
             );
           }}
           onDismiss={() => setIsCompleteModalVisible(false)}
-          canDismiss={true}
+          canDismiss
         />
-      )}
+      ) : null}
 
-      {/* Modal Usulan AI Tertunda */}
       <PendingProposalModal
         visible={isPendingModalVisible}
         proposal={pendingProposals[0] || null}
@@ -593,7 +723,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenAddModal, onNaviga
         onClose={() => setIsPendingModalVisible(false)}
       />
 
-      {/* Modal Riwayat Aktivitas & Undo AI */}
       <ActivityLogModal
         visible={isActivityLogModalVisible}
         logs={activityLogs}
@@ -607,431 +736,231 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ onOpenAddModal, onNaviga
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: '#F3F6FA', // Exact template background
   },
   scrollContent: {
     paddingHorizontal: 20,
-    paddingTop: 8,
-    paddingBottom: 110, // Avoid overlapping with bottom navigation
+    paddingTop: 4,
+    gap: 14,
   },
-  topHeaderRow: {
+  mastheadRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
+    justifyContent: 'space-between',
   },
-  streakPill: {
+  mastheadTitle: {
+    fontSize: 25,
+    fontWeight: '700',
+    letterSpacing: -0.4,
+  },
+  mastheadRight: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: '#FFF1CC',
-    borderRadius: 999,
-    paddingHorizontal: 14,
-    height: 44,
   },
-  streakPillText: {
-    color: '#7A4A00',
-    fontWeight: '700',
-    fontSize: 14,
+  iconChipBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  aiBadgeBtn: {
+  streakChip: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: '#EFF6FF',
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#DBEAFE',
-    borderRadius: 999,
-    paddingHorizontal: 12,
-    height: 44,
   },
-  aiBadgeText: {
-    color: '#2563EB',
-    fontWeight: '700',
-    fontSize: 13,
+  streakChipText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
   },
-  pendingAiBanner: {
+  pendingBanner: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: '#EFF6FF',
     borderWidth: 1,
-    borderColor: '#BFDBFE',
-    borderRadius: 16,
+    borderRadius: 14,
     padding: 12,
-    marginTop: 14,
+    gap: 10,
   },
-  pendingAiLeft: {
+  pendingLeft: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    marginRight: 10,
   },
-  pendingAiIconBox: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: '#DBEAFE',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  pendingAiTitle: {
-    fontSize: 13,
+  pendingTitle: {
+    fontSize: 12.5,
     fontWeight: '700',
-    color: '#1E3A8A',
   },
-  pendingAiSubtitle: {
-    fontSize: 11,
-    color: '#3B82F6',
+  pendingSub: {
+    fontSize: 11.5,
+    marginTop: 1,
   },
-  pendingAiPill: {
-    backgroundColor: '#2563EB',
-    paddingHorizontal: 12,
+  pendingPill: {
+    backgroundColor: '#2474EB',
+    paddingHorizontal: 11,
     paddingVertical: 6,
-    borderRadius: 10,
+    borderRadius: 8,
   },
-  pendingAiPillText: {
+  pendingPillText: {
     color: '#FFFFFF',
+    fontSize: 11.5,
     fontWeight: '700',
-    fontSize: 12,
   },
-  profileAvatarBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: '#E3EAF4',
+  segmentTrack: {
+    flexDirection: 'row',
+    padding: 4,
+    borderRadius: 12,
+    gap: 4,
+  },
+  segmentBtn: {
+    flex: 1,
+    paddingVertical: 9,
+    borderRadius: 8,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  greetingSection: {
-    marginTop: 16,
-  },
-  greetingTitle: {
-    fontSize: 26,
-    fontWeight: '800',
-    color: '#0F1B33',
-  },
-  levelProgressRow: {
-    marginTop: 8,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  levelText: {
-    fontSize: 13,
-    color: '#4A5670',
+  segmentText: {
+    fontSize: 12.5,
     fontWeight: '600',
   },
-  progressBarTrack: {
-    flex: 1,
-    height: 8,
-    borderRadius: 99,
-    backgroundColor: '#DCE5F2',
-    overflow: 'hidden',
-  },
-  progressBarFill: {
-    height: 8,
-    borderRadius: 99,
-    backgroundColor: '#2563EB',
-  },
-  percentText: {
-    fontSize: 13,
-    color: '#4A5670',
-    fontWeight: '600',
-  },
-  examHeroCard: {
-    marginTop: 16,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1.5,
-    borderColor: '#FECACA',
-    borderRadius: 20,
-    padding: 16,
-    flexDirection: 'row',
-    alignItems: 'center',
-    minHeight: 116,
-    shadowColor: '#DC2626',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.06,
-    shadowRadius: 8,
-    elevation: 3,
-  },
-  examHeroLeft: {
-    flex: 1,
-  },
-  examTagRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginBottom: 2,
-  },
-  examTag: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: '#DC2626',
-    letterSpacing: 0.4,
-  },
-  countdownPillSmall: {
-    backgroundColor: '#DC2626',
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    borderRadius: 999,
-  },
-  countdownPillSmallText: {
-    color: '#FFFFFF',
-    fontSize: 11,
-    fontWeight: '800',
-  },
-  examTitle: {
-    marginTop: 2,
-    fontSize: 16,
-    fontWeight: '800',
-    lineHeight: 21,
-    color: '#0F1B33',
-  },
-  examDateMetaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginTop: 4,
-  },
-  examDateMetaText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: '#92400E',
-  },
-  reviewBtn: {
-    marginTop: 10,
-    height: 34,
-    paddingHorizontal: 14,
-    borderRadius: 999,
-    backgroundColor: '#DC2626',
-    alignItems: 'center',
-    justifyContent: 'center',
-    alignSelf: 'flex-start',
-  },
-  reviewBtnText: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-    fontSize: 12,
-  },
-  heroMascotImg: {
-    width: 105,
-    height: 100,
-    marginLeft: 8,
+  listSection: {
+    gap: 8,
   },
   sectionHeaderRow: {
-    marginTop: 16,
     flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'space-between',
-    alignItems: 'center',
+    paddingHorizontal: 2,
   },
-  sectionLabel: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#4A5670',
+  sectionSubLabel: {
+    fontSize: 12.5,
+    fontWeight: '500',
   },
-  sectionDate: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#4A5670',
+  sectionLink: {
+    fontSize: 12.5,
+    fontWeight: '600',
   },
-  taskCountBadgeBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-    backgroundColor: '#EFF6FF',
-    paddingHorizontal: 10,
-    paddingVertical: 3,
-    borderRadius: 999,
+  cardsStack: {
+    gap: 8,
   },
-  taskCountBadge: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#2563EB',
-  },
-  whiteCardBox: {
-    marginTop: 8,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 20,
-    paddingHorizontal: 16,
-    paddingVertical: 4,
-    shadowColor: '#0F1B33',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.03,
-    shadowRadius: 6,
-    elevation: 1,
-  },
-  whiteCardBoxPadded: {
-    marginTop: 8,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 20,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    shadowColor: '#0F1B33',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.03,
-    shadowRadius: 6,
-    elevation: 1,
-  },
-  scheduleRow: {
+  itemRowCard: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    height: 52,
-    borderBottomWidth: 1,
-    borderBottomColor: '#EDF1F7',
+    paddingHorizontal: 13,
+    paddingVertical: 11,
+    borderRadius: 15,
+    borderWidth: 1,
   },
-  subjectIconBox: {
+  stateIconBox: {
     width: 36,
     height: 36,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  itemMiddle: {
+    flex: 1,
+    minWidth: 0,
+  },
+  itemTitle: {
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  itemStatusText: {
+    fontSize: 11.5,
+    marginTop: 2,
+  },
+  itemMetaText: {
+    fontSize: 11.5,
+    marginTop: 2,
+    fontVariant: ['tabular-nums'],
+  },
+  itemTimeText: {
+    fontSize: 12.5,
+    fontVariant: ['tabular-nums'],
+  },
+  taskCheckBox: {
+    width: 22,
+    height: 22,
+    borderRadius: 7,
+    borderWidth: 1.6,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  focusMiniPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+  },
+  focusMiniText: {
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
+  emptyCard: {
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 18,
+    alignItems: 'center',
+    gap: 6,
+  },
+  emptyIconCircle: {
+    width: 40,
+    height: 40,
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  subjectInitial: {
-    fontSize: 15,
-    fontWeight: '800',
-  },
-  subjectName: {
-    flex: 1,
-    fontWeight: '700',
-    fontSize: 15,
-    color: '#0F1B33',
-  },
-  subjectTime: {
-    fontSize: 13,
-    color: '#4A5670',
-    fontWeight: '600',
-  },
-  taskPriorityRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    paddingBottom: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: '#EDF1F7',
-    marginBottom: 8,
-  },
-  taskTitleText: {
-    fontWeight: '700',
-    fontSize: 15,
-    color: '#0F1B33',
-  },
-  urgentPriorityTag: {
-    backgroundColor: '#FEE2E2',
-    paddingHorizontal: 6,
-    paddingVertical: 1,
-    borderRadius: 4,
-  },
-  urgentPriorityText: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: '#DC2626',
-  },
-  taskDeadlineText: {
-    fontSize: 12,
-    color: '#4A5670',
-    fontWeight: '500',
-    marginTop: 2,
-  },
-  cicilBtn: {
-    height: 36,
-    paddingHorizontal: 14,
-    borderRadius: 999,
-    backgroundColor: '#2563EB',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  cicilBtnText: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-    fontSize: 13,
-  },
-  quickNoteBtn: {
-    marginTop: 12,
-    width: '100%',
-    height: 48,
-    borderRadius: 16,
-    backgroundColor: '#E3EAF4',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  quickNoteText: {
-    color: '#0F1B33',
-    fontWeight: '700',
-    fontSize: 14,
-  },
-  emptyCardBox: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 20,
-    paddingVertical: 20,
-    paddingHorizontal: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: '#EDF1F7',
-  },
-  emptyCardText: {
-    fontSize: 13,
-    color: '#64748B',
-    fontWeight: '600',
-    textAlign: 'center',
-  },
-  actionableEmptyCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 20,
-    padding: 20,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: '#EDF1F7',
-    marginTop: 6,
-    shadowColor: '#0F1B33',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 6,
-    elevation: 2,
-  },
-  emptyIconCircle: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: '#EFF6FF',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 10,
+    marginBottom: 2,
   },
   emptyTitle: {
     fontSize: 14,
-    fontWeight: '800',
-    color: '#0F1B33',
+    fontWeight: '700',
     textAlign: 'center',
-    marginBottom: 4,
   },
-  emptySubtitle: {
+  emptyDesc: {
     fontSize: 12,
-    fontWeight: '500',
-    color: '#64748B',
+    lineHeight: 17,
     textAlign: 'center',
-    lineHeight: 18,
-    paddingHorizontal: 12,
-    marginBottom: 14,
+    paddingHorizontal: 10,
   },
-  emptyCtaButton: {
+  emptyPrimaryBtn: {
+    marginTop: 6,
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#2563EB',
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderRadius: 999,
-    shadowColor: '#2563EB',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.2,
-    shadowRadius: 4,
-    elevation: 3,
+    gap: 5,
+    backgroundColor: '#2474EB',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 10,
   },
-  emptyCtaText: {
+  emptyPrimaryBtnText: {
     color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: '700',
+    fontSize: 12.5,
+    fontWeight: '600',
+  },
+  quickActionsRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  quickActionBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 11,
+    borderRadius: 13,
+    borderWidth: 1,
+  },
+  quickActionText: {
+    fontSize: 12.5,
+    fontWeight: '600',
   },
 });

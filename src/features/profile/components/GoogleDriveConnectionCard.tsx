@@ -2,6 +2,7 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity, Alert, ActivityIndicator } from 'react-native';
 import { Cloud, CheckCircle2, AlertCircle, RefreshCw, Unlink } from 'lucide-react-native';
 import { useAppDispatch } from '../../../store/store';
+import { useAppTheme } from '../../../shared/theme/appTheme';
 import { setUserProfile } from '../../user/userSlice';
 import { setSubjects, setSchedules, setExams } from '../../schedule/scheduleSlice';
 import { setTasks } from '../../tasks/taskSlice';
@@ -17,6 +18,7 @@ import { OfflineSyncQueueService } from '../../network/services/offlineSyncQueue
 
 export const GoogleDriveConnectionCard: React.FC = () => {
   const dispatch = useAppDispatch();
+  const theme = useAppTheme();
   const [status, setStatus] = useState<GoogleConnectionStatus>({ isConnected: false });
   const [pendingCount, setPendingCount] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -157,14 +159,14 @@ export const GoogleDriveConnectionCard: React.FC = () => {
   };
 
   return (
-    <View style={styles.card}>
+    <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
       <View style={styles.headerRow}>
-        <View style={styles.iconCircle}>
-          <Cloud size={20} color="#2563EB" />
+        <View style={[styles.iconCircle, { backgroundColor: theme.accentSoft }]}>
+          <Cloud size={20} color={theme.accent} />
         </View>
         <View style={styles.headerText}>
-          <Text style={styles.title}>Google Drive & Cloud AI</Text>
-          <Text style={styles.subtitle}>
+          <Text style={[styles.title, { color: theme.text }]}>Google Drive &amp; Cloud AI</Text>
+          <Text style={[styles.subtitle, { color: theme.textMuted }]}>
             {status.isConnected
               ? status.accountEmail
               : 'Simpan datamu otomatis di Google Drive pribadi'}
@@ -173,18 +175,18 @@ export const GoogleDriveConnectionCard: React.FC = () => {
         <View
           style={[
             styles.badge,
-            status.isConnected ? styles.badgeConnected : styles.badgeDisconnected,
+            { backgroundColor: status.isConnected ? theme.doneBg : theme.surfaceAlt },
           ]}
         >
           {status.isConnected ? (
-            <CheckCircle2 size={12} color="#15803D" />
+            <CheckCircle2 size={12} color={theme.doneText} />
           ) : (
-            <AlertCircle size={12} color="#64748B" />
+            <AlertCircle size={12} color={theme.textMuted} />
           )}
           <Text
             style={[
               styles.badgeText,
-              status.isConnected ? styles.badgeTextConnected : styles.badgeTextDisconnected,
+              { color: status.isConnected ? theme.doneText : theme.textMuted },
             ]}
           >
             {status.isConnected ? 'Aktif' : 'Nonaktif'}
@@ -193,17 +195,17 @@ export const GoogleDriveConnectionCard: React.FC = () => {
       </View>
 
       {status.isConnected && (
-        <View style={styles.detailsBox}>
+        <View style={[styles.detailsBox, { backgroundColor: theme.canvas }]}>
           <View style={styles.detailRow}>
-            <Text style={styles.detailLabel}>Storage Pribadi:</Text>
-            <Text style={styles.detailValue}>Google Drive (appDataFolder)</Text>
+            <Text style={[styles.detailLabel, { color: theme.textMuted }]}>Storage Pribadi:</Text>
+            <Text style={[styles.detailValue, { color: theme.text }]}>Google Drive (appDataFolder)</Text>
           </View>
           <View style={styles.detailRow}>
-            <Text style={styles.detailLabel}>Antrean Sinkronisasi Lokal:</Text>
+            <Text style={[styles.detailLabel, { color: theme.textMuted }]}>Antrean Sinkronisasi:</Text>
             <Text
               style={[
                 styles.detailValue,
-                pendingCount > 0 ? styles.detailValueWarning : styles.detailValueSuccess,
+                { color: pendingCount > 0 ? theme.warnText : theme.doneText },
               ]}
             >
               {pendingCount === 0 ? 'Semua tersinkron' : `${pendingCount} item menunggu`}
@@ -211,8 +213,8 @@ export const GoogleDriveConnectionCard: React.FC = () => {
           </View>
           {status.lastSyncAt && (
             <View style={styles.detailRow}>
-              <Text style={styles.detailLabel}>Terakhir Sinkron:</Text>
-              <Text style={styles.detailValue}>
+              <Text style={[styles.detailLabel, { color: theme.textMuted }]}>Terakhir Sinkron:</Text>
+              <Text style={[styles.detailValue, { color: theme.text }]}>
                 {new Date(status.lastSyncAt).toLocaleTimeString('id-ID', {
                   hour: '2-digit',
                   minute: '2-digit',
@@ -242,17 +244,20 @@ export const GoogleDriveConnectionCard: React.FC = () => {
               )}
             </TouchableOpacity>
             <TouchableOpacity
-              style={styles.disconnectButton}
+              style={[
+                styles.disconnectButton,
+                { backgroundColor: theme.dangerBg, borderColor: theme.dangerBorder },
+              ]}
               onPress={handleDisconnect}
               disabled={loading || syncing}
               activeOpacity={0.7}
             >
               {loading ? (
-                <ActivityIndicator size="small" color="#DC2626" />
+                <ActivityIndicator size="small" color={theme.dangerText} />
               ) : (
                 <>
-                  <Unlink size={15} color="#DC2626" />
-                  <Text style={styles.disconnectButtonText}>Putuskan</Text>
+                  <Unlink size={15} color={theme.dangerText} />
+                  <Text style={[styles.disconnectButtonText, { color: theme.dangerText }]}>Putuskan</Text>
                 </>
               )}
             </TouchableOpacity>

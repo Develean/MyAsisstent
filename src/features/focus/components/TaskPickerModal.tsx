@@ -11,6 +11,7 @@ import {
 import { X, Sparkles } from 'lucide-react-native';
 import { TaskWithSubtasks } from '../../tasks/taskSlice';
 import { Subject } from '../../../db/schema';
+import { useAppTheme } from '../../../shared/theme/appTheme';
 
 interface TaskPickerModalProps {
   visible: boolean;
@@ -31,6 +32,7 @@ export const TaskPickerModal: React.FC<TaskPickerModalProps> = ({
   onSelectTask,
   onClearTask,
 }) => {
+  const theme = useAppTheme();
   const activeUncompletedTasks = tasks.filter((t) => !t.isCompleted);
 
   const getTaskSubjectName = (task: TaskWithSubtasks) => {
@@ -55,24 +57,26 @@ export const TaskPickerModal: React.FC<TaskPickerModalProps> = ({
       onRequestClose={onClose}
     >
       <TouchableWithoutFeedback onPress={onClose}>
-        <View style={styles.modalOverlay}>
+        <View style={[styles.modalOverlay, { backgroundColor: theme.overlayBg }]}>
           <TouchableWithoutFeedback>
-            <View style={styles.modalContent}>
+            <View style={[styles.modalContent, { backgroundColor: theme.surface }]}>
               <View style={styles.modalHeader}>
-                <Text style={styles.modalTitle}>Pilih Tugas untuk Difokuskan</Text>
+                <Text style={[styles.modalTitle, { color: theme.text }]}>Pilih Tugas untuk Difokuskan</Text>
                 <TouchableOpacity
                   onPress={onClose}
                   hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                 >
-                  <X size={20} color="#0F1B33" />
+                  <X size={20} color={theme.textSub} />
                 </TouchableOpacity>
               </View>
               <ScrollView style={{ maxHeight: 320 }} showsVerticalScrollIndicator={false}>
-            {/* Option to clear active task / focus without linked task */}
             <TouchableOpacity
               style={[
                 styles.taskOptionRow,
-                activeTaskId === null && styles.taskOptionRowSelected,
+                {
+                  backgroundColor: activeTaskId === null ? theme.accentSoft : theme.canvas,
+                  borderColor: activeTaskId === null ? theme.borderActive : theme.border,
+                },
               ]}
               onPress={() => {
                 onClearTask();
@@ -80,14 +84,14 @@ export const TaskPickerModal: React.FC<TaskPickerModalProps> = ({
               }}
               activeOpacity={0.7}
             >
-              <View style={styles.freeModeBadge}>
-                <Sparkles size={14} color="#2563EB" />
+              <View style={[styles.freeModeBadge, { backgroundColor: theme.accentSoft }]}>
+                <Sparkles size={14} color={theme.accent} />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={styles.taskOptionTitle}>
+                <Text style={[styles.taskOptionTitle, { color: theme.text }]}>
                   Mode Bebas / Mandiri (Tanpa Tugas)
                 </Text>
-                <Text style={styles.taskOptionSubtitle}>
+                <Text style={[styles.taskOptionSubtitle, { color: theme.textMuted }]}>
                   Timer fokus umum tanpa ikatan checklist subtask
                 </Text>
               </View>
@@ -101,7 +105,10 @@ export const TaskPickerModal: React.FC<TaskPickerModalProps> = ({
                   key={t.id}
                   style={[
                     styles.taskOptionRow,
-                    isSelected && styles.taskOptionRowSelected,
+                    {
+                      backgroundColor: isSelected ? theme.accentSoft : theme.canvas,
+                      borderColor: isSelected ? theme.borderActive : theme.border,
+                    },
                   ]}
                   onPress={() => {
                     onSelectTask(t.id);
@@ -109,17 +116,17 @@ export const TaskPickerModal: React.FC<TaskPickerModalProps> = ({
                   }}
                   activeOpacity={0.7}
                 >
-                  <View style={styles.taskOptionBadge}>
-                    <Text style={styles.taskOptionBadgeText}>
+                  <View style={[styles.taskOptionBadge, { backgroundColor: theme.accentSoft }]}>
+                    <Text style={[styles.taskOptionBadgeText, { color: theme.accent }]}>
                       {subName.charAt(0).toUpperCase()}
                     </Text>
                   </View>
                   <View style={{ flex: 1 }}>
-                    <Text style={styles.taskOptionTitle} numberOfLines={1}>
+                    <Text style={[styles.taskOptionTitle, { color: theme.text }]} numberOfLines={1}>
                       {t.title}
                     </Text>
-                    <Text style={styles.taskOptionSubtitle}>
-                      {subName} • {t.subtasks.length} Subtask
+                    <Text style={[styles.taskOptionSubtitle, { color: theme.textMuted }]}>
+                      {subName} · {t.subtasks.length} Subtask
                     </Text>
                   </View>
                 </TouchableOpacity>

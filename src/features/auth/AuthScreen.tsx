@@ -2,7 +2,6 @@ import React, { useState, useEffect, useCallback } from 'react';
 import {
   View,
   Text,
-  Image,
   TouchableOpacity,
   StyleSheet,
   ScrollView,
@@ -12,7 +11,9 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ShieldCheck } from 'lucide-react-native';
+import { AikoLiveAvatar } from '../mascot/components/AikoLiveAvatar';
 import { useAppDispatch } from '../../store/store';
+import { useAppTheme } from '../../shared/theme/appTheme';
 import { setAuthenticatedUser } from './authSlice';
 import { setUserProfile, updateProfile } from '../user/userSlice';
 import { setSubjects, setSchedules, setExams } from '../schedule/scheduleSlice';
@@ -31,6 +32,7 @@ import { GoogleDriveSyncOrchestrator } from '../storage/services/googleDriveSync
 export const AuthScreen: React.FC = () => {
   const insets = useSafeAreaInsets();
   const dispatch = useAppDispatch();
+  const theme = useAppTheme();
 
   const [activeTab, setActiveTab] = useState<'login' | 'register'>('login');
   const [hasExistingAccount, setHasExistingAccount] = useState<boolean>(false);
@@ -82,6 +84,31 @@ export const AuthScreen: React.FC = () => {
     setActiveTab(tab);
   };
 
+  const hydrateLocalDomainToStore = useCallback(() => {
+    const loadedSchedules = LocalDataRepository.loadSchedules();
+    const loadedTasks = LocalDataRepository.loadTasks();
+    const loadedExams = LocalDataRepository.loadExams();
+    const savedProfile = LocalDataRepository.loadUserProfile();
+    if (savedProfile) {
+      const inferredCompleted =
+        savedProfile.hasCompletedOnboarding ||
+        loadedSchedules.length > 0 ||
+        loadedTasks.length > 0 ||
+        loadedExams.length > 0;
+      dispatch(
+        setUserProfile({
+          ...savedProfile,
+          hasCompletedOnboarding: inferredCompleted,
+        })
+      );
+    }
+    dispatch(setSubjects(LocalDataRepository.loadSubjects()));
+    dispatch(setSchedules(loadedSchedules));
+    dispatch(setTasks(loadedTasks));
+    dispatch(setExams(loadedExams));
+    dispatch(setNotes(LocalDataRepository.loadNotes()));
+  }, [dispatch]);
+
   const handleLogin = useCallback(
     async (email: string, pass: string): Promise<{ ok: boolean; error?: string }> => {
       try {
@@ -103,6 +130,7 @@ export const AuthScreen: React.FC = () => {
         // Local SQLite authentication with rate limiting & timing-safe compare
         const res = await LocalDataRepository.authenticateUser(email, pass);
         if (res.ok && res.user) {
+          hydrateLocalDomainToStore();
           dispatch(
             setAuthenticatedUser({
               id: res.user.id,
@@ -112,7 +140,6 @@ export const AuthScreen: React.FC = () => {
               createdAt: res.user.createdAt,
             })
           );
-          dispatch(updateProfile({ name: res.user.name }));
           return { ok: true };
         }
 
@@ -134,7 +161,7 @@ export const AuthScreen: React.FC = () => {
         return { ok: false, error: 'Terjadi kesalahan sistem saat mencoba masuk.' };
       }
     },
-    [dispatch]
+    [dispatch, hydrateLocalDomainToStore]
   );
 
   const handleRegister = useCallback(
@@ -177,18 +204,6 @@ export const AuthScreen: React.FC = () => {
     },
     [dispatch]
   );
-
-  const hydrateLocalDomainToStore = useCallback(() => {
-    const savedProfile = LocalDataRepository.loadUserProfile();
-    if (savedProfile) {
-      dispatch(setUserProfile(savedProfile));
-    }
-    dispatch(setSubjects(LocalDataRepository.loadSubjects()));
-    dispatch(setSchedules(LocalDataRepository.loadSchedules()));
-    dispatch(setTasks(LocalDataRepository.loadTasks()));
-    dispatch(setExams(LocalDataRepository.loadExams()));
-    dispatch(setNotes(LocalDataRepository.loadNotes()));
-  }, [dispatch]);
 
   const finalizeGoogleAuthResult = useCallback(
     async (oauthRes: GoogleOAuthResult) => {
@@ -338,7 +353,7 @@ export const AuthScreen: React.FC = () => {
   );
 
   return (
-    <View style={[styles.root, { paddingTop: Math.max(insets.top, 16) }]}>
+    <View style={[styles.root, { backgroundColor: theme.canvas, paddingTop: Math.max(insets.top, 16) }]}>
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={styles.keyboardView}
@@ -353,22 +368,33 @@ export const AuthScreen: React.FC = () => {
         >
           {/* Hero Header */}
           <View style={styles.heroSection}>
-            <View style={styles.mascotHalo}>
-              <Image
-                source={require('../../../assets/semangat.png')}
-                style={styles.mascotImage}
-                resizeMode="contain"
-                accessibilityLabel="Maskot MyAsisten"
+            <View
+              style={[
+                styles.mascotHalo,
+                { backgroundColor: theme.accentSoft, borderColor: theme.borderActive },
+              ]}
+            >
+              <AikoLiveAvatar
+                size={96}
+                onDark={theme.dark}
+                pose="semangat"
+                mood="sparkle"
+                accessibilityLabel="Aiko, Maskot MyAsisten"
               />
             </View>
-            <Text style={styles.brandTitle}>MyAsisten</Text>
-            <Text style={styles.brandSubtitle}>Asisten Belajar & Jadwal Pintar</Text>
+            <Text style={[styles.brandTitle, { color: theme.text }]}>MyAsisten</Text>
+            <Text style={[styles.brandSubtitle, { color: theme.textSub }]}>
+              Asisten Belajar &amp; Jadwal Pintar bersama Aiko
+            </Text>
           </View>
 
           {/* Segmented Control */}
-          <View style={styles.segmentedContainer}>
+          <View style={[styles.segmentedContainer, { backgroundColor: theme.surfaceSoft }]}>
             <TouchableOpacity
-              style={[styles.segmentTab, activeTab === 'login' && styles.segmentTabActive]}
+              style={[
+                styles.segmentTab,
+                activeTab === 'login' && [styles.segmentTabActive, { backgroundColor: theme.surface }],
+              ]}
               onPress={() => handleTabPress('login')}
               accessibilityRole="tab"
               accessibilityState={{ selected: activeTab === 'login' }}
@@ -377,6 +403,7 @@ export const AuthScreen: React.FC = () => {
               <Text
                 style={[
                   styles.segmentText,
+                  { color: activeTab === 'login' ? theme.text : theme.textSub },
                   activeTab === 'login' && styles.segmentTextActive,
                 ]}
               >
@@ -385,7 +412,10 @@ export const AuthScreen: React.FC = () => {
             </TouchableOpacity>
 
             <TouchableOpacity
-              style={[styles.segmentTab, activeTab === 'register' && styles.segmentTabActive]}
+              style={[
+                styles.segmentTab,
+                activeTab === 'register' && [styles.segmentTabActive, { backgroundColor: theme.surface }],
+              ]}
               onPress={() => handleTabPress('register')}
               accessibilityRole="tab"
               accessibilityState={{ selected: activeTab === 'register' }}
@@ -394,6 +424,7 @@ export const AuthScreen: React.FC = () => {
               <Text
                 style={[
                   styles.segmentText,
+                  { color: activeTab === 'register' ? theme.text : theme.textSub },
                   activeTab === 'register' && styles.segmentTextActive,
                 ]}
               >

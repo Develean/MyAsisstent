@@ -17,17 +17,25 @@ import { setSubjects, setSchedules, setExams } from './src/features/schedule/sch
 import { setNotes } from './src/features/notes/noteSlice';
 import { setUserProfile, addExp, recordDailyActivity } from './src/features/user/userSlice';
 import { claimSessionReward } from './src/features/focus/focusSlice';
+import { calculateFocusExp } from './src/features/focus/focusExp';
 import { setAuthenticatedUser, clearSession } from './src/features/auth/authSlice';
 import {
   setDeviceOnline,
   setManualOfflineMode,
   selectIsEffectiveOffline,
 } from './src/features/network/networkSlice';
+import {
+  hydrateSettings,
+  recordFocusMinutesForDate,
+} from './src/features/settings/settingsSlice';
+import { SettingsStorage } from './src/features/settings/settingsStorage';
+import { useAppTheme } from './src/shared/theme/appTheme';
 import { NetworkMonitorService } from './src/features/network/services/networkMonitorService';
 import { SpeechRecognitionService, MicMode } from './src/features/ai/services/speechRecognitionService';
 import { getDateOnlyString } from './src/shared/utils/dateUtils';
 import { triggerHaptic } from './src/shared/utils/haptics';
 import { AuthScreen } from './src/features/auth/AuthScreen';
+import { OnboardingScreen } from './src/features/onboarding/OnboardingScreen';
 import { BottomTabNavigator, RootTabParamList } from './src/shared/navigation/BottomTabNavigator';
 import { QuickAddModal } from './src/shared/components/QuickAddModal';
 import {
@@ -36,22 +44,35 @@ import {
 } from './src/features/ai/components/AiVoiceAssistantModal';
 
 const navigationRef = createNavigationContainerRef<RootTabParamList>();
-const MIN_TAB_PTT_HOLD_MS = 300;
+const HOLD_TO_SPEAK_DELAY_MS = 260;
+const DOUBLE_TAP_WINDOW_MS = 360;
 
 WebBrowser.maybeCompleteAuthSession();
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
 const MainAppContent: React.FC = () => {
   const dispatch = useAppDispatch();
+  const theme = useAppTheme();
   const isAuthenticated = useAppSelector((state) => state.auth.isAuthenticated);
+  const hasCompletedOnboarding = useAppSelector((state) => state.user.hasCompletedOnboarding);
   const isEffectiveOffline = useAppSelector(selectIsEffectiveOffline);
+  const settings = useAppSelector((state) => state.settings);
+  const schedules = useAppSelector((state) => state.schedule.schedules);
+  const exams = useAppSelector((state) => state.schedule.exams);
   const sessionCompletedPendingReward = useAppSelector(
     (state) => state.focus.sessionCompletedPendingReward
   );
+  const completedDurationMinutes = useAppSelector(
+    (state) => state.focus.completedDurationMinutes
+  );
+  const durationMinutes = useAppSelector((state) => state.focus.durationMinutes);
 
   const [isInitializing, setIsInitializing] = useState(true);
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [isModalVisible, setIsModalVisible] = useState(false);
   const [isVoiceModalVisible, setIsVoiceModalVisible] = useState(false);
+  const [centerMode, setCenterMode] = useState<'voice' | 'chat'>('voice');
+  const [voiceModalInputMode, setVoiceModalInputMode] = useState<'voice' | 'chat'>('voice');
   const [modalInitialMode, setModalInitialMode] = useState<'task' | 'exam' | 'subject'>('task');
 
   // Direct Push-to-Talk state on center tab-bar Mic button
@@ -60,9 +81,40 @@ const MainAppContent: React.FC = () => {
   const [tabPttInterim, setTabPttInterim] = useState('');
   const [tabPttMode, setTabPttMode] = useState<MicMode | null>(null);
   const [incomingVoiceCommand, setIncomingVoiceCommand] = useState<IncomingVoiceCommand | null>(null);
+  const [statusPill, setStatusPill] = useState<{ text: string; tone: 'info' | 'offline' } | null>(
+    null
+  );
 
   const pttHoldingRef = useRef(false);
-  const pttPressStartRef = useRef(0);
+  const pttRecordingStartedRef = useRef(false);
+  const pttHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const singleTapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastTapAtRef = useRef(0);
+  const statusPillTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showStatusPill = useCallback((text: string, tone: 'info' | 'offline' = 'info', ms = 2400) => {
+    setStatusPill({ text, tone });
+    if (statusPillTimerRef.current) clearTimeout(statusPillTimerRef.current);
+    statusPillTimerRef.current = setTimeout(() => {
+      setStatusPill(null);
+    }, ms);
+  }, []);
+
+  // Persist user UI settings whenever they change after initial hydration
+  useEffect(() => {
+    if (!settingsLoaded) return;
+    SettingsStorage.save(settings);
+  }, [settings, settingsLoaded]);
+
+  // Synchronize real local notifications whenever notification preferences, schedules, or exams change
+  useEffect(() => {
+    if (!isAuthenticated || !settingsLoaded) return;
+    LocalNotificationService.syncPreferenceReminders(
+      settings.notifications,
+      schedules,
+      exams
+    ).catch(() => {});
+  }, [isAuthenticated, settingsLoaded, settings.notifications, schedules, exams]);
 
   // Real-time internet monitor (Web online/offline events + Native periodic/AppState probe)
   useEffect(() => {
@@ -88,6 +140,8 @@ const MainAppContent: React.FC = () => {
   useEffect(() => {
     if (isEffectiveOffline && isTabPttListening) {
       pttHoldingRef.current = false;
+      pttRecordingStartedRef.current = false;
+      if (pttHoldTimerRef.current) clearTimeout(pttHoldTimerRef.current);
       SpeechRecognitionService.stopListening(true);
       setIsTabPttListening(false);
       setTabPttInterim('');
@@ -95,12 +149,19 @@ const MainAppContent: React.FC = () => {
     }
   }, [isEffectiveOffline, isTabPttListening]);
 
-  // Verify active session on startup & load initial SQLite data + saved Offline Mode preference
+  // Verify active session on startup & load initial SQLite data + saved settings
   useEffect(() => {
     async function bootstrap() {
       try {
-        const savedManualOffline = await NetworkMonitorService.loadManualOfflinePreference();
+        const [savedManualOffline, savedSettings] = await Promise.all([
+          NetworkMonitorService.loadManualOfflinePreference(),
+          SettingsStorage.load(),
+        ]);
         dispatch(setManualOfflineMode(savedManualOffline));
+        if (savedSettings) {
+          dispatch(hydrateSettings(savedSettings));
+        }
+        setSettingsLoaded(true);
 
         const activeUser = await LocalDataRepository.getActiveSessionUser();
         if (activeUser) {
@@ -116,41 +177,53 @@ const MainAppContent: React.FC = () => {
             })
           );
 
-          // Load user profile & student data
+          const loadedSchedules = LocalDataRepository.loadSchedules();
+          const loadedTasks = LocalDataRepository.loadTasks();
+          const loadedExams = LocalDataRepository.loadExams();
+          const loadedNotes = LocalDataRepository.loadNotes();
+
           const savedProfile = LocalDataRepository.loadUserProfile();
           if (savedProfile) {
-            if (savedProfile.lastActiveDate) {
+            // Returning users with existing data never get interrupted by onboarding
+            const inferredCompleted =
+              savedProfile.hasCompletedOnboarding ||
+              loadedSchedules.length > 0 ||
+              loadedTasks.length > 0 ||
+              loadedExams.length > 0;
+            const normalizedProfile = {
+              ...savedProfile,
+              hasCompletedOnboarding: inferredCompleted,
+            };
+
+            if (normalizedProfile.username && !savedSettings?.username) {
+              dispatch(hydrateSettings({ username: normalizedProfile.username }));
+            }
+
+            if (normalizedProfile.lastActiveDate) {
               const today = getDateOnlyString();
-              const [y1, m1, d1] = savedProfile.lastActiveDate.split('-').map(Number);
+              const [y1, m1, d1] = normalizedProfile.lastActiveDate.split('-').map(Number);
               const [y2, m2, d2] = today.split('-').map(Number);
               const prevUTC = Date.UTC(y1, m1 - 1, d1);
               const todayUTC = Date.UTC(y2, m2 - 1, d2);
               const diffDays = Math.round((todayUTC - prevUTC) / (1000 * 60 * 60 * 24));
-              if (diffDays > 1 && savedProfile.streakDays > 0) {
-                const updated = { ...savedProfile, streakDays: 0 };
+              if (diffDays > 1 && normalizedProfile.streakDays > 0) {
+                const updated = { ...normalizedProfile, streakDays: 0 };
                 LocalDataRepository.saveUserProfile(updated);
                 dispatch(setUserProfile(updated));
               } else {
-                dispatch(setUserProfile(savedProfile));
+                dispatch(setUserProfile(normalizedProfile));
               }
             } else {
-              dispatch(setUserProfile(savedProfile));
+              dispatch(setUserProfile(normalizedProfile));
             }
           }
 
-          const subjects = LocalDataRepository.loadSubjects();
-          const schedules = LocalDataRepository.loadSchedules();
-          const tasks = LocalDataRepository.loadTasks();
-          const exams = LocalDataRepository.loadExams();
-          const notes = LocalDataRepository.loadNotes();
+          dispatch(setSubjects(LocalDataRepository.loadSubjects()));
+          dispatch(setSchedules(loadedSchedules));
+          dispatch(setTasks(loadedTasks));
+          dispatch(setExams(loadedExams));
+          dispatch(setNotes(loadedNotes));
 
-          dispatch(setSubjects(subjects));
-          dispatch(setSchedules(schedules));
-          dispatch(setTasks(tasks));
-          dispatch(setExams(exams));
-          dispatch(setNotes(notes));
-
-          // Non-blocking background sync with user's personal Google Drive ONLY when online
           if (!savedManualOffline && store.getState().network.isDeviceOnline) {
             GoogleIntegrationService.getConnectionStatus()
               .then(async (conn) => {
@@ -182,28 +255,38 @@ const MainAppContent: React.FC = () => {
     bootstrap();
   }, [dispatch]);
 
-  // Global handler for background focus session completion reward
+  // Global handler for background focus session completion (duration-scaled EXP + weekly chart log)
   useEffect(() => {
     if (sessionCompletedPendingReward) {
+      const mins = completedDurationMinutes ?? durationMinutes ?? 25;
+      const reward = calculateFocusExp(mins);
       dispatch(claimSessionReward());
-      dispatch(addExp(10));
+      dispatch(addExp(reward.totalExp));
       dispatch(recordDailyActivity());
-      LocalDataRepository.recordExpAndActivity(10);
+      dispatch(recordFocusMinutesForDate({ dateISO: getDateOnlyString(), minutes: mins }));
+      LocalDataRepository.recordExpAndActivity(reward.totalExp);
     }
-  }, [sessionCompletedPendingReward, dispatch]);
+  }, [sessionCompletedPendingReward, completedDurationMinutes, durationMinutes, dispatch]);
 
   const handleOpenAdd = useCallback(
     (mode: 'task' | 'exam' | 'subject' = 'task') => {
-      // Manual input is only available when app is offline or has no internet
-      if (!selectIsEffectiveOffline(store.getState())) {
-        setIsVoiceModalVisible(true);
-        return;
-      }
       setModalInitialMode(mode);
       setIsModalVisible(true);
     },
     []
   );
+
+  const handleOpenAikoModal = useCallback((mode: 'voice' | 'chat' = 'voice') => {
+    setVoiceModalInputMode(mode);
+    setIsVoiceModalVisible(true);
+  }, []);
+
+  const handleOfflineMicPress = useCallback(() => {
+    const reason = store.getState().network.manualOfflineMode
+      ? 'Mode Offline aktif — matikan di Profil › Pengaturan untuk memakai Aiko.'
+      : 'Tidak ada internet — perintah AI Aiko nonaktif saat offline.';
+    showStatusPill(reason, 'offline', 3000);
+  }, [showStatusPill]);
 
   const handleNavigateTab = useCallback((tab: string) => {
     if (navigationRef.isReady()) {
@@ -211,12 +294,10 @@ const MainAppContent: React.FC = () => {
     }
   }, []);
 
-  const handleTabPttPressIn = useCallback(async () => {
-    if (selectIsEffectiveOffline(store.getState()) || pttHoldingRef.current) return;
-
+  const startTabPttRecording = useCallback(async () => {
+    if (!pttHoldingRef.current || selectIsEffectiveOffline(store.getState())) return;
+    pttRecordingStartedRef.current = true;
     SpeechRecognitionService.stopSpeaking();
-    pttHoldingRef.current = true;
-    pttPressStartRef.current = Date.now();
     setTabPttInterim('');
     triggerHaptic('medium');
 
@@ -240,6 +321,7 @@ const MainAppContent: React.FC = () => {
             type: 'transcript',
             transcript: finalText,
           });
+          setVoiceModalInputMode('voice');
           setIsVoiceModalVisible(true);
         },
         onAudioRecorded: (audioBase64, mimeType) => {
@@ -252,6 +334,7 @@ const MainAppContent: React.FC = () => {
             audioBase64,
             mimeType,
           });
+          setVoiceModalInputMode('voice');
           setIsVoiceModalVisible(true);
         },
         onEnd: () => {
@@ -267,6 +350,7 @@ const MainAppContent: React.FC = () => {
             type: 'hint',
             hintMessage: msg,
           });
+          setVoiceModalInputMode('voice');
           setIsVoiceModalVisible(true);
         },
       },
@@ -275,6 +359,7 @@ const MainAppContent: React.FC = () => {
 
     if (!res.started) {
       pttHoldingRef.current = false;
+      pttRecordingStartedRef.current = false;
       setIsTabPttListening(false);
       setTabPttMode(null);
       if (res.fallbackReason) {
@@ -283,80 +368,209 @@ const MainAppContent: React.FC = () => {
           type: 'hint',
           hintMessage: res.fallbackReason,
         });
+        setVoiceModalInputMode('voice');
         setIsVoiceModalVisible(true);
       }
     }
   }, []);
 
+  const handleTabPttPressIn = useCallback(() => {
+    if (selectIsEffectiveOffline(store.getState()) || pttHoldingRef.current) return;
+    pttHoldingRef.current = true;
+    pttRecordingStartedRef.current = false;
+    if (pttHoldTimerRef.current) clearTimeout(pttHoldTimerRef.current);
+    pttHoldTimerRef.current = setTimeout(() => {
+      if (pttHoldingRef.current) {
+        startTabPttRecording();
+      }
+    }, HOLD_TO_SPEAK_DELAY_MS);
+  }, [startTabPttRecording]);
+
   const handleTabPttPressOut = useCallback(async () => {
     if (!pttHoldingRef.current) return;
     pttHoldingRef.current = false;
+    if (pttHoldTimerRef.current) {
+      clearTimeout(pttHoldTimerRef.current);
+      pttHoldTimerRef.current = null;
+    }
 
-    const heldMs = Date.now() - pttPressStartRef.current;
-    if (heldMs < MIN_TAB_PTT_HOLD_MS) {
-      // Quick tap: discard audio and open Voice Assistant sheet
-      await SpeechRecognitionService.stopListening(true);
+    // If hold duration crossed threshold, finalize real Push-to-Talk recording!
+    if (pttRecordingStartedRef.current) {
+      pttRecordingStartedRef.current = false;
+      await SpeechRecognitionService.stopListening(false);
       setIsTabPttListening(false);
       setTabPttMode(null);
-      setTabPttInterim('');
+      setVoiceModalInputMode('voice');
       setIsVoiceModalVisible(true);
       return;
     }
 
-    // Real Push-to-Talk hold released: finalize recording & open sheet to show AI processing/response
-    await SpeechRecognitionService.stopListening(false);
-    setIsTabPttListening(false);
-    setTabPttMode(null);
-    setIsVoiceModalVisible(true);
-  }, []);
+    // Quick tap in Voice mode: Double-Tap switches Mic -> Chat; Single-Tap shows subtle hint
+    const now = Date.now();
+    if (now - lastTapAtRef.current <= DOUBLE_TAP_WINDOW_MS) {
+      lastTapAtRef.current = 0;
+      if (singleTapTimerRef.current) {
+        clearTimeout(singleTapTimerRef.current);
+        singleTapTimerRef.current = null;
+      }
+      triggerHaptic('medium');
+      setCenterMode('chat');
+      showStatusPill('Mode Chat AI aktif · Ketuk ikon chat untuk mengetik', 'info', 2500);
+      return;
+    }
+
+    lastTapAtRef.current = now;
+    if (singleTapTimerRef.current) clearTimeout(singleTapTimerRef.current);
+    singleTapTimerRef.current = setTimeout(() => {
+      singleTapTimerRef.current = null;
+      showStatusPill('Tahan untuk bicara · Ketuk 2× untuk mode chat', 'info', 2300);
+    }, DOUBLE_TAP_WINDOW_MS);
+  }, [showStatusPill]);
+
+  // Tap handler when center button is in Chat mode: Single-Tap opens Chat AI; Double-Tap switches back to Mic!
+  const handleChatButtonPress = useCallback(() => {
+    if (selectIsEffectiveOffline(store.getState())) {
+      handleOfflineMicPress();
+      return;
+    }
+    const now = Date.now();
+    if (now - lastTapAtRef.current <= DOUBLE_TAP_WINDOW_MS) {
+      lastTapAtRef.current = 0;
+      if (singleTapTimerRef.current) {
+        clearTimeout(singleTapTimerRef.current);
+        singleTapTimerRef.current = null;
+      }
+      triggerHaptic('medium');
+      setCenterMode('voice');
+      showStatusPill('Mode Suara aktif · Tahan mikrofon untuk bicara', 'info', 2400);
+      return;
+    }
+
+    lastTapAtRef.current = now;
+    if (singleTapTimerRef.current) clearTimeout(singleTapTimerRef.current);
+    singleTapTimerRef.current = setTimeout(() => {
+      singleTapTimerRef.current = null;
+      triggerHaptic('light');
+      setVoiceModalInputMode('chat');
+      setIsVoiceModalVisible(true);
+    }, DOUBLE_TAP_WINDOW_MS);
+  }, [handleOfflineMicPress, showStatusPill]);
 
   if (isInitializing) {
-    return null; // Keep native splash screen until initialization finishes
-  }
-
-  if (!isAuthenticated) {
-    return <AuthScreen />;
+    return null;
   }
 
   return (
-    <NavigationContainer ref={navigationRef}>
-      <BottomTabNavigator
-        isOffline={isEffectiveOffline}
-        isPttListening={isTabPttListening}
-        onOpenAddModal={handleOpenAdd}
-        onPushToTalkPressIn={handleTabPttPressIn}
-        onPushToTalkPressOut={handleTabPttPressOut}
-      />
+    <>
+      <StatusBar style={isAuthenticated && !hasCompletedOnboarding ? 'light' : theme.statusBarStyle} />
+      {!isAuthenticated ? (
+        <AuthScreen />
+      ) : !hasCompletedOnboarding ? (
+        <OnboardingScreen />
+      ) : (
+        <NavigationContainer ref={navigationRef}>
+          <BottomTabNavigator
+            isOffline={isEffectiveOffline}
+            isPttListening={isTabPttListening}
+            centerMode={centerMode}
+            onOpenAddModal={handleOpenAdd}
+            onOpenAikoVoice={handleOpenAikoModal}
+            onOfflineMicPress={handleOfflineMicPress}
+            onPushToTalkPressIn={handleTabPttPressIn}
+            onPushToTalkPressOut={handleTabPttPressOut}
+            onChatButtonPress={handleChatButtonPress}
+          />
 
-      {/* Non-blocking Floating Push-to-Talk HUD above Tab Bar while user holds Mic */}
-      {isTabPttListening && !isEffectiveOffline ? (
-        <View style={styles.pttHudWrap} pointerEvents="none">
-          <View style={styles.pttHudPill}>
-            <View style={styles.pttHudDot} />
-            <Text style={styles.pttHudText} numberOfLines={2}>
-              {tabPttMode === 'web-speech' && tabPttInterim
-                ? `"${tabPttInterim}"`
-                : `Mendengarkan (${tabPttSeconds}d)... Lepas untuk kirim ke AI`}
-            </Text>
-          </View>
-        </View>
-      ) : null}
+          {/* Non-blocking Floating Push-to-Talk HUD above Tab Bar while holding Mic */}
+          {isTabPttListening && !isEffectiveOffline ? (
+            <View style={styles.pttHudWrap} pointerEvents="none">
+              <View
+                style={[
+                  styles.pttHudPill,
+                  {
+                    backgroundColor: theme.dark ? '#1A2942' : '#EAF3FF',
+                    borderColor: theme.dark ? 'rgba(56,189,248,0.34)' : 'rgba(36,116,235,0.24)',
+                  },
+                ]}
+              >
+                <View style={styles.pttHudDot} />
+                <Text
+                  style={[styles.pttHudText, { color: theme.dark ? '#E2F2FF' : '#0E1B33' }]}
+                  numberOfLines={2}
+                >
+                  {tabPttMode === 'web-speech' && tabPttInterim
+                    ? `"${tabPttInterim}"`
+                    : `Merekam (${tabPttSeconds}d)… lepas untuk kirim`}
+                </Text>
+              </View>
+            </View>
+          ) : null}
 
-      <QuickAddModal
-        visible={isModalVisible}
-        initialMode={modalInitialMode}
-        onClose={() => setIsModalVisible(false)}
-      />
+          {/* Non-blocking Mode Switch / Hint / Offline Pill */}
+          {!isTabPttListening && statusPill ? (
+            <View style={styles.pttHudWrap} pointerEvents="none">
+              <View
+                style={[
+                  styles.pttHudPill,
+                  {
+                    backgroundColor:
+                      statusPill.tone === 'offline'
+                        ? theme.dark
+                          ? '#202B40'
+                          : '#F1F5F9'
+                        : theme.dark
+                          ? '#162A44'
+                          : '#EAF3FF',
+                    borderColor:
+                      statusPill.tone === 'offline'
+                        ? theme.borderStrong
+                        : theme.dark
+                          ? 'rgba(56,189,248,0.28)'
+                          : 'rgba(36,116,235,0.22)',
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.pttHudText,
+                    {
+                      color:
+                        statusPill.tone === 'offline'
+                          ? theme.textSub
+                          : theme.dark
+                            ? '#7DD3FC'
+                            : '#1D5FD6',
+                    },
+                  ]}
+                  numberOfLines={2}
+                >
+                  {statusPill.text}
+                </Text>
+              </View>
+            </View>
+          ) : null}
 
-      <AiVoiceAssistantModal
-        visible={isVoiceModalVisible}
-        onClose={() => setIsVoiceModalVisible(false)}
-        onOpenManualAdd={() => handleOpenAdd('task')}
-        onNavigateTab={handleNavigateTab}
-        incomingCommand={incomingVoiceCommand}
-        onConsumeIncomingCommand={() => setIncomingVoiceCommand(null)}
-      />
-    </NavigationContainer>
+          <QuickAddModal
+            visible={isModalVisible}
+            initialMode={modalInitialMode}
+            onClose={() => setIsModalVisible(false)}
+          />
+
+          <AiVoiceAssistantModal
+            visible={isVoiceModalVisible}
+            inputMode={voiceModalInputMode}
+            onSwitchInputMode={(nextMode) => {
+              setVoiceModalInputMode(nextMode);
+              setCenterMode(nextMode);
+            }}
+            onClose={() => setIsVoiceModalVisible(false)}
+            onNavigateTab={handleNavigateTab}
+            incomingCommand={incomingVoiceCommand}
+            onConsumeIncomingCommand={() => setIncomingVoiceCommand(null)}
+          />
+        </NavigationContainer>
+      )}
+    </>
   );
 };
 
@@ -384,7 +598,6 @@ export default function App() {
   return (
     <Provider store={store}>
       <SafeAreaProvider>
-        <StatusBar style="dark" />
         <MainAppContent />
       </SafeAreaProvider>
     </Provider>
@@ -396,7 +609,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 20,
     right: 20,
-    bottom: 98,
+    bottom: 94,
     alignItems: 'center',
     zIndex: 999,
   },
@@ -404,27 +617,27 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    backgroundColor: '#0F1B33',
     paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderRadius: 20,
-    shadowColor: '#0F1B33',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.28,
-    shadowRadius: 12,
-    elevation: 12,
+    paddingVertical: 10,
+    borderRadius: 16,
+    borderWidth: 1,
+    shadowColor: '#0E1B33',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.14,
+    shadowRadius: 10,
+    elevation: 10,
     maxWidth: 360,
   },
   pttHudDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: '#EF4444',
+    width: 9,
+    height: 9,
+    borderRadius: 4.5,
+    backgroundColor: '#0EA5E9',
   },
   pttHudText: {
-    color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: '700',
+    fontSize: 12.5,
+    fontWeight: '600',
     flexShrink: 1,
+    textAlign: 'center',
   },
 });

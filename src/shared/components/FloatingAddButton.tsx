@@ -1,52 +1,61 @@
 import React, { useEffect, useRef } from 'react';
 import { Pressable, StyleSheet, View, Animated, Platform } from 'react-native';
-import { Mic, Plus } from 'lucide-react-native';
+import { Mic, MicOff, MessageCircle } from 'lucide-react-native';
 import { triggerHaptic } from '../utils/haptics';
 
 interface FloatingAddButtonProps {
   isOffline: boolean;
   isListening?: boolean;
-  onPressManualAdd: () => void;
+  centerMode?: 'voice' | 'chat';
+  haloColor?: string;
+  isDark?: boolean;
+  onOfflineMicPress: () => void;
   onPushToTalkPressIn: () => void;
   onPushToTalkPressOut: () => void;
+  onChatButtonPress: () => void;
 }
 
 /**
- * Center floating action button in BottomTabNavigator.
- * - Online: Push-to-Talk Microphone (hold to speak to AI, release to send; quick tap opens AI Voice Sheet).
- * - Offline / No Internet: Classic Manual Input (+) button that opens QuickAddModal.
+ * Center elevated Aiko AI button (5-slot tab bar architecture):
+ * - Offline / No Internet: Disabled MicOff state (no manual fallback here; CRUD lives in each menu).
+ * - Voice mode (default): Hold = Push-to-Talk Mic, Double-Tap = morph into Chat AI icon.
+ * - Chat mode: Tap = open Aiko Chat command sheet, Double-Tap = morph back into Mic icon.
  */
 export const FloatingAddButton: React.FC<FloatingAddButtonProps> = ({
   isOffline,
   isListening = false,
-  onPressManualAdd,
+  centerMode = 'voice',
+  haloColor = '#F4F7FB',
+  isDark = false,
+  onOfflineMicPress,
   onPushToTalkPressIn,
   onPushToTalkPressOut,
+  onChatButtonPress,
 }) => {
   const pulseAnim = useRef(new Animated.Value(1)).current;
 
   useEffect(() => {
-    if (!isListening || isOffline) {
+    if (!isListening || isOffline || centerMode !== 'voice') {
       pulseAnim.setValue(1);
       return;
     }
     const loop = Animated.loop(
       Animated.sequence([
         Animated.timing(pulseAnim, {
-          toValue: 1.24,
-          duration: 500,
+          toValue: 1.32,
+          duration: 560,
           useNativeDriver: true,
         }),
         Animated.timing(pulseAnim, {
-          toValue: 1.05,
-          duration: 500,
+          toValue: 1.04,
+          duration: 560,
           useNativeDriver: true,
         }),
       ])
     );
     loop.start();
     return () => loop.stop();
-  }, [isListening, isOffline, pulseAnim]);
+  }, [isListening, isOffline, centerMode, pulseAnim]);
 
   if (isOffline) {
     return (
@@ -54,18 +63,43 @@ export const FloatingAddButton: React.FC<FloatingAddButtonProps> = ({
         <Pressable
           style={({ pressed }) => [
             styles.button,
-            styles.buttonOffline,
+            {
+              backgroundColor: isDark ? '#24314A' : '#CBD5E1',
+              borderColor: haloColor,
+            },
             pressed && styles.buttonPressed,
           ]}
           onPress={() => {
-            triggerHaptic('medium');
-            onPressManualAdd();
+            triggerHaptic('warning');
+            onOfflineMicPress();
           }}
           accessibilityRole="button"
-          accessibilityLabel="Tambah data secara manual (Mode Offline)"
+          accessibilityLabel="Perintah AI Aiko nonaktif karena mode offline"
         >
-          <Plus color="#FFFFFF" size={28} strokeWidth={2.6} />
-          <View style={styles.offlineDot} />
+          <MicOff color="#64748B" size={22} strokeWidth={2.1} />
+        </Pressable>
+      </View>
+    );
+  }
+
+  if (centerMode === 'chat') {
+    return (
+      <View style={styles.container} pointerEvents="box-none">
+        <Pressable
+          style={({ pressed }) => [
+            styles.button,
+            {
+              backgroundColor: '#0284C7',
+              borderColor: haloColor,
+            },
+            pressed && styles.buttonPressed,
+            Platform.OS === 'web' ? ({ userSelect: 'none', touchAction: 'manipulation' } as any) : null,
+          ]}
+          onPress={onChatButtonPress}
+          accessibilityRole="button"
+          accessibilityLabel="Ketuk untuk chat dengan Aiko, ketuk dua kali untuk kembali ke mode suara"
+        >
+          <MessageCircle color="#FFFFFF" size={23} strokeWidth={2.15} />
         </Pressable>
       </View>
     );
@@ -86,6 +120,10 @@ export const FloatingAddButton: React.FC<FloatingAddButtonProps> = ({
       <Pressable
         style={({ pressed }) => [
           styles.button,
+          {
+            backgroundColor: isListening ? '#0EA5E9' : '#2474EB',
+            borderColor: haloColor,
+          },
           isListening && styles.buttonListening,
           pressed && !isListening && styles.buttonPressed,
           Platform.OS === 'web' ? ({ userSelect: 'none', touchAction: 'none' } as any) : null,
@@ -93,9 +131,9 @@ export const FloatingAddButton: React.FC<FloatingAddButtonProps> = ({
         onPressIn={onPushToTalkPressIn}
         onPressOut={onPushToTalkPressOut}
         accessibilityRole="button"
-        accessibilityLabel="Tahan mikrofon untuk bicara ke Asisten AI (Push-to-Talk)"
+        accessibilityLabel="Tahan untuk bicara ke Aiko, ketuk dua kali untuk mode chat"
       >
-        <Mic color="#FFFFFF" size={26} strokeWidth={2.4} />
+        <Mic color="#FFFFFF" size={23} strokeWidth={2.15} />
       </Pressable>
     </View>
   );
@@ -106,54 +144,37 @@ const styles = StyleSheet.create({
     position: 'relative',
     alignItems: 'center',
     justifyContent: 'center',
-    width: 68,
-    height: 68,
+    width: 64,
+    height: 64,
     top: -18,
   },
   pulseHalo: {
     position: 'absolute',
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    backgroundColor: 'rgba(220, 38, 38, 0.28)',
+    width: 58,
+    height: 58,
+    borderRadius: 29,
+    borderWidth: 2,
+    borderColor: '#38BDF8',
+    backgroundColor: 'rgba(56, 189, 248, 0.22)',
   },
   button: {
-    width: 60,
-    height: 60,
-    borderRadius: 30,
-    backgroundColor: '#2563EB',
+    width: 56,
+    height: 56,
+    borderRadius: 28,
     alignItems: 'center',
     justifyContent: 'center',
-    shadowColor: '#2563EB',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.4,
-    shadowRadius: 12,
-    elevation: 9,
-    borderWidth: 3,
-    borderColor: '#FFFFFF',
-  },
-  buttonOffline: {
-    backgroundColor: '#D97706',
-    shadowColor: '#D97706',
+    shadowColor: '#0E1B33',
+    shadowOffset: { width: 0, height: 5 },
+    shadowOpacity: 0.18,
+    shadowRadius: 10,
+    elevation: 8,
+    borderWidth: 4,
   },
   buttonListening: {
-    backgroundColor: '#DC2626',
-    shadowColor: '#DC2626',
-    transform: [{ scale: 1.08 }],
+    transform: [{ scale: 1.07 }],
   },
   buttonPressed: {
     transform: [{ scale: 0.95 }],
-    opacity: 0.92,
-  },
-  offlineDot: {
-    position: 'absolute',
-    top: 3,
-    right: 3,
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: '#FEF3C7',
-    borderWidth: 2,
-    borderColor: '#B45309',
+    opacity: 0.94,
   },
 });

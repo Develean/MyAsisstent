@@ -1,6 +1,7 @@
 import React from 'react';
 import { View, Text, TextInput, TouchableOpacity, StyleSheet } from 'react-native';
 import { AnimatedCheckbox } from '../../../shared/components/AnimatedCheckbox';
+import { useAppTheme } from '../../../shared/theme/appTheme';
 
 interface SubtaskItem {
   id: number;
@@ -24,25 +25,28 @@ export const FocusSubtaskList: React.FC<FocusSubtaskListProps> = ({
   onChangeNewSubtaskTitle,
   onAddNewSubtask,
 }) => {
+  const theme = useAppTheme();
   const completedCount = subtasks.filter((s) => s.isCompleted).length;
   const totalCount = subtasks.length;
 
   return (
-    <View style={styles.subtaskCard}>
+    <View style={[styles.subtaskCard, { backgroundColor: theme.surface, borderColor: theme.border }]}>
       <View style={styles.subtaskHeaderRow}>
-        <Text style={styles.subtaskTitle}>Subtask / Langkah Kerja</Text>
-        <View style={styles.subtaskProgressBadge}>
-          <Text style={styles.subtaskProgressText}>
+        <Text style={[styles.subtaskTitle, { color: theme.text }]}>Subtask / Langkah Kerja</Text>
+        <View style={[styles.subtaskProgressBadge, { backgroundColor: theme.accentSoft }]}>
+          <Text style={[styles.subtaskProgressText, { color: theme.accent }]}>
             {completedCount} dari {totalCount} tuntas
           </Text>
         </View>
       </View>
 
-      {/* Subtask Item List */}
       {subtasks.length > 0 ? (
         <View style={styles.subtaskList}>
           {subtasks.map((item) => (
-            <View key={item.id} style={styles.subtaskItemRow}>
+            <View
+              key={item.id}
+              style={[styles.subtaskItemRow, { backgroundColor: theme.canvas }]}
+            >
               <AnimatedCheckbox
                 checked={item.isCompleted}
                 onPress={() => onToggleSubtask(item.id, item.isCompleted)}
@@ -51,6 +55,7 @@ export const FocusSubtaskList: React.FC<FocusSubtaskListProps> = ({
               <Text
                 style={[
                   styles.subtaskItemText,
+                  { color: item.isCompleted ? theme.textMuted : theme.text },
                   item.isCompleted && styles.subtaskItemTextDone,
                 ]}
                 onPress={() => onToggleSubtask(item.id, item.isCompleted)}
@@ -61,28 +66,37 @@ export const FocusSubtaskList: React.FC<FocusSubtaskListProps> = ({
           ))}
         </View>
       ) : (
-        <Text style={styles.emptySubtaskHint}>
+        <Text style={[styles.emptySubtaskHint, { color: theme.textMuted }]}>
           Belum ada subtask untuk tugas ini. Tambah langkah kerja di bawah:
         </Text>
       )}
 
-      {/* Tambah Subtask Input Form */}
       <View style={styles.addSubtaskRow}>
         <TextInput
-          style={styles.subtaskInput}
-          placeholder="Tambah langkah baru..."
-          placeholderTextColor="#94A3B8"
+          style={[
+            styles.subtaskInput,
+            {
+              backgroundColor: theme.inputBg,
+              borderColor: theme.borderStrong,
+              color: theme.text,
+            },
+          ]}
+          placeholder="Tambah langkah baru…"
+          placeholderTextColor={theme.textMuted}
           value={newSubtaskTitle}
           onChangeText={onChangeNewSubtaskTitle}
           onSubmitEditing={onAddNewSubtask}
           returnKeyType="done"
         />
         <TouchableOpacity
-          style={styles.addSubtaskBtn}
+          style={[
+            styles.addSubtaskBtn,
+            { backgroundColor: theme.accentSoft, borderColor: theme.borderActive },
+          ]}
           onPress={onAddNewSubtask}
           activeOpacity={0.8}
         >
-          <Text style={styles.addSubtaskBtnText}>+ Tambah</Text>
+          <Text style={[styles.addSubtaskBtnText, { color: theme.accent }]}>+ Tambah</Text>
         </TouchableOpacity>
       </View>
     </View>

@@ -28,6 +28,7 @@ import {
   calculateDaysLeft,
 } from '../utils/dateUtils';
 import { triggerHaptic } from '../utils/haptics';
+import { useAppTheme } from '../theme/appTheme';
 import {
   CheckSquare,
   Calendar,
@@ -51,6 +52,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
   initialMode = 'task',
 }) => {
   const dispatch = useAppDispatch();
+  const theme = useAppTheme();
   const selectedDay = useAppSelector((state) => state.schedule.selectedDay);
   const subjects = useAppSelector((state) => state.schedule.subjects);
 
@@ -81,6 +83,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
   // Subject Form State
   const [subjectName, setSubjectName] = useState('');
   const [subjectRoom, setSubjectRoom] = useState('');
+  const [subjectTeacher, setSubjectTeacher] = useState('');
   const [startTime, setStartTime] = useState('07:30');
   const [endTime, setEndTime] = useState('09:00');
 
@@ -181,8 +184,9 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
         id: subId,
         name: subjectName.trim(),
         room: subjectRoom.trim(),
-        color: '#2563EB',
-        bgColor: '#DBEAFE',
+        teacher: subjectTeacher.trim(),
+        color: '#2474EB',
+        bgColor: '#EAF3FF',
         initial: subjectName.trim().charAt(0).toUpperCase(),
       };
       dispatch(addSubject(newSubject));
@@ -201,35 +205,42 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
 
       setSubjectName('');
       setSubjectRoom('');
+      setSubjectTeacher('');
     }
     onClose();
   };
 
   const examDaysLeft = calculateDaysLeft(examDate);
 
+  const inputThemeStyle = {
+    backgroundColor: theme.inputBg,
+    borderColor: theme.borderStrong,
+    color: theme.text,
+  };
+
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <TouchableWithoutFeedback onPress={onClose}>
-        <View style={styles.overlay}>
+        <View style={[styles.overlay, { backgroundColor: theme.overlayBg }]}>
           <TouchableWithoutFeedback>
             <KeyboardAvoidingView
               behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-              style={styles.modalContent}
+              style={[styles.modalContent, { backgroundColor: theme.surface }]}
             >
               {/* Header */}
               <View style={styles.header}>
-                <Text style={styles.modalTitle}>Tambah Cepat</Text>
+                <Text style={[styles.modalTitle, { color: theme.text }]}>Tambah Cepat</Text>
                 <TouchableOpacity
                   onPress={onClose}
-                  style={styles.closeBtn}
+                  style={[styles.closeBtn, { backgroundColor: theme.surfaceAlt }]}
                   hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                 >
-                  <X size={18} color="#64748B" />
+                  <X size={18} color={theme.textSub} />
                 </TouchableOpacity>
               </View>
 
-              {/* 3 Distinctive Mode Tabs: Tugas vs Ujian vs Mapel */}
-              <View style={styles.modeTabs}>
+              {/* 3 Distinctive Mode Tabs */}
+              <View style={[styles.modeTabs, { backgroundColor: theme.surfaceSoft }]}>
                 <TouchableOpacity
                   style={[styles.modeTab, mode === 'task' && styles.modeTabTaskActive]}
                   onPress={() => {
@@ -237,9 +248,14 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                     setMode('task');
                   }}
                 >
-                  <CheckSquare size={13} color={mode === 'task' ? '#FFFFFF' : '#475569'} />
-                  <Text style={[styles.modeTabText, mode === 'task' && styles.modeTabTextActive]}>
-                    Tugas Sekolah
+                  <CheckSquare size={13} color={mode === 'task' ? '#FFFFFF' : theme.textSub} />
+                  <Text
+                    style={[
+                      styles.modeTabText,
+                      { color: mode === 'task' ? '#FFFFFF' : theme.textSub },
+                    ]}
+                  >
+                    Tugas
                   </Text>
                 </TouchableOpacity>
 
@@ -250,9 +266,14 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                     setMode('exam');
                   }}
                 >
-                  <AlertCircle size={13} color={mode === 'exam' ? '#FFFFFF' : '#2563EB'} />
-                  <Text style={[styles.modeTabText, mode === 'exam' && styles.modeTabTextActive]}>
-                    Jadwal Ujian
+                  <AlertCircle size={13} color={mode === 'exam' ? '#FFFFFF' : theme.accent} />
+                  <Text
+                    style={[
+                      styles.modeTabText,
+                      { color: mode === 'exam' ? '#FFFFFF' : theme.textSub },
+                    ]}
+                  >
+                    Ujian
                   </Text>
                 </TouchableOpacity>
 
@@ -263,9 +284,14 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                     setMode('subject');
                   }}
                 >
-                  <Calendar size={13} color={mode === 'subject' ? '#FFFFFF' : '#475569'} />
-                  <Text style={[styles.modeTabText, mode === 'subject' && styles.modeTabTextActive]}>
-                    Jadwal Mapel
+                  <Calendar size={13} color={mode === 'subject' ? '#FFFFFF' : theme.textSub} />
+                  <Text
+                    style={[
+                      styles.modeTabText,
+                      { color: mode === 'subject' ? '#FFFFFF' : theme.textSub },
+                    ]}
+                  >
+                    Jadwal
                   </Text>
                 </TouchableOpacity>
               </View>
@@ -278,11 +304,11 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                 {/* 1. FORM TUGAS SEKOLAH */}
                 {mode === 'task' && (
                   <View style={styles.formContainer}>
-                    <Text style={styles.label}>Judul Tugas / PR</Text>
+                    <Text style={[styles.label, { color: theme.textSub }]}>Judul Tugas / PR</Text>
                     <TextInput
-                      style={styles.input}
+                      style={[styles.input, inputThemeStyle]}
                       placeholder="Contoh: Latihan Soal Bab 3 Hal 45"
-                      placeholderTextColor="#94A3B8"
+                      placeholderTextColor={theme.textMuted}
                       value={taskTitle}
                       onChangeText={setTaskTitle}
                       maxLength={120}
@@ -292,20 +318,33 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                     {/* Subject Chip Selector */}
                     {subjects.length > 0 && (
                       <>
-                        <Text style={[styles.label, { marginTop: 12 }]}>Mata Pelajaran (Opsional)</Text>
+                        <Text style={[styles.label, { marginTop: 12, color: theme.textSub }]}>
+                          Mata Pelajaran (Opsional)
+                        </Text>
                         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 4 }}>
                           {subjects.map((sub) => {
                             const isSelected = taskSubjectId === sub.id;
                             return (
                               <TouchableOpacity
                                 key={sub.id}
-                                style={[styles.subChip, isSelected && styles.subChipActive]}
+                                style={[
+                                  styles.subChip,
+                                  {
+                                    backgroundColor: isSelected ? theme.accentSoft : theme.surfaceAlt,
+                                    borderColor: isSelected ? theme.accent : theme.borderStrong,
+                                  },
+                                ]}
                                 onPress={() => {
                                   triggerHaptic('selection');
                                   setTaskSubjectId(isSelected ? null : sub.id);
                                 }}
                               >
-                                <Text style={[styles.subChipText, isSelected && styles.subChipTextActive]}>
+                                <Text
+                                  style={[
+                                    styles.subChipText,
+                                    { color: isSelected ? theme.accentSoftText : theme.textSub },
+                                  ]}
+                                >
                                   {sub.name}
                                 </Text>
                               </TouchableOpacity>
@@ -316,7 +355,9 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                     )}
 
                     {/* FORM INPUT DEADLINE TUGAS */}
-                    <Text style={[styles.label, { marginTop: 12 }]}>Batas Waktu Pengumpulan (Deadline)</Text>
+                    <Text style={[styles.label, { marginTop: 12, color: theme.textSub }]}>
+                      Batas Waktu Pengumpulan (Deadline)
+                    </Text>
                     <View style={styles.presetRow}>
                       {[
                         { label: 'Hari Ini', offset: 0 },
@@ -328,10 +369,21 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                         return (
                           <TouchableOpacity
                             key={p.offset}
-                            style={[styles.presetBtn, isSelected && styles.presetBtnActive]}
+                            style={[
+                              styles.presetBtn,
+                              {
+                                backgroundColor: isSelected ? theme.accentSolid : theme.surfaceAlt,
+                                borderColor: isSelected ? theme.accentSolid : theme.borderStrong,
+                              },
+                            ]}
                             onPress={() => handleSelectTaskPreset(p.offset)}
                           >
-                            <Text style={[styles.presetBtnText, isSelected && styles.presetBtnTextActive]}>
+                            <Text
+                              style={[
+                                styles.presetBtnText,
+                                { color: isSelected ? '#FFFFFF' : theme.textSub },
+                              ]}
+                            >
                               {p.label}
                             </Text>
                           </TouchableOpacity>
@@ -342,12 +394,12 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                     {/* Date & Time Row */}
                     <View style={styles.dateTimeRow}>
                       <View style={{ flex: 1.6 }}>
-                        <View style={styles.inputWithIcon}>
-                          <Calendar size={15} color="#2563EB" style={{ marginRight: 6 }} />
+                        <View style={[styles.inputWithIcon, inputThemeStyle]}>
+                          <Calendar size={15} color={theme.accent} style={{ marginRight: 6 }} />
                           <TextInput
-                            style={styles.inlineInput}
+                            style={[styles.inlineInput, { color: theme.text }]}
                             placeholder="YYYY-MM-DD"
-                            placeholderTextColor="#94A3B8"
+                            placeholderTextColor={theme.textMuted}
                             maxLength={10}
                             value={taskDeadlineDate}
                             onChangeText={(val) => {
@@ -358,12 +410,12 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                         </View>
                       </View>
                       <View style={{ flex: 1, marginLeft: 8 }}>
-                        <View style={styles.inputWithIcon}>
-                          <Clock size={15} color="#2563EB" style={{ marginRight: 6 }} />
+                        <View style={[styles.inputWithIcon, inputThemeStyle]}>
+                          <Clock size={15} color={theme.accent} style={{ marginRight: 6 }} />
                           <TextInput
-                            style={styles.inlineInput}
+                            style={[styles.inlineInput, { color: theme.text }]}
                             placeholder="23:59"
-                            placeholderTextColor="#94A3B8"
+                            placeholderTextColor={theme.textMuted}
                             maxLength={5}
                             value={taskDeadlineTime}
                             onChangeText={setTaskDeadlineTime}
@@ -373,15 +425,20 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                     </View>
 
                     {/* Live Deadline Preview */}
-                    <View style={styles.deadlinePreviewBox}>
-                      <Clock size={13} color="#2563EB" style={{ marginRight: 6 }} />
-                      <Text style={styles.deadlinePreviewText}>
+                    <View
+                      style={[
+                        styles.deadlinePreviewBox,
+                        { backgroundColor: theme.accentSoft, borderColor: theme.borderActive },
+                      ]}
+                    >
+                      <Clock size={13} color={theme.accent} style={{ marginRight: 6 }} />
+                      <Text style={[styles.deadlinePreviewText, { color: theme.accentSoftText }]}>
                         Tenggat: {formatIndonesianFullDate(taskDeadlineDate)} · Pukul {taskDeadlineTime}
                       </Text>
                     </View>
 
                     {/* Priority Selector */}
-                    <Text style={[styles.label, { marginTop: 12 }]}>Tingkat Prioritas</Text>
+                    <Text style={[styles.label, { marginTop: 12, color: theme.textSub }]}>Tingkat Prioritas</Text>
                     <View style={styles.priorityRow}>
                       {(['low', 'normal', 'urgent'] as const).map((p) => {
                         const isActive = taskPriority === p;
@@ -389,13 +446,24 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                         return (
                           <TouchableOpacity
                             key={p}
-                            style={[styles.priorityBtn, isActive && styles.priorityBtnActive]}
+                            style={[
+                              styles.priorityBtn,
+                              {
+                                backgroundColor: isActive ? theme.accentSoft : theme.surfaceAlt,
+                                borderColor: isActive ? theme.accent : theme.borderStrong,
+                              },
+                            ]}
                             onPress={() => {
                               triggerHaptic('selection');
                               setTaskPriority(p);
                             }}
                           >
-                            <Text style={[styles.priorityBtnText, isActive && styles.priorityBtnTextActive]}>
+                            <Text
+                              style={[
+                                styles.priorityBtnText,
+                                { color: isActive ? theme.accentSoftText : theme.textSub },
+                              ]}
+                            >
                               {label}
                             </Text>
                           </TouchableOpacity>
@@ -405,22 +473,35 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
 
                     {/* Auto Breakdown Checkbox */}
                     <TouchableOpacity
-                      style={styles.breakdownToggle}
+                      style={[
+                        styles.breakdownToggle,
+                        { backgroundColor: theme.surfaceAlt, borderColor: theme.border },
+                      ]}
                       activeOpacity={0.8}
                       onPress={() => {
                         triggerHaptic('selection');
                         setAutoBreakdown(!autoBreakdown);
                       }}
                     >
-                      <View style={[styles.checkbox, autoBreakdown && styles.checkboxActive]}>
+                      <View
+                        style={[
+                          styles.checkbox,
+                          {
+                            borderColor: autoBreakdown ? theme.accentSolid : theme.borderStrong,
+                            backgroundColor: autoBreakdown ? theme.accentSolid : 'transparent',
+                          },
+                        ]}
+                      >
                         {autoBreakdown && <CheckSquare size={16} color="#FFFFFF" />}
                       </View>
                       <View style={{ flex: 1, marginLeft: 10 }}>
                         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                          <Sparkles size={13} color="#2563EB" />
-                          <Text style={styles.breakdownTitle}>Pecah Jadi Subtask Otomatis</Text>
+                          <Sparkles size={13} color={theme.accent} />
+                          <Text style={[styles.breakdownTitle, { color: theme.text }]}>
+                            Pecah Jadi Subtask Otomatis
+                          </Text>
                         </View>
-                        <Text style={styles.breakdownDesc}>
+                        <Text style={[styles.breakdownDesc, { color: theme.textMuted }]}>
                           Otomatis bagi jadi 3–4 langkah pengerjaan mini 15–20 menit
                         </Text>
                       </View>
@@ -431,18 +512,23 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                 {/* 2. FORM JADWAL UJIAN (UJIAN / PTS / PAS) */}
                 {mode === 'exam' && (
                   <View style={styles.formContainer}>
-                    <View style={styles.examBannerNotice}>
-                      <AlertCircle size={15} color="#2563EB" style={{ marginRight: 6 }} />
-                      <Text style={styles.examBannerNoticeText}>
+                    <View
+                      style={[
+                        styles.examBannerNotice,
+                        { backgroundColor: theme.accentSoft, borderColor: theme.borderActive },
+                      ]}
+                    >
+                      <AlertCircle size={15} color={theme.accent} style={{ marginRight: 6 }} />
+                      <Text style={[styles.examBannerNoticeText, { color: theme.accentSoftText }]}>
                         Jadwal Ujian adalah target evaluasi berkala dengan hitung mundur H-X dan pengingat khusus.
                       </Text>
                     </View>
 
-                    <Text style={styles.label}>Nama Ujian / Penilaian</Text>
+                    <Text style={[styles.label, { color: theme.textSub }]}>Nama Ujian / Penilaian</Text>
                     <TextInput
-                      style={styles.input}
+                      style={[styles.input, inputThemeStyle]}
                       placeholder="Contoh: PTS Matematika Wajib"
-                      placeholderTextColor="#94A3B8"
+                      placeholderTextColor={theme.textMuted}
                       value={examTitle}
                       onChangeText={setExamTitle}
                       maxLength={120}
@@ -452,20 +538,33 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                     {/* Subject Chip Selector */}
                     {subjects.length > 0 && (
                       <>
-                        <Text style={[styles.label, { marginTop: 12 }]}>Mata Pelajaran Terkait</Text>
+                        <Text style={[styles.label, { marginTop: 12, color: theme.textSub }]}>
+                          Mata Pelajaran Terkait
+                        </Text>
                         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 4 }}>
                           {subjects.map((sub) => {
                             const isSelected = examSubjectId === sub.id;
                             return (
                               <TouchableOpacity
                                 key={sub.id}
-                                style={[styles.subChip, isSelected && styles.subChipExamActive]}
+                                style={[
+                                  styles.subChip,
+                                  {
+                                    backgroundColor: isSelected ? theme.accentSoft : theme.surfaceAlt,
+                                    borderColor: isSelected ? theme.accent : theme.borderStrong,
+                                  },
+                                ]}
                                 onPress={() => {
                                   triggerHaptic('selection');
                                   setExamSubjectId(isSelected ? null : sub.id);
                                 }}
                               >
-                                <Text style={[styles.subChipText, isSelected && styles.subChipExamTextActive]}>
+                                <Text
+                                  style={[
+                                    styles.subChipText,
+                                    { color: isSelected ? theme.accentSoftText : theme.textSub },
+                                  ]}
+                                >
                                   {sub.name}
                                 </Text>
                               </TouchableOpacity>
@@ -476,7 +575,7 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                     )}
 
                     {/* FORM INPUT DEADLINE / TANGGAL UJIAN */}
-                    <Text style={[styles.label, { marginTop: 12 }]}>
+                    <Text style={[styles.label, { marginTop: 12, color: theme.textSub }]}>
                       Tanggal Pelaksanaan Ujian (Batas Waktu)
                     </Text>
                     <View style={styles.presetRow}>
@@ -490,10 +589,21 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                         return (
                           <TouchableOpacity
                             key={p.days}
-                            style={[styles.presetBtn, isSelected && styles.presetBtnExamActive]}
+                            style={[
+                              styles.presetBtn,
+                              {
+                                backgroundColor: isSelected ? theme.accentSolid : theme.surfaceAlt,
+                                borderColor: isSelected ? theme.accentSolid : theme.borderStrong,
+                              },
+                            ]}
                             onPress={() => handleSelectExamPreset(p.days)}
                           >
-                            <Text style={[styles.presetBtnText, isSelected && styles.presetBtnExamTextActive]}>
+                            <Text
+                              style={[
+                                styles.presetBtnText,
+                                { color: isSelected ? '#FFFFFF' : theme.textSub },
+                              ]}
+                            >
                               {p.label}
                             </Text>
                           </TouchableOpacity>
@@ -501,12 +611,12 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                       })}
                     </View>
 
-                    <View style={styles.inputWithIcon}>
-                      <Calendar size={15} color="#2563EB" style={{ marginRight: 6 }} />
+                    <View style={[styles.inputWithIcon, inputThemeStyle]}>
+                      <Calendar size={15} color={theme.accent} style={{ marginRight: 6 }} />
                       <TextInput
-                        style={styles.inlineInput}
+                        style={[styles.inlineInput, { color: theme.text }]}
                         placeholder="YYYY-MM-DD (Contoh: 2026-11-15)"
-                        placeholderTextColor="#94A3B8"
+                        placeholderTextColor={theme.textMuted}
                         maxLength={10}
                         value={examDate}
                         onChangeText={(val) => {
@@ -517,12 +627,17 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                     </View>
 
                     {/* Exam Date & Countdown Preview */}
-                    <View style={styles.examPreviewCard}>
-                      <Text style={styles.examPreviewDate}>
+                    <View
+                      style={[
+                        styles.examPreviewCard,
+                        { backgroundColor: theme.surfaceAlt, borderColor: theme.border },
+                      ]}
+                    >
+                      <Text style={[styles.examPreviewDate, { color: theme.text }]}>
                         {formatIndonesianFullDate(examDate)}
                       </Text>
-                      <View style={styles.examCountdownTag}>
-                        <Text style={styles.examCountdownTagText}>
+                      <View style={[styles.examCountdownTag, { backgroundColor: theme.accentSoft }]}>
+                        <Text style={[styles.examCountdownTagText, { color: theme.accentSoftText }]}>
                           {examDaysLeft <= 0 ? 'Hari Ini!' : `H-${examDaysLeft} (${examDaysLeft} hari lagi)`}
                         </Text>
                       </View>
@@ -533,11 +648,11 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                 {/* 3. FORM JADWAL MATA PELAJARAN */}
                 {mode === 'subject' && (
                   <View style={styles.formContainer}>
-                    <Text style={styles.label}>Nama Mata Pelajaran</Text>
+                    <Text style={[styles.label, { color: theme.textSub }]}>Nama Mata Pelajaran</Text>
                     <TextInput
-                      style={styles.input}
+                      style={[styles.input, inputThemeStyle]}
                       placeholder="Contoh: Biologi, Matematika Wajib"
-                      placeholderTextColor="#94A3B8"
+                      placeholderTextColor={theme.textMuted}
                       value={subjectName}
                       onChangeText={setSubjectName}
                       maxLength={50}
@@ -546,22 +661,22 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
 
                     <View style={styles.rowInputs}>
                       <View style={{ flex: 1 }}>
-                        <Text style={[styles.label, { marginTop: 12 }]}>Jam Mulai</Text>
+                        <Text style={[styles.label, { marginTop: 12, color: theme.textSub }]}>Jam Mulai</Text>
                         <TextInput
-                          style={styles.input}
+                          style={[styles.input, inputThemeStyle]}
                           placeholder="07:30"
-                          placeholderTextColor="#94A3B8"
+                          placeholderTextColor={theme.textMuted}
                           value={startTime}
                           onChangeText={setStartTime}
                           maxLength={5}
                         />
                       </View>
                       <View style={{ flex: 1, marginLeft: 10 }}>
-                        <Text style={[styles.label, { marginTop: 12 }]}>Jam Selesai</Text>
+                        <Text style={[styles.label, { marginTop: 12, color: theme.textSub }]}>Jam Selesai</Text>
                         <TextInput
-                          style={styles.input}
+                          style={[styles.input, inputThemeStyle]}
                           placeholder="09:00"
-                          placeholderTextColor="#94A3B8"
+                          placeholderTextColor={theme.textMuted}
                           value={endTime}
                           onChangeText={setEndTime}
                           maxLength={5}
@@ -569,22 +684,37 @@ export const QuickAddModal: React.FC<QuickAddModalProps> = ({
                       </View>
                     </View>
 
-                    <Text style={[styles.label, { marginTop: 12 }]}>Ruang Kelas / Guru (Opsional)</Text>
-                    <TextInput
-                      style={styles.input}
-                      placeholder="Contoh: Lab Kimia / Bu Rina"
-                      placeholderTextColor="#94A3B8"
-                      value={subjectRoom}
-                      onChangeText={setSubjectRoom}
-                      maxLength={50}
-                    />
+                    <View style={styles.rowInputs}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={[styles.label, { marginTop: 12, color: theme.textSub }]}>Ruangan (Opsional)</Text>
+                        <TextInput
+                          style={[styles.input, inputThemeStyle]}
+                          placeholder="Lab Fisika 2"
+                          placeholderTextColor={theme.textMuted}
+                          value={subjectRoom}
+                          onChangeText={setSubjectRoom}
+                          maxLength={40}
+                        />
+                      </View>
+                      <View style={{ flex: 1, marginLeft: 10 }}>
+                        <Text style={[styles.label, { marginTop: 12, color: theme.textSub }]}>Pengajar (Opsional)</Text>
+                        <TextInput
+                          style={[styles.input, inputThemeStyle]}
+                          placeholder="Pak Hendra"
+                          placeholderTextColor={theme.textMuted}
+                          value={subjectTeacher}
+                          onChangeText={setSubjectTeacher}
+                          maxLength={45}
+                        />
+                      </View>
+                    </View>
                   </View>
                 )}
               </ScrollView>
 
               {/* Submit CTA */}
               <TouchableOpacity
-                style={styles.saveBtn}
+                style={[styles.saveBtn, { backgroundColor: theme.accentSolid }]}
                 onPress={handleSave}
                 activeOpacity={0.85}
               >

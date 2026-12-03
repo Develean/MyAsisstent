@@ -19,6 +19,7 @@ import { setTasks } from '../../tasks/taskSlice';
 import { setNotes } from '../../notes/noteSlice';
 import { LocalDataRepository } from '../../../db/repository';
 import { X, RotateCcw, AlertTriangle, CheckCircle } from 'lucide-react-native';
+import { useAppTheme } from '../../../shared/theme/appTheme';
 
 interface RestoreDataModalProps {
   visible: boolean;
@@ -27,6 +28,7 @@ interface RestoreDataModalProps {
 
 export const RestoreDataModal: React.FC<RestoreDataModalProps> = ({ visible, onClose }) => {
   const dispatch = useAppDispatch();
+  const theme = useAppTheme();
   const [jsonInput, setJsonInput] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
 
@@ -64,7 +66,7 @@ export const RestoreDataModal: React.FC<RestoreDataModalProps> = ({ visible, onC
       setJsonInput('');
       onClose();
       Alert.alert(
-        'Pemulihan Berhasil! 🎉',
+        'Pemulihan Berhasil',
         'Seluruh jadwal, tugas, catatan, dan profil belajar Anda telah berhasil dipulihkan secara aman.'
       );
     } catch (err: any) {
@@ -80,40 +82,43 @@ export const RestoreDataModal: React.FC<RestoreDataModalProps> = ({ visible, onC
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <TouchableWithoutFeedback onPress={onClose}>
-        <View style={styles.overlay}>
+        <View style={[styles.overlay, { backgroundColor: theme.overlayBg }]}>
           <TouchableWithoutFeedback>
             <KeyboardAvoidingView
               behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-              style={styles.modalContent}
+              style={[styles.modalContent, { backgroundColor: theme.surface }]}
             >
               {/* Header */}
               <View style={styles.header}>
                 <View style={styles.headerTitleRow}>
-                  <View style={styles.iconCircle}>
-                    <RotateCcw size={18} color="#2563EB" />
+                  <View style={[styles.iconCircle, { backgroundColor: theme.accentSoft }]}>
+                    <RotateCcw size={18} color={theme.accent} />
                   </View>
-                  <Text style={styles.title}>Pulihkan Data (Restore)</Text>
+                  <Text style={[styles.title, { color: theme.text }]}>Pulihkan Data (Restore)</Text>
                 </View>
-                <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-                  <X size={18} color="#64748B" />
+                <TouchableOpacity onPress={onClose} style={[styles.closeBtn, { backgroundColor: theme.surfaceAlt }]}>
+                  <X size={18} color={theme.textSub} />
                 </TouchableOpacity>
               </View>
 
               <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: 420 }}>
                 {/* Warning Card */}
-                <View style={styles.warningBox}>
-                  <AlertTriangle size={16} color="#D97706" style={{ marginTop: 2, marginRight: 8 }} />
-                  <Text style={styles.warningText}>
+                <View style={[styles.warningBox, { backgroundColor: theme.warnBg, borderColor: theme.border }]}>
+                  <AlertTriangle size={16} color={theme.warnText} style={{ marginTop: 2, marginRight: 8 }} />
+                  <Text style={[styles.warningText, { color: theme.warnText }]}>
                     Tempelkan isi file JSON hasil cadangan sebelumnya. Data yang ada akan diperbarui sesuai isi cadangan.
                   </Text>
                 </View>
 
                 {/* JSON Input Area */}
-                <Text style={styles.inputLabel}>Teks Data JSON Cadangan</Text>
+                <Text style={[styles.inputLabel, { color: theme.textSub }]}>Teks Data JSON Cadangan</Text>
                 <TextInput
-                  style={styles.textArea}
+                  style={[
+                    styles.textArea,
+                    { backgroundColor: theme.inputBg, borderColor: theme.borderStrong, color: theme.text },
+                  ]}
                   placeholder='Tempelkan kode JSON di sini (contoh: {"app": "MyAsisstent", ...})'
-                  placeholderTextColor="#94A3B8"
+                  placeholderTextColor={theme.textMuted}
                   value={jsonInput}
                   onChangeText={setJsonInput}
                   multiline
@@ -126,12 +131,16 @@ export const RestoreDataModal: React.FC<RestoreDataModalProps> = ({ visible, onC
 
               {/* Actions */}
               <View style={styles.actionsRow}>
-                <TouchableOpacity style={styles.cancelBtn} onPress={onClose} activeOpacity={0.8}>
-                  <Text style={styles.cancelBtnText}>Batal</Text>
+                <TouchableOpacity
+                  style={[styles.cancelBtn, { backgroundColor: theme.surfaceAlt }]}
+                  onPress={onClose}
+                  activeOpacity={0.8}
+                >
+                  <Text style={[styles.cancelBtnText, { color: theme.textSub }]}>Batal</Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity
-                  style={[styles.restoreBtn, isProcessing && { opacity: 0.7 }]}
+                  style={[styles.restoreBtn, { backgroundColor: theme.accentSolid }, isProcessing && { opacity: 0.7 }]}
                   onPress={handleRestore}
                   disabled={isProcessing}
                   activeOpacity={0.85}

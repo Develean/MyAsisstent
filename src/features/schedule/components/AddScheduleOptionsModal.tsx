@@ -8,8 +8,9 @@ import {
   TouchableWithoutFeedback,
   Platform,
 } from 'react-native';
-import { X, BookOpen, AlertCircle, FileText, ChevronRight } from 'lucide-react-native';
+import { X, BookOpen, Calendar, FileText, ChevronRight } from 'lucide-react-native';
 import { triggerHaptic } from '../../../shared/utils/haptics';
+import { useAppTheme } from '../../../shared/theme/appTheme';
 
 interface AddScheduleOptionsModalProps {
   visible: boolean;
@@ -26,96 +27,87 @@ export const AddScheduleOptionsModal: React.FC<AddScheduleOptionsModalProps> = (
   onSelectAddExam,
   onSelectAddNote,
 }) => {
+  const theme = useAppTheme();
+
   return (
-    <Modal
-      visible={visible}
-      transparent
-      animationType="slide"
-      onRequestClose={onClose}
-    >
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <TouchableWithoutFeedback onPress={onClose}>
-        <View style={styles.overlay}>
+        <View style={[styles.overlay, { backgroundColor: theme.overlayBg }]}>
           <TouchableWithoutFeedback>
-            <View style={styles.modalContent}>
-              {/* Header */}
+            <View style={[styles.modalContent, { backgroundColor: theme.surface }]}>
+              <View style={[styles.handleBar, { backgroundColor: theme.borderStrong }]} />
+
               <View style={styles.header}>
                 <View>
-                  <Text style={styles.modalTitle}>Tambah ke Jadwal</Text>
-                  <Text style={styles.modalSubtitle}>Pilih item yang ingin Anda tambahkan:</Text>
+                  <Text style={[styles.modalTitle, { color: theme.text }]}>Tambah ke jadwal</Text>
+                  <Text style={[styles.modalSubtitle, { color: theme.textMuted }]}>
+                    Pilih item yang ingin ditambahkan
+                  </Text>
                 </View>
                 <TouchableOpacity
                   onPress={onClose}
-                  style={styles.closeBtn}
+                  style={[styles.closeBtn, { backgroundColor: theme.surfaceAlt }]}
                   hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                 >
-                  <X size={18} color="#64748B" />
+                  <X size={17} color={theme.textSub} />
                 </TouchableOpacity>
               </View>
 
-              {/* Option 1: Mata Pelajaran */}
               <TouchableOpacity
-                style={styles.optionCard}
+                style={[styles.optionCard, { backgroundColor: theme.canvas, borderColor: theme.border }]}
                 onPress={() => {
                   triggerHaptic('selection');
                   onClose();
                   onSelectAddSubject();
                 }}
-                activeOpacity={0.75}
+                activeOpacity={0.78}
               >
-                <View style={[styles.iconCircle, { backgroundColor: '#EFF6FF' }]}>
-                  <BookOpen size={20} color="#2563EB" />
-                </View>
+                <BookOpen size={20} color={theme.accent} strokeWidth={1.8} />
                 <View style={styles.optionTextContainer}>
-                  <Text style={styles.optionTitle}>Jadwal Mata Pelajaran</Text>
-                  <Text style={styles.optionDesc}>
-                    Atur jam mapel baru untuk jadwal kelas mingguanmu
+                  <Text style={[styles.optionTitle, { color: theme.text }]}>Jadwal mata pelajaran</Text>
+                  <Text style={[styles.optionDesc, { color: theme.textMuted }]}>
+                    Atur jam mapel baru, ruangan, dan pengajar
                   </Text>
                 </View>
-                <ChevronRight size={18} color="#94A3B8" />
+                <ChevronRight size={17} color={theme.chevColor} />
               </TouchableOpacity>
 
-              {/* Option 2: Jadwal Ujian */}
               <TouchableOpacity
-                style={styles.optionCard}
+                style={[styles.optionCard, { backgroundColor: theme.canvas, borderColor: theme.border }]}
                 onPress={() => {
                   triggerHaptic('selection');
                   onClose();
                   onSelectAddExam();
                 }}
-                activeOpacity={0.75}
+                activeOpacity={0.78}
               >
-                <View style={[styles.iconCircle, { backgroundColor: '#FEF2F2' }]}>
-                  <AlertCircle size={20} color="#DC2626" />
-                </View>
+                <Calendar size={20} color={theme.cyan} strokeWidth={1.8} />
                 <View style={styles.optionTextContainer}>
-                  <Text style={styles.optionTitle}>Jadwal Ujian (PTS / PAS)</Text>
-                  <Text style={styles.optionDesc}>
-                    Target evaluasi berkala dengan hitung mundur H-X dan alarm
+                  <Text style={[styles.optionTitle, { color: theme.text }]}>Jadwal ujian (PTS / PAS)</Text>
+                  <Text style={[styles.optionDesc, { color: theme.textMuted }]}>
+                    Target evaluasi dengan hitung mundur H-X &amp; pengingat
                   </Text>
                 </View>
-                <ChevronRight size={18} color="#94A3B8" />
+                <ChevronRight size={17} color={theme.chevColor} />
               </TouchableOpacity>
 
-              {/* Option 3: Catatan Pelajaran */}
               <TouchableOpacity
-                style={styles.optionCard}
+                style={[styles.optionCard, { backgroundColor: theme.canvas, borderColor: theme.border }]}
                 onPress={() => {
                   triggerHaptic('selection');
                   onClose();
                   onSelectAddNote();
                 }}
-                activeOpacity={0.75}
+                activeOpacity={0.78}
               >
-                <View style={[styles.iconCircle, { backgroundColor: '#F0FDF4' }]}>
-                  <FileText size={20} color="#16A34A" />
-                </View>
+                <FileText size={20} color={theme.doneText} strokeWidth={1.8} />
                 <View style={styles.optionTextContainer}>
-                  <Text style={styles.optionTitle}>Catatan Pelajaran</Text>
-                  <Text style={styles.optionDesc}>
-                    Tulis rumus penting, rangkuman, atau materi guru hari ini
+                  <Text style={[styles.optionTitle, { color: theme.text }]}>Catatan pelajaran</Text>
+                  <Text style={[styles.optionDesc, { color: theme.textMuted }]}>
+                    Simpan rumus penting, rangkuman, atau materi kelas
                   </Text>
                 </View>
-                <ChevronRight size={18} color="#94A3B8" />
+                <ChevronRight size={17} color={theme.chevColor} />
               </TouchableOpacity>
             </View>
           </TouchableWithoutFeedback>
@@ -128,69 +120,63 @@ export const AddScheduleOptionsModal: React.FC<AddScheduleOptionsModalProps> = (
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.45)',
     justifyContent: 'flex-end',
   },
   modalContent: {
-    backgroundColor: '#FFFFFF',
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
-    padding: 22,
-    paddingBottom: Platform.OS === 'ios' ? 40 : 28,
+    paddingHorizontal: 20,
+    paddingTop: 10,
+    paddingBottom: Platform.OS === 'ios' ? 36 : 24,
+  },
+  handleBar: {
+    width: 38,
+    height: 4,
+    borderRadius: 2,
+    alignSelf: 'center',
+    marginBottom: 12,
   },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 16,
+    marginBottom: 14,
   },
   modalTitle: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: '#0F1B33',
+    fontSize: 17,
+    fontWeight: '700',
   },
   modalSubtitle: {
     fontSize: 12,
-    color: '#64748B',
     marginTop: 2,
-    fontWeight: '500',
   },
   closeBtn: {
-    padding: 6,
-    borderRadius: 12,
-    backgroundColor: '#F1F5F9',
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   optionCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#F8FAFC',
-    borderRadius: 16,
-    padding: 14,
+    borderRadius: 15,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
     marginBottom: 10,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
-    gap: 12,
-  },
-  iconCircle: {
-    width: 44,
-    height: 44,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
+    gap: 14,
   },
   optionTextContainer: {
     flex: 1,
   },
   optionTitle: {
     fontSize: 14,
-    fontWeight: '800',
-    color: '#0F1B33',
+    fontWeight: '600',
   },
   optionDesc: {
-    fontSize: 11,
-    color: '#64748B',
+    fontSize: 11.5,
     lineHeight: 16,
     marginTop: 2,
-    fontWeight: '500',
   },
 });

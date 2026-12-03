@@ -1,21 +1,18 @@
 import React from 'react';
-import {
-  View,
-  Text,
-  TouchableOpacity,
-  StyleSheet,
-} from 'react-native';
-import { BookOpen, Plus, Radio } from 'lucide-react-native';
+import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import { BookOpen, Plus } from 'lucide-react-native';
 import { ScheduleWithSubject } from '../scheduleSlice';
+import { useAppTheme } from '../../../shared/theme/appTheme';
+import { renderSubjectIcon } from '../../../shared/utils/subjectIcons';
 
 export const getSubjectPalette = (name: string) => {
   const n = name.toLowerCase();
-  if (n.includes('mate') || n.includes('fisi')) return { bg: '#DBEAFE', text: '#1D4ED8' };
+  if (n.includes('mate') || n.includes('fisi')) return { bg: '#EAF3FF', text: '#1D5FD6' };
   if (n.includes('bio') || n.includes('geo')) return { bg: '#E0F2F1', text: '#115E59' };
   if (n.includes('sej') || n.includes('ingg') || n.includes('sosio')) return { bg: '#EDE9FE', text: '#5B21B6' };
   if (n.includes('kimi') || n.includes('seni') || n.includes('eko')) return { bg: '#FEF3C7', text: '#D97706' };
   if (n.includes('indo') || n.includes('pjok') || n.includes('or')) return { bg: '#DCFCE7', text: '#15803D' };
-  return { bg: '#DBEAFE', text: '#2563EB' };
+  return { bg: '#EAF3FF', text: '#2474EB' };
 };
 
 const parseTimeToMinutes = (timeStr?: string) => {
@@ -28,317 +25,225 @@ interface ScheduleTimetableListProps {
   schedules: ScheduleWithSubject[];
   activeDayName: string;
   isToday: boolean;
-  currentTime: string; // HH:mm format
+  currentTime: string; // HH:mm
   isManualInputEnabled?: boolean;
   onSelectSchedule: (schedule: ScheduleWithSubject) => void;
   onOpenAddOptions: () => void;
 }
 
+/**
+ * Clean State-Differentiated Subject List:
+ * - Distinct semantic vector icon per subject (Calculator, Atom, Globe, Flask, etc.)
+ * - Room information intentionally hidden on the row; tapping reveals full details in SubjectDetailModal
+ */
 export const ScheduleTimetableList: React.FC<ScheduleTimetableListProps> = ({
   schedules,
   activeDayName,
   isToday,
   currentTime,
-  isManualInputEnabled = false,
+  isManualInputEnabled = true,
   onSelectSchedule,
   onOpenAddOptions,
 }) => {
+  const theme = useAppTheme();
   const currentMinutes = parseTimeToMinutes(currentTime);
 
-  return (
-    <>
-      <View style={styles.timetableContainer}>
-        {schedules.length > 0 ? (
-          schedules.map((sch, index) => {
-            const isLast = index === schedules.length - 1;
-            const palette = getSubjectPalette(sch.subject?.name || 'Mata Pelajaran');
-            const initial =
-              sch.subject?.initial || sch.subject?.name?.charAt(0)?.toUpperCase() || 'M';
+  const sorted = [...schedules].sort(
+    (a, b) => parseTimeToMinutes(a.startTime) - parseTimeToMinutes(b.startTime)
+  );
 
-            const startMins = parseTimeToMinutes(sch.startTime);
-            const endMins = parseTimeToMinutes(sch.endTime || '09:00');
-            const isOngoing = isToday && currentMinutes >= startMins && currentMinutes < endMins;
-            const isUpcoming =
-              isToday &&
-              currentMinutes < startMins &&
-              startMins - currentMinutes <= 60;
-            const isPassed = isToday && currentMinutes >= endMins;
-
-            return (
-              <TouchableOpacity
-                key={sch.id}
-                style={[
-                  styles.timetablerow,
-                  isOngoing && styles.timetablerowOngoing,
-                  isLast && styles.timetablerowLast,
-                ]}
-                onPress={() => onSelectSchedule(sch)}
-                activeOpacity={0.7}
-              >
-                <View style={[styles.subjectInitialBox, { backgroundColor: palette.bg }]}>
-                  <Text style={[styles.subjectInitialText, { color: palette.text }]}>
-                    {initial}
-                  </Text>
-                </View>
-
-                <View style={styles.subjectMiddleBox}>
-                  <View style={styles.subjectTitleRow}>
-                    <Text
-                      style={[
-                        styles.subjectNameText,
-                        isPassed && styles.subjectNamePassed,
-                      ]}
-                      numberOfLines={1}
-                    >
-                      {sch.subject?.name || 'Mata Pelajaran'}
-                    </Text>
-                    {isOngoing && (
-                      <View style={styles.liveBadge}>
-                        <View style={styles.livePulseDot} />
-                        <Text style={styles.liveBadgeText}>Sedang Berlangsung</Text>
-                      </View>
-                    )}
-                    {isUpcoming && (
-                      <View style={styles.upcomingBadge}>
-                        <Text style={styles.upcomingBadgeText}>
-                          Mulai {startMins - currentMinutes} mnt lagi
-                        </Text>
-                      </View>
-                    )}
-                  </View>
-
-                  <Text style={styles.subjectRoomText} numberOfLines={1}>
-                    {sch.subject?.room || 'Ruang Kelas'}
-                  </Text>
-                </View>
-
-                <View style={styles.timeBox}>
-                  <Text
-                    style={[
-                      styles.subjectTimeText,
-                      isOngoing && styles.subjectTimeOngoing,
-                    ]}
-                  >
-                    {sch.startTime} - {sch.endTime || '09:00'}
-                  </Text>
-                </View>
-              </TouchableOpacity>
-            );
-          })
-        ) : (
-          <View style={styles.compactEmptyScheduleBox}>
-            <View style={styles.emptyIconCircle}>
-              <BookOpen size={20} color="#2563EB" />
-            </View>
-            <Text style={styles.emptyTitle}>
-              Belum ada jadwal di hari {activeDayName}
-            </Text>
-            <Text style={styles.emptySubtitle}>
-              {isManualInputEnabled
-                ? `Atur mata pelajaran untuk hari ${activeDayName} agar jadwal kelasmu tertata rapi.`
-                : `Tahan ikon mikrofon di tengah dan ucapkan "Set jadwal ..." untuk mengatur hari ${activeDayName}.`}
-            </Text>
-            {isManualInputEnabled ? (
-              <TouchableOpacity
-                style={styles.emptyPrimaryCtaBtn}
-                onPress={onOpenAddOptions}
-                activeOpacity={0.85}
-              >
-                <Plus size={14} color="#FFFFFF" style={{ marginRight: 6 }} />
-                <Text style={styles.emptyPrimaryCtaBtnText}>Tambah Mapel atau Ujian</Text>
-              </TouchableOpacity>
-            ) : null}
-          </View>
-        )}
+  if (sorted.length === 0) {
+    return (
+      <View
+        style={[
+          styles.emptyCard,
+          { backgroundColor: theme.surface, borderColor: theme.border },
+        ]}
+      >
+        <View style={[styles.emptyIconCircle, { backgroundColor: theme.accentSoft }]}>
+          <BookOpen size={18} color={theme.accent} strokeWidth={1.8} />
+        </View>
+        <Text style={[styles.emptyTitle, { color: theme.text }]}>
+          Belum ada jadwal di hari {activeDayName}
+        </Text>
+        <Text style={[styles.emptySubtitle, { color: theme.textSub }]}>
+          Atur mata pelajaran untuk hari {activeDayName} agar jadwal kelasmu tertata rapi.
+        </Text>
+        {isManualInputEnabled ? (
+          <TouchableOpacity
+            style={styles.emptyCtaBtn}
+            onPress={onOpenAddOptions}
+            activeOpacity={0.85}
+          >
+            <Plus size={14} color="#FFFFFF" />
+            <Text style={styles.emptyCtaText}>Tambah jadwal atau ujian</Text>
+          </TouchableOpacity>
+        ) : null}
       </View>
+    );
+  }
 
-      {/* When schedules already exist and Offline Mode is active, show secondary manual add button */}
-      {schedules.length > 0 && isManualInputEnabled && (
-        <TouchableOpacity
-          style={styles.addMapelUjianBtn}
-          onPress={onOpenAddOptions}
-          activeOpacity={0.85}
-        >
-          <Plus size={15} color="#2563EB" style={{ marginRight: 6 }} />
-          <Text style={styles.addMapelUjianBtnText}>Tambah Mapel atau Ujian</Text>
-        </TouchableOpacity>
-      )}
-    </>
+  return (
+    <View style={styles.listStack}>
+      {sorted.map((sch) => {
+        const startMins = parseTimeToMinutes(sch.startTime);
+        const endMins = parseTimeToMinutes(sch.endTime || '09:00');
+        const isOngoing = isToday && currentMinutes >= startMins && currentMinutes < endMins;
+        const isDone = isToday && currentMinutes >= endMins;
+
+        const iconBg = isOngoing
+          ? '#2474EB'
+          : isDone
+            ? theme.nextBg
+            : theme.accentSoft;
+        const iconColor = isOngoing
+          ? '#FFFFFF'
+          : isDone
+            ? theme.nextText
+            : theme.accent;
+        const statusColor = isOngoing
+          ? theme.accent
+          : isDone
+            ? theme.doneText
+            : theme.nextText;
+        const statusLabel = isOngoing
+          ? 'Berjalan'
+          : isDone
+            ? 'Selesai'
+            : isToday
+              ? 'Berikutnya'
+              : 'Terjadwal';
+
+        return (
+          <TouchableOpacity
+            key={sch.id}
+            style={[
+              styles.rowCard,
+              {
+                backgroundColor: theme.surface,
+                borderColor: isOngoing ? theme.borderActive : theme.border,
+              },
+            ]}
+            onPress={() => onSelectSchedule(sch)}
+            activeOpacity={0.78}
+          >
+            <View style={[styles.iconBox, { backgroundColor: iconBg }]}>
+              {renderSubjectIcon(sch.subject?.name, iconColor, 17)}
+            </View>
+
+            <View style={styles.middle}>
+              <View style={styles.titleRow}>
+                <Text
+                  style={[
+                    styles.subjectName,
+                    { color: isDone ? theme.textSub : theme.text },
+                  ]}
+                  numberOfLines={1}
+                >
+                  {sch.subject?.name || 'Mata Pelajaran'}
+                </Text>
+                <Text
+                  style={[
+                    styles.statusLabel,
+                    { color: statusColor, fontWeight: isOngoing ? '600' : '500' },
+                  ]}
+                >
+                  {statusLabel}
+                </Text>
+              </View>
+              <Text style={[styles.timeRange, { color: theme.textMuted }]}>
+                {sch.startTime}–{sch.endTime || '09:00'}
+              </Text>
+            </View>
+          </TouchableOpacity>
+        );
+      })}
+    </View>
   );
 };
 
 const styles = StyleSheet.create({
-  timetableContainer: {
-    marginTop: 8,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 24,
-    paddingHorizontal: 16,
-    paddingVertical: 4,
-    shadowColor: '#0F1B33',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.03,
-    shadowRadius: 10,
-    elevation: 2,
+  listStack: {
+    gap: 8,
   },
-  timetablerow: {
+  rowCard: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: '#EDF1F7',
+    paddingHorizontal: 13,
+    paddingVertical: 11,
+    borderRadius: 15,
+    borderWidth: 1,
   },
-  timetablerowOngoing: {
-    backgroundColor: '#F0FDF4',
-    marginHorizontal: -8,
-    paddingHorizontal: 8,
-    borderRadius: 14,
-    borderBottomColor: '#DCFCE7',
-  },
-  timetablerowLast: {
-    borderBottomWidth: 0,
-  },
-  subjectInitialBox: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
+  iconBox: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  subjectInitialText: {
-    fontWeight: '800',
-    fontSize: 16,
-  },
-  subjectMiddleBox: {
+  middle: {
     flex: 1,
+    minWidth: 0,
   },
-  subjectTitleRow: {
+  titleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  subjectName: {
+    flex: 1,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  statusLabel: {
+    fontSize: 11,
+  },
+  timeRange: {
+    fontSize: 11.5,
+    marginTop: 2,
+    fontVariant: ['tabular-nums'],
+  },
+  emptyCard: {
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 18,
+    alignItems: 'center',
     gap: 6,
   },
-  subjectNameText: {
-    fontWeight: '800',
-    fontSize: 15,
-    color: '#0F1B33',
-  },
-  subjectNamePassed: {
-    color: '#64748B',
-  },
-  liveBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#DCFCE7',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 6,
-    gap: 4,
-  },
-  livePulseDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: '#16A34A',
-  },
-  liveBadgeText: {
-    fontSize: 10,
-    fontWeight: '800',
-    color: '#15803D',
-  },
-  upcomingBadge: {
-    backgroundColor: '#FEF3C7',
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 6,
-  },
-  upcomingBadgeText: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: '#B45309',
-  },
-  subjectRoomText: {
-    fontSize: 12,
-    color: '#4A5670',
-    fontWeight: '600',
-    marginTop: 2,
-  },
-  timeBox: {
-    alignItems: 'flex-end',
-  },
-  subjectTimeText: {
-    fontSize: 12,
-    color: '#4A5670',
-    fontWeight: '700',
-  },
-  subjectTimeOngoing: {
-    color: '#15803D',
-  },
-  compactEmptyScheduleBox: {
-    paddingVertical: 14,
-    paddingHorizontal: 16,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   emptyIconCircle: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: '#EFF6FF',
+    width: 38,
+    height: 38,
+    borderRadius: 11,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 6,
+    marginBottom: 2,
   },
   emptyTitle: {
     fontSize: 14,
-    fontWeight: '800',
-    color: '#0F1B33',
+    fontWeight: '700',
     textAlign: 'center',
-    marginBottom: 2,
   },
   emptySubtitle: {
     fontSize: 12,
-    fontWeight: '500',
-    color: '#64748B',
     textAlign: 'center',
-    lineHeight: 16,
-    paddingHorizontal: 12,
-    marginBottom: 10,
+    lineHeight: 17,
+    paddingHorizontal: 10,
   },
-  emptyPrimaryCtaBtn: {
+  emptyCtaBtn: {
+    marginTop: 6,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#2563EB',
-    paddingHorizontal: 16,
+    gap: 5,
+    backgroundColor: '#2474EB',
+    paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 10,
-    shadowColor: '#2563EB',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.16,
-    shadowRadius: 4,
-    elevation: 3,
   },
-  emptyPrimaryCtaBtnText: {
+  emptyCtaText: {
     color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  addMapelUjianBtn: {
-    marginTop: 12,
-    width: '100%',
-    height: 48,
-    borderRadius: 16,
-    backgroundColor: '#EFF6FF',
-    borderWidth: 1,
-    borderColor: '#BFDBFE',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  addMapelUjianBtnText: {
-    color: '#2563EB',
-    fontWeight: '700',
-    fontSize: 15,
+    fontSize: 12.5,
+    fontWeight: '600',
   },
 });

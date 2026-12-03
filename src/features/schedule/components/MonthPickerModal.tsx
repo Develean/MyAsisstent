@@ -7,6 +7,7 @@ import {
   StyleSheet,
 } from 'react-native';
 import { ChevronLeft, ChevronRight, X, RotateCcw } from 'lucide-react-native';
+import { useAppTheme } from '../../../shared/theme/appTheme';
 
 export const INDONESIAN_MONTHS = [
   'Januari',
@@ -40,6 +41,7 @@ export const MonthPickerModal: React.FC<MonthPickerModalProps> = ({
   onResetToCurrentMonth,
   onClose,
 }) => {
+  const theme = useAppTheme();
   const [tempYear, setTempYear] = useState<number>(selectedYear);
 
   useEffect(() => {
@@ -56,12 +58,12 @@ export const MonthPickerModal: React.FC<MonthPickerModalProps> = ({
       onRequestClose={onClose}
     >
       <TouchableOpacity
-        style={styles.modalBackdrop}
+        style={[styles.modalBackdrop, { backgroundColor: theme.overlayBg }]}
         activeOpacity={1}
         onPress={onClose}
       >
         <TouchableOpacity
-          style={styles.monthPickerCard}
+          style={[styles.monthPickerCard, { backgroundColor: theme.surface }]}
           activeOpacity={1}
           onPress={(e) => e.stopPropagation()}
         >
@@ -69,34 +71,34 @@ export const MonthPickerModal: React.FC<MonthPickerModalProps> = ({
           <View style={styles.modalHeaderRow}>
             <View style={styles.yearControlBox}>
               <TouchableOpacity
-                style={styles.yearArrowBtn}
+                style={[styles.yearArrowBtn, { backgroundColor: theme.surfaceAlt }]}
                 onPress={() => setTempYear((prev) => prev - 1)}
                 activeOpacity={0.7}
               >
-                <ChevronLeft size={20} color="#0F1B33" />
+                <ChevronLeft size={20} color={theme.text} />
               </TouchableOpacity>
 
-              <Text style={styles.pickerYearText}>{tempYear}</Text>
+              <Text style={[styles.pickerYearText, { color: theme.text }]}>{tempYear}</Text>
 
               <TouchableOpacity
-                style={styles.yearArrowBtn}
+                style={[styles.yearArrowBtn, { backgroundColor: theme.surfaceAlt }]}
                 onPress={() => setTempYear((prev) => prev + 1)}
                 activeOpacity={0.7}
               >
-                <ChevronRight size={20} color="#0F1B33" />
+                <ChevronRight size={20} color={theme.text} />
               </TouchableOpacity>
             </View>
 
             <TouchableOpacity
-              style={styles.modalCloseBtn}
+              style={[styles.modalCloseBtn, { backgroundColor: theme.surfaceAlt }]}
               onPress={onClose}
               activeOpacity={0.7}
             >
-              <X size={18} color="#4A5670" />
+              <X size={18} color={theme.textSub} />
             </TouchableOpacity>
           </View>
 
-          <Text style={styles.pickerInstructionText}>
+          <Text style={[styles.pickerInstructionText, { color: theme.textSub }]}>
             Pilih bulan untuk melihat seluruh tanggal jadwal pelajaran:
           </Text>
 
@@ -110,6 +112,7 @@ export const MonthPickerModal: React.FC<MonthPickerModalProps> = ({
                   key={monthName}
                   style={[
                     styles.monthGridItem,
+                    { backgroundColor: theme.canvas, borderColor: theme.border },
                     isSelected && styles.monthGridItemActive,
                   ]}
                   onPress={() => onSelectMonth(idx, tempYear)}
@@ -118,6 +121,7 @@ export const MonthPickerModal: React.FC<MonthPickerModalProps> = ({
                   <Text
                     style={[
                       styles.monthGridItemText,
+                      { color: theme.text },
                       isSelected && styles.monthGridItemTextActive,
                     ]}
                   >
@@ -130,12 +134,14 @@ export const MonthPickerModal: React.FC<MonthPickerModalProps> = ({
 
           {/* Reset to Today Button */}
           <TouchableOpacity
-            style={styles.resetToTodayBtn}
+            style={[styles.resetToTodayBtn, { backgroundColor: theme.accentSoft }]}
             onPress={onResetToCurrentMonth}
             activeOpacity={0.8}
           >
-            <RotateCcw size={15} color="#2563EB" style={{ marginRight: 6 }} />
-            <Text style={styles.resetToTodayBtnText}>Kembali ke Hari Ini</Text>
+            <RotateCcw size={15} color={theme.accent} style={{ marginRight: 6 }} />
+            <Text style={[styles.resetToTodayBtnText, { color: theme.accent }]}>
+              Kembali ke Hari Ini
+            </Text>
           </TouchableOpacity>
         </TouchableOpacity>
       </TouchableOpacity>

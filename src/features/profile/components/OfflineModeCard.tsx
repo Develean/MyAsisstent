@@ -61,7 +61,7 @@ export const OfflineModeCard: React.FC = () => {
           </View>
           <View style={{ flex: 1 }}>
             <Text style={styles.title}>Pengaturan Mode Offline</Text>
-            <Text style={styles.subtitle}>Atur input manual & koneksi aplikasi</Text>
+            <Text style={styles.subtitle}>Atur koneksi AI Aiko & sinkronisasi cloud</Text>
           </View>
         </View>
         <View style={[styles.statusPill, { backgroundColor: pillConfig.bg }]}>
@@ -76,10 +76,10 @@ export const OfflineModeCard: React.FC = () => {
           <Text style={styles.toggleLabel}>Gunakan Aplikasi Secara Offline</Text>
           <Text style={styles.toggleHint}>
             {offlineReason === 'no-internet'
-              ? 'Internet sedang terputus. Input manual diaktifkan otomatis sampai internet kembali.'
+              ? 'Internet sedang terputus. Mikrofon AI Aiko tidak aktif, namun semua menu manual tetap berjalan 100% lokal.'
               : manualOfflineMode
-                ? 'Mode Offline aktif. Input manual ditampilkan dan layanan cloud dijeda.'
-                : 'Saat online, semua perintah diatur lewat mikrofon Push-to-Talk AI.'}
+                ? 'Mode Offline aktif. Fitur suara AI Aiko & sync cloud dijeda; gunakan menu Tambah/Edit/Hapus di tiap halaman.'
+                : 'Saat online, mikrofon Push-to-Talk Aiko aktif dan seluruh menu manual juga tetap bisa dipakai.'}
           </Text>
         </View>
         <Switch
@@ -109,8 +109,8 @@ export const OfflineModeCard: React.FC = () => {
           ]}
         >
           {isEffectiveOffline
-            ? 'Input Manual Aktif: Tombol (+) di tengah dan tombol tambah manual tersedia.'
-            : 'Mode Suara Aktif: Tahan ikon mikrofon di tengah untuk memberi perintah ke AI.'}
+            ? 'Mode Offline: Mikrofon Push-to-Talk Aiko nonaktif. Kelola jadwal, tugas & ujian lewat tombol manual di tiap menu.'
+            : 'Mode Online: Tahan ikon mikrofon di tengah untuk bicara ke Aiko, atau kelola manual lewat tiap menu.'}
         </Text>
       </View>
     </View>
