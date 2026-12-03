@@ -5,9 +5,12 @@
 
 export type AiVoiceToolName =
   | 'add_schedule'
+  | 'update_schedule'
   | 'create_task'
+  | 'update_task'
   | 'complete_task'
   | 'create_exam'
+  | 'update_exam'
   | 'add_note'
   | 'start_focus'
   | 'pause_focus'
@@ -17,6 +20,11 @@ export type AiVoiceToolName =
   | 'delete_exam'
   | 'query_summary'
   | 'navigate_to';
+
+export interface ConversationTurn {
+  role: 'user' | 'assistant';
+  text: string;
+}
 
 export interface AiVoiceToolCall {
   tool: AiVoiceToolName;
@@ -394,6 +402,78 @@ export const parseIndonesianVoiceCommand = (
     };
   }
 
+  // 4b. Update / Edit commands ("ubah/ganti/geser/pindah jadwal Matematika ke jam 10", "ubah tugas ...", "ubah ujian ...")
+  if (/\b(ubah|ganti|edit|geser|pindah(?:kan)?|update)\b/i.test(lower)) {
+    const newDay = extractDayOfWeek(raw, now);
+    const newTime = extractTimeRange(raw);
+    const newDate = extractTargetDate(raw, now);
+    const newRoom = extractRoom(raw);
+    const targetPhrase = cleanEntityPhrase(
+      raw.replace(
+        /\b(tolong|coba|ubah|ganti|edit|geser|pindah(?:kan)?|update|jadwal|pelajaran|mapel|kelas|tugas|pr|ujian|uts|uas|ulangan|jadi|menjadi|ke)\b/gi,
+        ' '
+      )
+    );
+
+    if (lower.includes('ujian') || lower.includes('uts') || lower.includes('uas') || lower.includes('ulangan')) {
+      return {
+        replyText: `Oke, aku perbarui jadwal ujian "${targetPhrase || 'tersebut'}" ya!`,
+        toolCalls: [
+          {
+            tool: 'update_exam',
+            args: {
+              query: targetPhrase,
+              ...(newDate ? { examDate: newDate } : {}),
+            },
+            riskLevel: 'medium',
+            label: `Perbarui Ujian: ${targetPhrase || 'terdekat'}`,
+          },
+        ],
+      };
+    }
+
+    if (lower.includes('tugas') || lower.includes('pr')) {
+      const priority = /\b(mendesak|urgent|penting)\b/i.test(lower)
+        ? 'urgent'
+        : /\b(santai|rendah)\b/i.test(lower)
+          ? 'low'
+          : undefined;
+      return {
+        replyText: `Siap, aku ubah tugas "${targetPhrase || 'tersebut'}" ya!`,
+        toolCalls: [
+          {
+            tool: 'update_task',
+            args: {
+              query: targetPhrase,
+              ...(newDate ? { deadlineDate: newDate } : {}),
+              ...(newTime ? { deadlineTime: newTime.startTime } : {}),
+              ...(priority ? { priority } : {}),
+            },
+            riskLevel: 'medium',
+            label: `Perbarui Tugas: ${targetPhrase || 'terdekat'}`,
+          },
+        ],
+      };
+    }
+
+    return {
+      replyText: `Sip, aku geser jadwal "${targetPhrase || 'tersebut'}" ya!`,
+      toolCalls: [
+        {
+          tool: 'update_schedule',
+          args: {
+            query: targetPhrase,
+            ...(newDay ? { dayOfWeek: newDay } : {}),
+            ...(newTime ? { startTime: newTime.startTime, endTime: newTime.endTime } : {}),
+            ...(newRoom ? { room: newRoom } : {}),
+          },
+          riskLevel: 'medium',
+          label: `Perbarui Jadwal: ${targetPhrase || 'sesuai pencarian'}`,
+        },
+      ],
+    };
+  }
+
   // 5. Complete Task ("selesaikan tugas fisika", "tugas matematika sudah beres")
   if (
     /\b(selesaikan|tandai\s+selesai|sudah\s+selesai|sudah\s+beres|bereskan|centang)\b/i.test(lower)
@@ -462,7 +542,13 @@ export const parseIndonesianVoiceCommand = (
     /\b(jadwal(?:kan)?|pelajaran|kelas|mata\s+pelajaran|mapel|les|kuliah)\b/i.test(lower) &&
     !/\b(tugas|pr|makalah|laporan|soal)\b/i.test(lower)
   ) {
-    const dayOfWeek = extractDayOfWeek(raw, now) || INDONESIAN_DAYS[now.getDay()];
+    const explicitDateMatch =
+      /\b\d{4}-\d{2}-\d{2}\b/i.test(lower) ||
+      new RegExp(`\\b\\d{1,2}\\s+(?:${Object.keys(MONTH_MAP).join('|')})\\b`, 'i').test(lower);
+    const specificDate = explicitDateMatch ? extractTargetDate(raw, now) : null;
+    const dayOfWeek = specificDate
+      ? INDONESIAN_DAYS[new Date(`${specificDate}T12:00:00`).getDay()]
+      : extractDayOfWeek(raw, now) || INDONESIAN_DAYS[now.getDay()];
     const timeRange = extractTimeRange(raw) || { startTime: '08:00', endTime: '09:30' };
     const room = extractRoom(raw);
     const subjectRaw = cleanEntityPhrase(
@@ -474,7 +560,7 @@ export const parseIndonesianVoiceCommand = (
     const subjectName = toTitleCase(subjectRaw || 'Belajar Mandiri').slice(0, 60);
 
     return {
-      replyText: `Jadwal ${subjectName} hari ${dayOfWeek} pukul ${timeRange.startTime} - ${timeRange.endTime}${room ? ` (${room})` : ''} sudah diatur!`,
+      replyText: `Jadwal ${subjectName} ${specificDate ? `tanggal ${specificDate}` : `hari ${dayOfWeek}`} pukul ${timeRange.startTime} - ${timeRange.endTime}${room ? ` (${room})` : ''} sudah diatur!`,
       toolCalls: [
         {
           tool: 'add_schedule',
@@ -484,9 +570,10 @@ export const parseIndonesianVoiceCommand = (
             startTime: timeRange.startTime,
             endTime: timeRange.endTime,
             room,
+            ...(specificDate ? { specificDate } : {}),
           },
           riskLevel: 'medium',
-          label: `Set Jadwal: ${subjectName} (${dayOfWeek}, ${timeRange.startTime}-${timeRange.endTime})`,
+          label: `Set Jadwal: ${subjectName} (${specificDate || dayOfWeek}, ${timeRange.startTime}-${timeRange.endTime})`,
         },
       ],
     };

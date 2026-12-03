@@ -332,12 +332,114 @@ describe('aiCommandExecutor - Full App Command Layer', () => {
       });
       expect(res.ok).toBe(true);
       expect(sentBody.action).toBe('tts');
-      expect(sentBody.voiceName).toBe('Aoede');
+      expect(sentBody.voiceName).toBe('Leda');
       expect(res.mimeType).toBe('audio/wav');
       expect(res.audioBase64).toBe('UklGRiQAAABXQVZF');
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+
+  it('executes update_schedule, update_task, update_exam, specificDate schedules, and flags conflicts automatically', () => {
+    // 1. Add schedule with specificDate & conflicting second schedule
+    const s1 = executeAiToolCall(
+      {
+        tool: 'add_schedule',
+        args: {
+          subjectName: 'Matematika',
+          specificDate: '2026-12-05',
+          startTime: '08:00',
+          endTime: '09:30',
+          room: 'R1',
+        },
+        riskLevel: 'medium',
+        label: 'Set Jadwal',
+      },
+      { dispatch: store.dispatch, getState: store.getState }
+    );
+    expect(s1.ok).toBe(true);
+    expect(store.getState().schedule.schedules[0].specificDate).toBe('2026-12-05');
+
+    const s2 = executeAiToolCall(
+      {
+        tool: 'add_schedule',
+        args: {
+          subjectName: 'Fisika',
+          specificDate: '2026-12-05',
+          startTime: '09:00',
+          endTime: '10:30',
+        },
+        riskLevel: 'medium',
+        label: 'Set Jadwal Bentrok',
+      },
+      { dispatch: store.dispatch, getState: store.getState }
+    );
+    expect(s2.ok).toBe(true);
+    expect(s2.hasConflict).toBe(true);
+    expect(s2.summary).toContain('bentrok');
+
+    // 2. Update schedule time to resolve overlap
+    const uSch = executeAiToolCall(
+      {
+        tool: 'update_schedule',
+        args: { query: 'fisika', startTime: '10:00', endTime: '11:30', room: 'Lab 1' },
+        riskLevel: 'medium',
+        label: 'Geser Jadwal',
+      },
+      { dispatch: store.dispatch, getState: store.getState }
+    );
+    expect(uSch.ok).toBe(true);
+    expect(uSch.hasConflict).toBe(false);
+    const updatedFisika = store
+      .getState()
+      .schedule.schedules.find((s) => s.subject.name === 'Fisika');
+    expect(updatedFisika?.startTime).toBe('10:00');
+    expect(updatedFisika?.subject.room).toBe('Lab 1');
+
+    // 3. Create & update task + exam
+    executeAiToolCall(
+      {
+        tool: 'create_task',
+        args: { title: 'PR Kimia', deadlineDate: '2026-12-05', priority: 'normal' },
+        riskLevel: 'medium',
+        label: 'Tambah Tugas',
+      },
+      { dispatch: store.dispatch, getState: store.getState }
+    );
+    const uTask = executeAiToolCall(
+      {
+        tool: 'update_task',
+        args: { query: 'kimia', newTitle: 'PR Kimia Bab 5', priority: 'urgent', deadlineDate: '2026-12-08' },
+        riskLevel: 'medium',
+        label: 'Ubah Tugas',
+      },
+      { dispatch: store.dispatch, getState: store.getState }
+    );
+    expect(uTask.ok).toBe(true);
+    expect(store.getState().tasks.tasks[0].title).toBe('PR Kimia Bab 5');
+    expect(store.getState().tasks.tasks[0].priority).toBe('urgent');
+
+    executeAiToolCall(
+      {
+        tool: 'create_exam',
+        args: { title: 'UTS Sejarah', examDate: '2026-12-10' },
+        riskLevel: 'medium',
+        label: 'Set Ujian',
+      },
+      { dispatch: store.dispatch, getState: store.getState }
+    );
+    const uExam = executeAiToolCall(
+      {
+        tool: 'update_exam',
+        args: { query: 'sejarah', newTitle: 'UAS Sejarah', examDate: '2026-12-15' },
+        riskLevel: 'medium',
+        label: 'Ubah Ujian',
+      },
+      { dispatch: store.dispatch, getState: store.getState }
+    );
+    expect(uExam.ok).toBe(true);
+    expect(store.getState().schedule.exams[0].title).toBe('UAS Sejarah');
+    expect(store.getState().schedule.exams[0].examDate).toBe('2026-12-15');
   });
 });
 

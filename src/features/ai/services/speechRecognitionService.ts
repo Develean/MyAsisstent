@@ -412,7 +412,11 @@ export const SpeechRecognitionService = {
    * across Web (HTML5 Audio) and Native Mobile (expo-av Audio.Sound).
    * Deliberately avoids robotic browser eSpeak speechSynthesis on Linux.
    */
-  async playAudioBase64(audioBase64: string, mimeType = 'audio/wav'): Promise<void> {
+  async playAudioBase64(
+    audioBase64: string,
+    mimeType = 'audio/wav',
+    callbacks?: { onStart?: () => void; onEnd?: () => void }
+  ): Promise<void> {
     await this.stopSpeaking();
     const dataUri = `data:${mimeType};base64,${audioBase64}`;
 
@@ -420,12 +424,19 @@ export const SpeechRecognitionService = {
       try {
         const audio = new (window as any).Audio(dataUri) as HTMLAudioElement;
         activeWebAudioPlayer = audio;
+        audio.onplay = () => callbacks?.onStart?.();
         audio.onended = () => {
           if (activeWebAudioPlayer === audio) activeWebAudioPlayer = null;
+          callbacks?.onEnd?.();
+        };
+        audio.onerror = () => {
+          if (activeWebAudioPlayer === audio) activeWebAudioPlayer = null;
+          callbacks?.onEnd?.();
         };
         await audio.play();
       } catch {
         activeWebAudioPlayer = null;
+        callbacks?.onEnd?.();
       }
       return;
     }
@@ -441,14 +452,17 @@ export const SpeechRecognitionService = {
           { shouldPlay: true }
         );
         activeExpoSound = sound;
+        callbacks?.onStart?.();
         sound.setOnPlaybackStatusUpdate((status) => {
           if (status.isLoaded && status.didJustFinish) {
             sound.unloadAsync().catch(() => {});
             if (activeExpoSound === sound) activeExpoSound = null;
+            callbacks?.onEnd?.();
           }
         });
       } catch {
         activeExpoSound = null;
+        callbacks?.onEnd?.();
       }
     }
   },

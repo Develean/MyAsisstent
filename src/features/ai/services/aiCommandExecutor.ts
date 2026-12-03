@@ -1,12 +1,17 @@
 import { AppDispatch, RootState } from '../../../store/store';
-import { addTask, toggleTaskCompletion, deleteTask } from '../../tasks/taskSlice';
+import { addTask, updateTask, toggleTaskCompletion, deleteTask } from '../../tasks/taskSlice';
 import {
   addSubject,
+  updateSubject,
   addSchedule,
+  updateSchedule,
   deleteSchedule,
   addExam,
+  updateExam,
   deleteExam,
 } from '../../schedule/scheduleSlice';
+import { DeterministicDetector } from '../../scheduler/services/deterministicDetector';
+import { ScheduleSlot } from '../../scheduler/types/schedulerTypes';
 import { addNote } from '../../notes/noteSlice';
 import {
   setCustomDuration,
@@ -27,6 +32,7 @@ import {
 } from '../../../shared/utils/dateUtils';
 import {
   AiVoiceToolCall,
+  ConversationTurn,
   ParsedVoiceIntent,
   parseIndonesianVoiceCommand,
 } from './voiceCommandParser';
@@ -36,8 +42,24 @@ export interface CommandExecutionOutcome {
   summary: string;
   badge?: string;
   mutatedData?: boolean;
+  hasConflict?: boolean;
   navigatedTab?: string;
 }
+
+const detectScheduleOverlapWarning = (state: RootState): string | null => {
+  const slots: ScheduleSlot[] = state.schedule.schedules.map((s) => ({
+    id: s.id,
+    dayOfWeek: s.specificDate || s.dayOfWeek,
+    startTime: s.startTime,
+    endTime: s.endTime || '09:00',
+    subjectName: s.subject?.name || 'Mapel',
+  }));
+  const conflicts = DeterministicDetector.detectConflicts(slots, []).filter(
+    (c) => c.type === 'OVERLAP'
+  );
+  if (conflicts.length === 0) return null;
+  return `Catatan Aiko: ada ${conflicts.length} jadwal yang waktunya bentrok nih. Cek kartu Aiko di Beranda untuk rapikan otomatis ya!`;
+};
 
 const SUBJECT_PALETTE = [
   { color: '#2563EB', bgColor: '#DBEAFE' },
@@ -114,7 +136,13 @@ export const executeAiToolCall = (
   switch (call.tool) {
     case 'add_schedule': {
       const subjectName = String(args.subjectName || 'Belajar Mandiri').trim();
-      const dayOfWeek = VALID_DAYS.has(args.dayOfWeek) ? args.dayOfWeek : 'Senin';
+      const specificDate = isValidDateString(args.specificDate) ? String(args.specificDate) : null;
+      const dayNames = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+      const dayOfWeek = specificDate
+        ? dayNames[new Date(`${specificDate}T12:00:00`).getDay()]
+        : VALID_DAYS.has(args.dayOfWeek)
+          ? args.dayOfWeek
+          : 'Senin';
       const startTime = normalizeTime(args.startTime, '08:00');
       const endTime = normalizeTime(args.endTime, '09:30');
       const room = String(args.room || '').trim();
@@ -126,6 +154,7 @@ export const executeAiToolCall = (
         dayOfWeek,
         startTime,
         endTime,
+        specificDate,
         subject,
       };
 
@@ -133,11 +162,162 @@ export const executeAiToolCall = (
       LocalDataRepository.saveSchedule(newSchedule, 'ai');
       deps.onBackgroundDriveSync?.();
 
+      const conflictWarning = detectScheduleOverlapWarning(deps.getState());
+      const whenLabel = specificDate ? `tanggal ${specificDate} (${dayOfWeek})` : `hari ${dayOfWeek}`;
+
       return {
         ok: true,
         mutatedData: true,
-        badge: 'Jadwal Ditambahkan',
-        summary: `Jadwal ${subject.name} hari ${dayOfWeek} (${startTime} - ${endTime}${room ? `, ${room}` : ''}) berhasil disimpan.`,
+        hasConflict: Boolean(conflictWarning),
+        badge: conflictWarning ? 'Jadwal Ditambah (Bentrok!)' : 'Jadwal Ditambahkan',
+        summary: `Sip! Jadwal ${subject.name} ${whenLabel} (${startTime} - ${endTime}${room ? `, ${room}` : ''}) sudah disimpan.${conflictWarning ? `\n\n${conflictWarning}` : ''}`,
+      };
+    }
+
+    case 'update_schedule': {
+      const query = String(args.query || args.subjectName || '').trim().toLowerCase();
+      const targetId = Number(args.id) || 0;
+      const target =
+        (targetId ? state.schedule.schedules.find((s) => s.id === targetId) : undefined) ||
+        (query
+          ? state.schedule.schedules.find((s) =>
+              (s.subject?.name || '').toLowerCase().includes(query)
+            )
+          : state.schedule.schedules[state.schedule.schedules.length - 1]);
+
+      if (!target) {
+        return {
+          ok: false,
+          summary: `Hmm, aku belum nemu jadwal yang cocok dengan "${args.query || args.subjectName || ''}".`,
+        };
+      }
+
+      const nextSubjectName = String(args.newSubjectName || target.subject.name).trim();
+      const nextRoom =
+        typeof args.room === 'string' ? args.room.trim() : target.subject.room || '';
+      const updatedSubject = {
+        ...target.subject,
+        name: nextSubjectName,
+        room: nextRoom,
+        initial: nextSubjectName.charAt(0).toUpperCase() || target.subject.initial,
+      };
+
+      const specificDate =
+        args.specificDate === null
+          ? null
+          : isValidDateString(args.specificDate)
+            ? String(args.specificDate)
+            : target.specificDate ?? null;
+      const dayNames = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+      const nextDay = specificDate
+        ? dayNames[new Date(`${specificDate}T12:00:00`).getDay()]
+        : VALID_DAYS.has(args.dayOfWeek)
+          ? args.dayOfWeek
+          : target.dayOfWeek;
+      const nextStart = args.startTime ? normalizeTime(args.startTime, target.startTime) : target.startTime;
+      const nextEnd = args.endTime ? normalizeTime(args.endTime, target.endTime) : target.endTime;
+
+      const updatedSchedule = {
+        ...target,
+        dayOfWeek: nextDay,
+        startTime: nextStart,
+        endTime: nextEnd,
+        specificDate,
+        subject: updatedSubject,
+      };
+
+      deps.dispatch(updateSubject(updatedSubject));
+      LocalDataRepository.saveSubject(updatedSubject, 'ai');
+      deps.dispatch(updateSchedule(updatedSchedule));
+      LocalDataRepository.saveSchedule(updatedSchedule, 'ai');
+      deps.onBackgroundDriveSync?.();
+
+      const conflictWarning = detectScheduleOverlapWarning(deps.getState());
+      return {
+        ok: true,
+        mutatedData: true,
+        hasConflict: Boolean(conflictWarning),
+        badge: conflictWarning ? 'Jadwal Diubah (Bentrok!)' : 'Jadwal Diperbarui',
+        summary: `Beres! Jadwal ${updatedSubject.name} diperbarui ke ${specificDate ? `tanggal ${specificDate}` : `hari ${nextDay}`} (${nextStart} - ${nextEnd}${nextRoom ? `, ${nextRoom}` : ''}).${conflictWarning ? `\n\n${conflictWarning}` : ''}`,
+      };
+    }
+
+    case 'update_task': {
+      const query = String(args.query || args.title || '').trim().toLowerCase();
+      const targetId = Number(args.id) || 0;
+      const target =
+        (targetId ? state.tasks.tasks.find((t) => t.id === targetId) : undefined) ||
+        (query
+          ? state.tasks.tasks.find((t) => t.title.toLowerCase().includes(query))
+          : state.tasks.tasks.find((t) => !t.isCompleted));
+
+      if (!target) {
+        return { ok: false, summary: `Aku belum nemu tugas "${args.query || ''}" untuk diubah.` };
+      }
+
+      const nextTitle = String(args.newTitle || target.title).trim().slice(0, 120);
+      const nextPriority: 'low' | 'normal' | 'urgent' =
+        args.priority === 'urgent' || args.priority === 'low' || args.priority === 'normal'
+          ? args.priority
+          : (target.priority as 'low' | 'normal' | 'urgent');
+
+      let nextDeadlineISO = target.deadlineDate;
+      if (isValidDateString(args.deadlineDate) || args.deadlineTime) {
+        const currentDatePart = target.deadlineDate.split('T')[0] || getDateOnlyString(1);
+        const datePart = isValidDateString(args.deadlineDate) ? args.deadlineDate : currentDatePart;
+        const timePart = normalizeTime(args.deadlineTime, '23:59');
+        nextDeadlineISO = buildLocalDeadlineISO(datePart, timePart);
+      }
+
+      const updated = {
+        ...target,
+        title: nextTitle,
+        priority: nextPriority,
+        deadlineDate: nextDeadlineISO,
+      };
+      deps.dispatch(updateTask(updated));
+      LocalDataRepository.saveTask(updated, 'ai');
+      deps.onScheduleTaskNotification?.(updated.id, updated.title, nextDeadlineISO);
+      deps.onBackgroundDriveSync?.();
+
+      return {
+        ok: true,
+        mutatedData: true,
+        badge: 'Tugas Diperbarui',
+        summary: `Oke! Tugas "${updated.title}" sudah diperbarui (deadline ${formatDeadlineDisplay(nextDeadlineISO)}).`,
+      };
+    }
+
+    case 'update_exam': {
+      const query = String(args.query || args.title || '').trim().toLowerCase();
+      const targetId = Number(args.id) || 0;
+      const target =
+        (targetId ? state.schedule.exams.find((e) => e.id === targetId) : undefined) ||
+        (query
+          ? state.schedule.exams.find((e) => e.title.toLowerCase().includes(query))
+          : state.schedule.exams[0]);
+
+      if (!target) {
+        return { ok: false, summary: `Aku belum nemu ujian "${args.query || ''}" untuk diubah.` };
+      }
+
+      const nextTitle = String(args.newTitle || target.title).trim().slice(0, 100);
+      const nextDate = isValidDateString(args.examDate) ? args.examDate : target.examDate;
+      const updated = {
+        ...target,
+        title: nextTitle,
+        examDate: nextDate,
+        daysLeft: calculateDaysLeft(nextDate),
+      };
+      deps.dispatch(updateExam(updated));
+      LocalDataRepository.saveExam(updated, 'ai');
+      deps.onBackgroundDriveSync?.();
+
+      return {
+        ok: true,
+        mutatedData: true,
+        badge: 'Ujian Diperbarui',
+        summary: `Sip! Ujian "${updated.title}" diperbarui ke tanggal ${nextDate} (H-${Math.max(0, updated.daysLeft)}).`,
       };
     }
 
@@ -456,7 +636,29 @@ export const buildVoiceContextSnapshot = (state: RootState) => {
     todayDate: getDateOnlyString(0),
     todayDay: days[now.getDay()],
     currentTime: `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`,
+    userName: (state.user.name || '').split(' ')[0] || 'Teman',
     subjects: state.schedule.subjects.slice(0, 15).map((s) => ({ id: s.id, name: s.name })),
+    schedules: state.schedule.schedules.slice(0, 15).map((s) => ({
+      id: s.id,
+      subject: s.subject?.name || 'Mapel',
+      day: s.dayOfWeek,
+      specificDate: s.specificDate || null,
+      start: s.startTime,
+      end: s.endTime,
+    })),
+    activeTasks: state.tasks.tasks
+      .filter((t) => !t.isCompleted)
+      .slice(0, 10)
+      .map((t) => ({
+        id: t.id,
+        title: t.title,
+        deadline: t.deadlineDate.split('T')[0],
+        priority: t.priority,
+      })),
+    upcomingExams: state.schedule.exams
+      .filter((e) => e.daysLeft >= 0)
+      .slice(0, 6)
+      .map((e) => ({ id: e.id, title: e.title, date: e.examDate, daysLeft: e.daysLeft })),
     activeTasksCount: state.tasks.tasks.filter((t) => !t.isCompleted).length,
     upcomingExamsCount: state.schedule.exams.filter((e) => e.daysLeft >= 0).length,
     todaySchedulesCount: state.schedule.schedules.filter(
@@ -523,7 +725,7 @@ export const synthesizeGeminiVoiceReply = async (
       body: JSON.stringify({
         action: 'tts',
         text: cleanText,
-        voiceName: options.voiceName || 'Aoede',
+        voiceName: options.voiceName || 'Leda',
       }),
       ...(controller ? { signal: controller.signal } : {}),
     });
@@ -552,7 +754,12 @@ export const synthesizeGeminiVoiceReply = async (
 export const interpretVoiceCommand = async (
   transcript: string,
   contextSnapshot: ReturnType<typeof buildVoiceContextSnapshot>,
-  options?: { supabaseUrl?: string; supabaseAnonKey?: string; accessToken?: string | null }
+  options?: {
+    supabaseUrl?: string;
+    supabaseAnonKey?: string;
+    accessToken?: string | null;
+    conversationHistory?: ConversationTurn[];
+  }
 ): Promise<ParsedVoiceIntent> => {
   const trimmed = transcript.trim();
   if (!trimmed) {
@@ -573,7 +780,11 @@ export const interpretVoiceCommand = async (
       const res = await fetch(`${options.supabaseUrl}/functions/v1/voice-assistant`, {
         method: 'POST',
         headers,
-        body: JSON.stringify({ transcript: trimmed, contextSnapshot }),
+        body: JSON.stringify({
+          transcript: trimmed,
+          contextSnapshot,
+          conversationHistory: (options.conversationHistory || []).slice(-6),
+        }),
         ...(controller ? { signal: controller.signal } : {}),
       });
 
@@ -607,13 +818,18 @@ export const interpretVoiceAudio = async (
   audioBase64: string,
   audioMimeType: string,
   contextSnapshot: ReturnType<typeof buildVoiceContextSnapshot>,
-  options?: { supabaseUrl?: string; supabaseAnonKey?: string; accessToken?: string | null }
+  options?: {
+    supabaseUrl?: string;
+    supabaseAnonKey?: string;
+    accessToken?: string | null;
+    conversationHistory?: ConversationTurn[];
+  }
 ): Promise<{ ok: boolean; intent?: ParsedVoiceIntent; error?: string }> => {
   if (!options?.supabaseUrl || !options?.accessToken) {
     return {
       ok: false,
       error:
-        'Rekaman suara berhasil ditangkap, tetapi kamu perlu login akun Google (sesi Supabase aktif) dan men-deploy Edge Function voice-assistant dengan GEMINI_API_KEY agar Gemini 3.8 Flash dapat memproses audio. Sementara ini kamu bisa mengetik perintah langsung di kolom bawah.',
+        'Aiko perlu sesi login akun aktif dan Edge Function voice-assistant untuk memproses perintah suara.',
     };
   }
 
@@ -634,6 +850,7 @@ export const interpretVoiceAudio = async (
         audioBase64,
         audioMimeType,
         contextSnapshot,
+        conversationHistory: (options.conversationHistory || []).slice(-6),
       }),
       ...(controller ? { signal: controller.signal } : {}),
     });

@@ -95,68 +95,102 @@ async function handleTtsRequest(
   }
 
   const ttsModels = ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'];
-  const selectedVoice = voiceName || 'Aoede';
+  // Leda = official Google Youthful voice (much brighter & cuter for Aiko mascot than adult Aoede)
+  const selectedVoice = voiceName || 'Leda';
+  const mascotStyle =
+    'Cute, youthful, bubbly, cheerful cartoon mascot sidekick voice with playful energy, smiling bright tone, friendly casual Indonesian delivery';
 
   for (const ttsModel of ttsModels) {
     const ttsUrl = `https://generativelanguage.googleapis.com/v1beta/models/${ttsModel}:generateContent?key=${geminiApiKey}`;
-    try {
-      const res = await fetch(ttsUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: cleanText }] }],
-          generationConfig: {
-            responseModalities: ['AUDIO'],
-            speechConfig: {
-              voiceConfig: {
-                prebuiltVoiceConfig: {
-                  voiceName: selectedVoice,
-                },
+
+    // Try with Gemini 3.8 TTS native speechMetadata.style first; fall back cleanly to plain payload if 400
+    const payloads = [
+      {
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: cleanText,
+                speechMetadata: { style: mascotStyle },
               },
+            ],
+          },
+        ],
+        generationConfig: {
+          responseModalities: ['AUDIO'],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName: selectedVoice },
             },
           },
-        }),
-        signal: AbortSignal.timeout(12000),
-      });
+        },
+      },
+      {
+        contents: [{ parts: [{ text: cleanText }] }],
+        generationConfig: {
+          responseModalities: ['AUDIO'],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: { voiceName: selectedVoice },
+            },
+          },
+        },
+      },
+    ];
 
-      if (!res.ok) {
-        if ([404, 429, 500, 502, 503, 504].includes(res.status)) continue;
-        return jsonResponse({ error: `TTS HTTP ${res.status}`, model: ttsModel }, 502);
-      }
+    for (const payload of payloads) {
+      try {
+        const res = await fetch(ttsUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(12000),
+        });
 
-      const data = await res.json();
-      const parts = data?.candidates?.[0]?.content?.parts || [];
-      const audioPart = parts.find((p: any) => p?.inlineData?.data);
-      const inlineData = audioPart?.inlineData;
-      if (!inlineData?.data) continue;
+        if (!res.ok) {
+          // If 400 on speechMetadata payload, try plain payload immediately
+          if (res.status === 400) continue;
+          if ([404, 429, 500, 502, 503, 504].includes(res.status)) break;
+          return jsonResponse({ error: `TTS HTTP ${res.status}`, model: ttsModel }, 502);
+        }
 
-      const rawMime = String(inlineData.mimeType || 'audio/L16;rate=24000');
-      const lowerMime = rawMime.toLowerCase();
+        const data = await res.json();
+        const parts = data?.candidates?.[0]?.content?.parts || [];
+        const audioPart = parts.find((p: any) => p?.inlineData?.data);
+        const inlineData = audioPart?.inlineData;
+        if (!inlineData?.data) continue;
 
-      if (lowerMime.includes('l16') || lowerMime.includes('pcm')) {
-        const rateMatch = rawMime.match(/rate=(\d+)/i);
-        const sampleRate = rateMatch ? parseInt(rateMatch[1], 10) : 24000;
-        const wavBase64 = wrapPcm16Base64AsWav(inlineData.data, sampleRate, 1);
+        const rawMime = String(inlineData.mimeType || 'audio/L16;rate=24000');
+        const lowerMime = rawMime.toLowerCase();
+
+        if (lowerMime.includes('l16') || lowerMime.includes('pcm')) {
+          const rateMatch = rawMime.match(/rate=(\d+)/i);
+          const baseRate = rateMatch ? parseInt(rateMatch[1], 10) : 24000;
+          // Subtle +8% bright mascot lift (~1.3 semitones) for an unmistakable cute mascot timbre without chipmunk distortion
+          const mascotSampleRate = Math.round(baseRate * 1.08);
+          const wavBase64 = wrapPcm16Base64AsWav(inlineData.data, mascotSampleRate, 1);
+          return jsonResponse({
+            audioBase64: wavBase64,
+            mimeType: 'audio/wav',
+            model: ttsModel,
+            voiceName: selectedVoice,
+          });
+        }
+
         return jsonResponse({
-          audioBase64: wavBase64,
-          mimeType: 'audio/wav',
+          audioBase64: inlineData.data,
+          mimeType: rawMime.split(';')[0],
           model: ttsModel,
           voiceName: selectedVoice,
         });
+      } catch {
+        break;
       }
-
-      return jsonResponse({
-        audioBase64: inlineData.data,
-        mimeType: rawMime.split(';')[0],
-        model: ttsModel,
-        voiceName: selectedVoice,
-      });
-    } catch {
-      continue;
     }
   }
 
-  return jsonResponse({ code: 'TTS_UNAVAILABLE', error: 'Layanan suara AI sedang sibuk.' }, 503);
+  return jsonResponse({ code: 'TTS_UNAVAILABLE', error: 'Layanan suara Aiko sedang sibuk.' }, 503);
 }
 
 serve(async (req: Request) => {
@@ -200,13 +234,13 @@ serve(async (req: Request) => {
 
     const body = await req.json();
 
-    // Branch 1: Natural Indonesian Neural Text-to-Speech (Gemini 3.8 Flash-Lite TTS)
+    // Branch 1: Natural Indonesian Neural Text-to-Speech (Aiko Youthful Mascot Voice via Leda)
     if (body?.action === 'tts') {
-      return await handleTtsRequest(body.text, body.voiceName || 'Aoede', geminiApiKey);
+      return await handleTtsRequest(body.text, body.voiceName || 'Leda', geminiApiKey);
     }
 
-    // Branch 2: Voice / Text Command Understanding
-    const { transcript, audioBase64, audioMimeType, contextSnapshot } = body;
+    // Branch 2: Voice / Text Command Understanding (Aiko Persona + Multi-Turn Memory + Edit Tools)
+    const { transcript, audioBase64, audioMimeType, contextSnapshot, conversationHistory } = body;
 
     if (!transcript && !audioBase64) {
       return jsonResponse({ error: 'Missing transcript or audioBase64' }, 400);
@@ -214,17 +248,17 @@ serve(async (req: Request) => {
 
     const contextSummary = JSON.stringify(contextSnapshot || {});
 
-    const systemPrompt = `Kamu adalah MyAsisten AI, asisten belajar Indonesia yang ramah, natural, dan membantu mengelola seluruh fitur aplikasi pelajar.
+    const systemPrompt = `Kamu adalah Aiko, maskot dan asisten belajar AI Indonesia yang ceria, santai, akrab seperti teman sekelas, dan selalu siap membantu mengatur semua aktivitas belajar pengguna.
 Konteks aplikasi saat ini (HANYA untuk referensi internal, JANGAN pernah disalin ke field transcript):
 ${contextSummary}
 
 Balas HANYA dalam format JSON valid dengan struktur:
 {
   "transcript": "transkrip persis ucapan suara pengguna dalam bahasa Indonesia (jika audio tidak jelas/hening, isi string kosong \"\")",
-  "replyText": "balasan singkat, hangat, dan natural dalam bahasa Indonesia (maksimal 2 kalimat, tanpa emoji, tanpa markdown)",
+  "replyText": "balasan singkat bergaya Aiko yang ceria, santai, dan natural dalam bahasa Indonesia (maksimal 2 kalimat, tanpa emoji, tanpa markdown)",
   "toolCalls": [
     {
-      "tool": "add_schedule | create_task | complete_task | create_exam | add_note | start_focus | pause_focus | reset_focus | delete_task | delete_schedule | delete_exam | query_summary | navigate_to",
+      "tool": "add_schedule | update_schedule | create_task | update_task | complete_task | create_exam | update_exam | add_note | start_focus | pause_focus | reset_focus | delete_task | delete_schedule | delete_exam | query_summary | navigate_to",
       "args": { ... },
       "riskLevel": "low | medium | high",
       "label": "label singkat aksi"
@@ -233,40 +267,58 @@ Balas HANYA dalam format JSON valid dengan struktur:
 }
 
 Aturan PENTING:
+- Kamu adalah Aiko! Gunakan gaya bicara santai, ceria, dan bersahabat (misal pakai "aku/kamu", "Sip!", "Oke beres!", "Yuk!"), tapi tetap jelas dan ringkas.
+- Manfaatkan riwayat percakapan sebelumnya jika pengguna menyambung perintah (misal "eh ganti jadi jam 10 aja" atau "pindah ke hari Rabu" merujuk pada item yang baru dibahas).
 - Field "transcript" HANYA boleh berisi kata-kata yang benar-benar diucapkan pengguna. DILARANG menyalin instruksi atau JSON konteks ke "transcript".
-- Jika audio hening atau tidak jelas, isi "transcript": "", "toolCalls": [], dan minta pengguna mengulanginya dengan ramah di "replyText".
+- Jika audio hening atau tidak jelas, isi "transcript": "", "toolCalls": [], dan minta pengguna mengulanginya dengan santai di "replyText".
 
 Panduan args:
-- add_schedule: { subjectName, dayOfWeek ("Senin".."Minggu"), startTime ("HH:mm"), endTime ("HH:mm"), room? } (riskLevel: "medium")
+- add_schedule: { subjectName, dayOfWeek ("Senin".."Minggu"), startTime ("HH:mm"), endTime ("HH:mm"), room?, specificDate? ("YYYY-MM-DD" hanya jika untuk satu tanggal spesifik) } (riskLevel: "medium")
+- update_schedule: { id?, query, newSubjectName?, dayOfWeek?, startTime?, endTime?, room?, specificDate? } (riskLevel: "medium")
 - create_task: { title, deadlineDate ("YYYY-MM-DD"), deadlineTime? ("HH:mm"), priority ("low"|"normal"|"urgent"), subjectName?, autoSubtasks: true } (riskLevel: "medium")
+- update_task: { id?, query, newTitle?, deadlineDate?, deadlineTime?, priority? } (riskLevel: "medium")
 - complete_task: { query } (riskLevel: "medium")
 - create_exam: { title, examDate ("YYYY-MM-DD"), subjectName? } (riskLevel: "medium")
+- update_exam: { id?, query, newTitle?, examDate? } (riskLevel: "medium")
 - add_note: { content, date ("YYYY-MM-DD"), subjectName? } (riskLevel: "medium")
 - start_focus: { minutes (1-180) } (riskLevel: "low")
 - pause_focus / reset_focus: {} (riskLevel: "low")
 - delete_task / delete_schedule / delete_exam: { query, dayOfWeek? } (riskLevel: "high" WAJIB)
 - query_summary: { topic ("all"|"schedules"|"tasks"|"exams"), dayOfWeek? } (riskLevel: "low")
 - navigate_to: { tab ("Beranda"|"Jadwal"|"Fokus"|"Profil") } (riskLevel: "low")
-- Untuk pertanyaan belajar biasa (tutor Q&A), jawab langsung dengan singkat di replyText dan toolCalls: [].`;
+- Untuk obrolan santai atau pertanyaan belajar biasa (tutor Q&A), jawab langsung dengan gaya Aiko di replyText dan toolCalls: [].`;
 
-    const parts: any[] = [];
+    const contents: any[] = [];
+    if (Array.isArray(conversationHistory)) {
+      for (const turn of conversationHistory.slice(-6)) {
+        if (turn && typeof turn.text === 'string' && turn.text.trim()) {
+          contents.push({
+            role: turn.role === 'assistant' ? 'model' : 'user',
+            parts: [{ text: turn.text.trim().slice(0, 300) }],
+          });
+        }
+      }
+    }
+
+    const currentParts: any[] = [];
     if (audioBase64) {
       const rawMime = String(audioMimeType || 'audio/webm').split(';')[0].trim().toLowerCase();
       const cleanMime = rawMime === 'audio/mp4' ? 'audio/m4a' : rawMime;
-      parts.push({
+      currentParts.push({
         inline_data: {
           mime_type: cleanMime,
           data: audioBase64,
         },
       });
-      parts.push({
+      currentParts.push({
         text: 'Transkripsikan ucapan di audio tersebut dan eksekusi perintahnya sesuai format JSON.',
       });
     } else {
-      parts.push({
+      currentParts.push({
         text: String(transcript),
       });
     }
+    contents.push({ role: 'user', parts: currentParts });
 
     const candidateModels = Array.from(
       new Set([geminiModel, 'gemini-3.6-flash', 'gemini-3.5-flash-lite'])
@@ -293,7 +345,7 @@ Panduan args:
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             system_instruction: { parts: [{ text: systemPrompt }] },
-            contents: [{ parts }],
+            contents,
             generationConfig,
           }),
           signal: AbortSignal.timeout(14000),

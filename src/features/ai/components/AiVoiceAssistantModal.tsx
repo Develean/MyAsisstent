@@ -3,27 +3,29 @@ import {
   Modal,
   View,
   Text,
+  TextInput,
   TouchableOpacity,
   Pressable,
   ScrollView,
   StyleSheet,
   Platform,
-  Image,
-  Animated,
   ActivityIndicator,
+  KeyboardAvoidingView,
 } from 'react-native';
 import {
   Mic,
+  MicOff,
+  MessageCircle,
+  Send,
   X,
-  Sparkles,
   CheckCircle2,
   AlertTriangle,
   Volume2,
   VolumeX,
   WifiOff,
-  Plus,
 } from 'lucide-react-native';
 import { store, useAppDispatch, useAppSelector } from '../../../store/store';
+import { useAppTheme } from '../../../shared/theme/appTheme';
 import {
   supabase,
   SUPABASE_URL,
@@ -38,7 +40,13 @@ import {
   selectIsEffectiveOffline,
   selectOfflineReason,
 } from '../../network/networkSlice';
-import { AiVoiceToolCall, ParsedVoiceIntent } from '../services/voiceCommandParser';
+import { AikoLiveAvatar } from '../../mascot/components/AikoLiveAvatar';
+import { AikoMood } from '../../mascot/services/aikoBrain';
+import {
+  AiVoiceToolCall,
+  ConversationTurn,
+  ParsedVoiceIntent,
+} from '../services/voiceCommandParser';
 import {
   buildVoiceContextSnapshot,
   executeAiToolCall,
@@ -69,49 +77,65 @@ interface ChatItem {
 
 interface AiVoiceAssistantModalProps {
   visible: boolean;
+  inputMode?: 'voice' | 'chat';
+  onSwitchInputMode?: (mode: 'voice' | 'chat') => void;
   onClose: () => void;
-  onOpenManualAdd: () => void;
   onNavigateTab?: (tab: string) => void;
   incomingCommand?: IncomingVoiceCommand | null;
   onConsumeIncomingCommand?: () => void;
 }
 
 const VOICE_EXAMPLES = [
-  '"Jadwal hari ini apa saja?"',
-  '"Set jadwal Matematika Senin jam 08.00 sampai 09.30"',
-  '"Tambah tugas PR Fisika deadline besok"',
-  '"Set ujian UTS Kimia 3 hari lagi"',
-  '"Mulai fokus 25 menit"',
+  'Jadwal hari ini apa saja?',
+  'Tambah tugas PR Fisika deadline besok',
+  'Set ujian UTS Kimia 3 hari lagi',
+  'Mulai fokus 25 menit',
+];
+
+const CHAT_QUICK_PROMPTS = [
+  'Tambah tugas Kimia',
+  'Jadwal hari ini apa?',
+  'Mulai fokus 25 menit',
 ];
 
 const MIN_PTT_HOLD_MS = 300;
 
 export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
   visible,
+  inputMode = 'voice',
+  onSwitchInputMode,
   onClose,
-  onOpenManualAdd,
   onNavigateTab,
   incomingCommand,
   onConsumeIncomingCommand,
 }) => {
   const dispatch = useAppDispatch();
+  const theme = useAppTheme();
   const isEffectiveOffline = useAppSelector(selectIsEffectiveOffline);
   const offlineReason = useAppSelector(selectOfflineReason);
+  const voicePreset = useAppSelector((state) => state.settings.voicePreset);
 
   const [messages, setMessages] = useState<ChatItem[]>([]);
+  const [chatText, setChatText] = useState('');
   const [interimText, setInterimText] = useState('');
   const [isListening, setIsListening] = useState(false);
   const [activeMicMode, setActiveMicMode] = useState<MicMode | null>(null);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [aikoMood, setAikoMood] = useState<AikoMood>('happy');
   const [voiceReplyEnabled, setVoiceReplyEnabled] = useState(true);
   const [micHint, setMicHint] = useState<string | null>(null);
 
-  const pulseAnim = useRef(new Animated.Value(1)).current;
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const messagesRef = useRef<ChatItem[]>([]);
   const pttPressStartRef = useRef<number>(0);
   const pttHoldingRef = useRef<boolean>(false);
   const lastConsumedCommandIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
 
   // Recording elapsed seconds timer
   useEffect(() => {
@@ -125,30 +149,6 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
     return () => clearInterval(interval);
   }, [isListening]);
 
-  // Pulsing ring animation while Push-to-Talk is held
-  useEffect(() => {
-    if (!isListening) {
-      pulseAnim.setValue(1);
-      return;
-    }
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulseAnim, {
-          toValue: 1.18,
-          duration: 500,
-          useNativeDriver: true,
-        }),
-        Animated.timing(pulseAnim, {
-          toValue: 1,
-          duration: 500,
-          useNativeDriver: true,
-        }),
-      ])
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [isListening, pulseAnim]);
-
   // Clean up speech when modal closes
   useEffect(() => {
     if (!visible) {
@@ -156,11 +156,19 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
       SpeechRecognitionService.stopListening(true);
       SpeechRecognitionService.stopSpeaking();
       setIsListening(false);
+      setIsSpeaking(false);
       setActiveMicMode(null);
       setInterimText('');
       setMicHint(null);
     }
   }, [visible]);
+
+  const buildRecentHistory = useCallback((): ConversationTurn[] => {
+    return messagesRef.current.slice(-6).map((m) => ({
+      role: m.role,
+      text: m.text,
+    }));
+  }, []);
 
   const triggerBackgroundDriveSync = useCallback(() => {
     const state = store.getState();
@@ -181,6 +189,7 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
 
       const badges: string[] = [];
       const summaries: string[] = [];
+      let hadConflict = false;
 
       for (const call of safeCalls) {
         const outcome = executeAiToolCall(call, {
@@ -196,6 +205,7 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
         });
         if (outcome.badge) badges.push(outcome.badge);
         if (outcome.summary) summaries.push(outcome.summary);
+        if (outcome.hasConflict) hadConflict = true;
       }
 
       const finalReply = summaries.length > 0 ? summaries.join('\n\n') : intent.replyText;
@@ -205,15 +215,21 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
         role: 'assistant',
         text: finalReply,
         badges: badges.length > 0 ? badges : undefined,
-        engineLabel: intent.usedCloudAi ? intent.model || 'gemini-3.8-flash' : 'Mode Lokal',
+        engineLabel: intent.usedCloudAi ? `Aiko · ${intent.model || 'gemini-3.8-flash'}` : 'Aiko · Lokal',
         pendingConfirmation: highRiskCalls.length > 0 ? highRiskCalls : undefined,
       };
 
       setMessages((prev) => [...prev, assistantMsg]);
+      setAikoMood(hadConflict ? 'surprised' : safeCalls.length > 0 ? 'sparkle' : 'happy');
       triggerHaptic('success');
 
-      // Speak reply using natural Gemini 3.8 Flash-Lite Neural TTS (never robotic browser eSpeak!)
-      if (voiceReplyEnabled && finalReply && isSupabaseConfigured && !selectIsEffectiveOffline(store.getState())) {
+      // Speak reply using natural Gemini 3.8 Flash-Lite Neural TTS with live lip-sync
+      if (
+        voiceReplyEnabled &&
+        finalReply &&
+        isSupabaseConfigured &&
+        !selectIsEffectiveOffline(store.getState())
+      ) {
         supabase.auth
           .getSession()
           .then(async ({ data }) => {
@@ -223,23 +239,29 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
               supabaseUrl: SUPABASE_URL,
               supabaseAnonKey: SUPABASE_ANON_KEY,
               accessToken: token,
-              voiceName: 'Aoede',
+              voiceName: voicePreset || 'Leda',
             });
             if (tts.ok && tts.audioBase64) {
-              await SpeechRecognitionService.playAudioBase64(tts.audioBase64, tts.mimeType);
+              await SpeechRecognitionService.playAudioBase64(tts.audioBase64, tts.mimeType, {
+                onStart: () => setIsSpeaking(true),
+                onEnd: () => setIsSpeaking(false),
+              });
             }
           })
-          .catch(() => {});
+          .catch(() => {
+            setIsSpeaking(false);
+          });
       }
     },
-    [dispatch, onNavigateTab, triggerBackgroundDriveSync, voiceReplyEnabled]
+    [dispatch, onNavigateTab, triggerBackgroundDriveSync, voiceReplyEnabled, voicePreset]
   );
 
   const runCommand = useCallback(
     async (rawCommand: string) => {
       const command = rawCommand.trim();
-      if (!command || isProcessing) return;
+      if (!command || isProcessing || selectIsEffectiveOffline(store.getState())) return;
 
+      const history = buildRecentHistory();
       setIsListening(false);
       setActiveMicMode(null);
       setInterimText('');
@@ -265,16 +287,18 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
           supabaseUrl: isSupabaseConfigured ? SUPABASE_URL : undefined,
           supabaseAnonKey: isSupabaseConfigured ? SUPABASE_ANON_KEY : undefined,
           accessToken,
+          conversationHistory: history,
         });
 
         applyParsedIntent(intent);
       } catch {
+        setAikoMood('sad');
         setMessages((prev) => [
           ...prev,
           {
             id: `e_${Date.now()}`,
             role: 'assistant',
-            text: 'Maaf, ada kendala saat memproses perintah suaramu. Tahan mikrofon dan coba lagi ya.',
+            text: 'Waduh, aku lagi agak tersendat nih. Coba tahan mikrofon dan ucapkan ulang ya!',
           },
         ]);
       } finally {
@@ -282,12 +306,13 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
         setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 80);
       }
     },
-    [applyParsedIntent, isProcessing]
+    [applyParsedIntent, buildRecentHistory, isProcessing]
   );
 
   const runAudioCommand = useCallback(
     async (audioBase64: string, mimeType: string) => {
-      if (isProcessing) return;
+      if (isProcessing || selectIsEffectiveOffline(store.getState())) return;
+      const history = buildRecentHistory();
       setMicHint(null);
       setIsProcessing(true);
       setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 60);
@@ -306,9 +331,11 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
           supabaseUrl: isSupabaseConfigured ? SUPABASE_URL : undefined,
           supabaseAnonKey: isSupabaseConfigured ? SUPABASE_ANON_KEY : undefined,
           accessToken,
+          conversationHistory: history,
         });
 
         if (!res.ok || !res.intent) {
+          setAikoMood('sad');
           setMicHint(res.error || 'Gagal memproses audio.');
           return;
         }
@@ -320,13 +347,14 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
         ]);
         applyParsedIntent(res.intent);
       } catch {
-        setMicHint('Terjadi kendala saat mengirim audio ke AI.');
+        setAikoMood('sad');
+        setMicHint('Terjadi kendala saat mengirim audio ke Aiko.');
       } finally {
         setIsProcessing(false);
         setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 80);
       }
     },
-    [applyParsedIntent, isProcessing]
+    [applyParsedIntent, buildRecentHistory, isProcessing]
   );
 
   // Consume Push-to-Talk payload recorded directly from the center tab-bar Mic button
@@ -369,10 +397,11 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
         {
           id: `c_${Date.now()}`,
           role: 'assistant',
-          text: summaries.join('\n') || 'Aksi berhasil dijalankan.',
+          text: summaries.join('\n') || 'Beres, sudah aku hapus ya!',
           badges,
         },
       ]);
+      setAikoMood('happy');
       triggerHaptic('success');
     },
     [dispatch, onNavigateTab, triggerBackgroundDriveSync]
@@ -386,16 +415,17 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
       {
         id: `x_${Date.now()}`,
         role: 'assistant',
-        text: 'Oke, penghapusan dibatalkan. Datamu tetap aman.',
+        text: 'Oke sip, batal dihapus ya. Datamu tetap aman!',
       },
     ]);
+    setAikoMood('normal');
   }, []);
 
   const handlePttPressIn = useCallback(async () => {
     if (isProcessing || isEffectiveOffline || pttHoldingRef.current) return;
 
-    // Immediately stop any ongoing AI voice playback when user starts talking
     SpeechRecognitionService.stopSpeaking();
+    setIsSpeaking(false);
     pttHoldingRef.current = true;
     pttPressStartRef.current = Date.now();
     setMicHint(null);
@@ -456,7 +486,7 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
       setIsListening(false);
       setActiveMicMode(null);
       setInterimText('');
-      setMicHint('Tahan tombol mikrofon sambil berbicara, lalu lepas untuk mengirim perintah.');
+      setMicHint('Tahan tombol mikrofon sambil ngomong ke Aiko, lalu lepas buat kirim ya!');
       return;
     }
 
@@ -465,15 +495,29 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
     setActiveMicMode(null);
   }, []);
 
+  const handleSendChat = useCallback(() => {
+    const trimmed = chatText.trim();
+    if (!trimmed || isProcessing || isEffectiveOffline) return;
+    setChatText('');
+    triggerHaptic('light');
+    runCommand(trimmed);
+  }, [chatText, isProcessing, isEffectiveOffline, runCommand]);
+
+  const isChatMode = inputMode === 'chat';
+
   const statusText = isEffectiveOffline
     ? offlineReason === 'no-internet'
-      ? 'Tidak ada internet — gunakan input manual'
-      : 'Mode Offline aktif — gunakan input manual'
+      ? 'Lagi offline — Aiko butuh internet untuk perintah AI'
+      : 'Mode Offline aktif di Pengaturan'
     : isListening
-      ? `Mendengarkan (${recordingSeconds}d) — lepas untuk kirim`
+      ? `Merekam (${recordingSeconds}d)… lepas untuk kirim`
       : isProcessing
-        ? 'Memproses perintah di Gemini 3.8 Flash...'
-        : 'Tahan mikrofon untuk mengatur jadwal, tugas & lainnya';
+        ? 'Aiko sedang memproses perintahmu…'
+        : isSpeaking
+          ? 'Aiko sedang menjawab…'
+          : isChatMode
+            ? 'Ketik perintah jadwal, tugas, ujian, atau sesi fokus'
+            : 'Tahan mikrofon untuk bicara · atau ubah ke mode chat';
 
   return (
     <Modal
@@ -482,86 +526,128 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
       animationType="slide"
       onRequestClose={onClose}
     >
-      <View style={styles.overlay}>
-        <View style={styles.sheet}>
-          {/* Header */}
-          <View style={styles.header}>
+      <KeyboardAvoidingView
+        style={[styles.overlay, { backgroundColor: theme.overlayBg }]}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <View style={[styles.sheet, { backgroundColor: theme.surface }]}>
+          <View style={[styles.handleBar, { backgroundColor: theme.borderStrong }]} />
+
+          {/* Header with Living Water-Droplet Aiko Avatar */}
+          <View style={[styles.header, { borderBottomColor: theme.border }]}>
             <View style={styles.headerLeft}>
-              <Animated.View
-                style={[
-                  styles.mascotWrap,
-                  isListening && styles.mascotWrapListening,
-                  { transform: [{ scale: pulseAnim }] },
-                ]}
-              >
-                <Image
-                  source={require('../../../../assets/semangat.png')}
-                  style={styles.mascotImg}
-                  resizeMode="contain"
+              <View style={[styles.aikoStageMini, { backgroundColor: theme.accentSoft }]}>
+                <AikoLiveAvatar
+                  size={52}
+                  onDark={theme.dark}
+                  mood={isEffectiveOffline ? 'sleep' : aikoMood}
+                  isListening={isListening}
+                  isThinking={isProcessing || (isChatMode && chatText.trim().length > 0)}
+                  isSpeaking={isSpeaking}
+                  onPress={() => setAikoMood((prev) => (prev === 'happy' ? 'sparkle' : 'happy'))}
                 />
-              </Animated.View>
+              </View>
               <View style={{ flex: 1 }}>
                 <View style={styles.titleRow}>
-                  <Text style={styles.title}>Asisten AI</Text>
-                  <View style={styles.aiTag}>
-                    <Sparkles size={10} color="#2563EB" />
-                    <Text style={styles.aiTagText}>Push-to-Talk</Text>
-                  </View>
+                  <Text style={[styles.title, { color: theme.text }]}>
+                    {isChatMode ? 'Chat dengan Aiko' : 'Aiko Suara'}
+                  </Text>
                 </View>
-                <Text style={styles.subtitle} numberOfLines={1}>
+                <Text style={[styles.subtitle, { color: theme.textMuted }]} numberOfLines={2}>
                   {statusText}
                 </Text>
               </View>
             </View>
 
             <View style={styles.headerActions}>
+              {!isEffectiveOffline && onSwitchInputMode ? (
+                <TouchableOpacity
+                  style={[styles.modeSwitchBtn, { backgroundColor: theme.surfaceAlt }]}
+                  onPress={() => {
+                    triggerHaptic('selection');
+                    onSwitchInputMode(isChatMode ? 'voice' : 'chat');
+                  }}
+                  accessibilityLabel={isChatMode ? 'Kembali ke mode suara' : 'Beralih ke mode chat'}
+                >
+                  {isChatMode ? (
+                    <Mic size={13} color={theme.textSub} />
+                  ) : (
+                    <MessageCircle size={13} color={theme.textSub} />
+                  )}
+                  <Text style={[styles.modeSwitchText, { color: theme.textSub }]}>
+                    {isChatMode ? 'Ke Mic' : 'Ke Chat'}
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
+
               {!isEffectiveOffline && (
                 <TouchableOpacity
-                  style={styles.iconBtn}
+                  style={[styles.iconBtn, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }]}
                   onPress={() => {
                     setVoiceReplyEnabled((prev) => !prev);
                     SpeechRecognitionService.stopSpeaking();
+                    setIsSpeaking(false);
                   }}
-                  accessibilityLabel="Aktifkan atau matikan suara balasan AI"
+                  accessibilityLabel="Aktifkan atau matikan suara balasan Aiko"
                 >
                   {voiceReplyEnabled ? (
-                    <Volume2 size={17} color="#475569" />
+                    <Volume2 size={16} color={theme.textSub} />
                   ) : (
-                    <VolumeX size={17} color="#94A3B8" />
+                    <VolumeX size={16} color={theme.textMuted} />
                   )}
                 </TouchableOpacity>
               )}
 
               <TouchableOpacity
-                style={styles.iconBtn}
+                style={[styles.iconBtn, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }]}
                 onPress={onClose}
-                accessibilityLabel="Tutup asisten suara"
+                accessibilityLabel="Tutup Aiko"
               >
-                <X size={18} color="#475569" />
+                <X size={17} color={theme.textSub} />
               </TouchableOpacity>
             </View>
           </View>
 
-          {/* Messages & Voice Command Inspiration */}
+          {/* Messages & Quick Examples */}
           <ScrollView
             ref={scrollRef}
             style={styles.feed}
             contentContainerStyle={styles.feedContent}
             showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
           >
             {messages.length === 0 ? (
-              <View style={styles.welcomeBox}>
-                <Text style={styles.welcomeTitle}>Tahan mikrofon & ucapkan perintahmu</Text>
-                <Text style={styles.welcomeDesc}>
-                  Semua jadwal, tugas, ujian, catatan, hingga timer fokus diatur langsung lewat suara. Contoh yang bisa kamu ucapkan:
+              <View style={[styles.welcomeBox, { backgroundColor: theme.canvas, borderColor: theme.border }]}>
+                <Text style={[styles.welcomeTitle, { color: theme.text }]}>
+                  Hai! Mau atur jadwal atau tugas apa hari ini?
+                </Text>
+                <Text style={[styles.welcomeDesc, { color: theme.textSub }]}>
+                  {isChatMode
+                    ? 'Ketik perintah langsung di bawah, atau ketuk contoh cepat berikut:'
+                    : 'Tahan tombol mikrofon di bawah dan ucapkan santai saja, misalnya:'}
                 </Text>
 
                 <View style={styles.chipsWrap}>
                   {VOICE_EXAMPLES.map((example) => (
-                    <View key={example} style={styles.exampleRow}>
-                      <Mic size={13} color="#2563EB" style={{ marginRight: 8 }} />
-                      <Text style={styles.exampleText}>{example}</Text>
-                    </View>
+                    <TouchableOpacity
+                      key={example}
+                      style={[styles.exampleRow, { backgroundColor: theme.surface, borderColor: theme.border }]}
+                      disabled={!isChatMode || isEffectiveOffline || isProcessing}
+                      onPress={() => {
+                        if (isChatMode && !isEffectiveOffline) {
+                          triggerHaptic('light');
+                          runCommand(example);
+                        }
+                      }}
+                      activeOpacity={isChatMode ? 0.75 : 1}
+                    >
+                      {isChatMode ? (
+                        <MessageCircle size={13} color={theme.accent} style={{ marginRight: 8 }} />
+                      ) : (
+                        <Mic size={13} color={theme.accent} style={{ marginRight: 8 }} />
+                      )}
+                      <Text style={[styles.exampleText, { color: theme.text }]}>{example}</Text>
+                    </TouchableOpacity>
                   ))}
                 </View>
               </View>
@@ -571,15 +657,17 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
                   key={msg.id}
                   style={[
                     styles.bubble,
-                    msg.role === 'user' ? styles.userBubble : styles.aiBubble,
+                    msg.role === 'user'
+                      ? styles.userBubble
+                      : [styles.aiBubble, { backgroundColor: theme.canvas, borderColor: theme.border }],
                   ]}
                 >
                   {msg.badges && msg.badges.length > 0 && (
                     <View style={styles.badgesRow}>
                       {msg.badges.map((b, i) => (
-                        <View key={i} style={styles.actionBadge}>
-                          <CheckCircle2 size={11} color="#15803D" />
-                          <Text style={styles.actionBadgeText}>{b}</Text>
+                        <View key={i} style={[styles.actionBadge, { backgroundColor: theme.doneBg }]}>
+                          <CheckCircle2 size={11} color={theme.doneText} />
+                          <Text style={[styles.actionBadgeText, { color: theme.doneText }]}>{b}</Text>
                         </View>
                       ))}
                     </View>
@@ -588,28 +676,42 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
                   <Text
                     style={[
                       styles.bubbleText,
-                      msg.role === 'user' ? styles.userBubbleText : styles.aiBubbleText,
+                      msg.role === 'user'
+                        ? styles.userBubbleText
+                        : [styles.aiBubbleText, { color: theme.text }],
                     ]}
                   >
                     {msg.text}
                   </Text>
 
                   {msg.role === 'assistant' && msg.engineLabel ? (
-                    <Text style={styles.engineLabelText}>{msg.engineLabel}</Text>
+                    <Text style={[styles.engineLabelText, { color: theme.textMuted }]}>
+                      {msg.engineLabel}
+                    </Text>
                   ) : null}
 
                   {msg.pendingConfirmation && !msg.confirmationResolved && (
-                    <View style={styles.confirmBox}>
+                    <View
+                      style={[
+                        styles.confirmBox,
+                        { backgroundColor: theme.dangerBg, borderColor: theme.dangerBorder },
+                      ]}
+                    >
                       <View style={styles.confirmHeader}>
-                        <AlertTriangle size={14} color="#DC2626" />
-                        <Text style={styles.confirmTitle}>Konfirmasi Aksi Penghapusan</Text>
+                        <AlertTriangle size={14} color={theme.dangerText} />
+                        <Text style={[styles.confirmTitle, { color: theme.dangerText }]}>
+                          Konfirmasi Penghapusan
+                        </Text>
                       </View>
                       <View style={styles.confirmButtons}>
                         <TouchableOpacity
-                          style={styles.confirmCancelBtn}
+                          style={[
+                            styles.confirmCancelBtn,
+                            { backgroundColor: theme.surface, borderColor: theme.borderStrong },
+                          ]}
                           onPress={() => handleCancelHighRisk(msg.id)}
                         >
-                          <Text style={styles.confirmCancelText}>Batal</Text>
+                          <Text style={[styles.confirmCancelText, { color: theme.textSub }]}>Batal</Text>
                         </TouchableOpacity>
                         <TouchableOpacity
                           style={styles.confirmDangerBtn}
@@ -627,58 +729,136 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
 
           {/* Active Processing Pill */}
           {isProcessing ? (
-            <View style={styles.processingBanner}>
-              <ActivityIndicator size="small" color="#2563EB" />
-              <Text style={styles.processingBannerText}>
-                Memproses perintah di Gemini 3.8 Flash...
+            <View
+              style={[
+                styles.processingBanner,
+                { backgroundColor: theme.accentSoft, borderColor: theme.borderActive },
+              ]}
+            >
+              <ActivityIndicator size="small" color={theme.accent} />
+              <Text style={[styles.processingBannerText, { color: theme.accentSoftText }]}>
+                Aiko lagi memproses perintahmu…
               </Text>
             </View>
           ) : null}
 
           {/* Active Holding Recording Pill */}
           {isListening ? (
-            <View style={styles.recordingBanner}>
+            <View
+              style={[
+                styles.recordingBanner,
+                { backgroundColor: theme.accentSoft, borderColor: theme.borderActive },
+              ]}
+            >
               <View style={styles.recordingDot} />
-              <Text style={styles.recordingText} numberOfLines={2}>
+              <Text style={[styles.recordingText, { color: theme.text }]} numberOfLines={2}>
                 {activeMicMode === 'web-speech' && interimText
                   ? `"${interimText}"`
-                  : `Mendengarkan (${recordingSeconds}d)... Lepas tombol untuk mengirim`}
+                  : `Merekam (${recordingSeconds}d)… lepas untuk kirim`}
               </Text>
             </View>
           ) : null}
 
           {/* Mic Hint Banner */}
           {micHint ? (
-            <View style={styles.hintBanner}>
-              <Text style={styles.hintText}>{micHint}</Text>
+            <View
+              style={[
+                styles.hintBanner,
+                { backgroundColor: theme.warnBg, borderColor: theme.border },
+              ]}
+            >
+              <Text style={[styles.hintText, { color: theme.warnText }]}>{micHint}</Text>
             </View>
           ) : null}
 
-          {/* Bottom Dock: Push-to-Talk (Online) OR Switch to Manual Input (Offline) */}
+          {/* Bottom Dock: Offline / Chat Text Input / Push-to-Talk Voice */}
           {isEffectiveOffline ? (
-            <View style={styles.offlineDock}>
-              <View style={styles.offlineNoticeRow}>
-                <WifiOff size={16} color="#B45309" />
-                <Text style={styles.offlineNoticeText}>
+            <View style={[styles.offlineDock, { borderTopColor: theme.border }]}>
+              <View
+                style={[
+                  styles.offlineNoticeRow,
+                  { backgroundColor: theme.surfaceAlt, borderColor: theme.border },
+                ]}
+              >
+                <WifiOff size={16} color={theme.textMuted} />
+                <Text style={[styles.offlineNoticeText, { color: theme.textSub }]}>
                   {offlineReason === 'no-internet'
-                    ? 'Tidak ada koneksi internet. Gunakan Input Manual sementara offline.'
-                    : 'Mode Offline aktif di Pengaturan. Gunakan Input Manual.'}
+                    ? 'Tidak ada koneksi internet. Perintah AI dinonaktifkan sementara — kelola manual tetap bisa di Beranda & Jadwal.'
+                    : 'Mode Offline aktif di Profil › Pengaturan. Matikan untuk mengobrol atau mengetik ke Aiko lagi.'}
                 </Text>
               </View>
-              <TouchableOpacity
-                style={styles.openManualBtn}
-                onPress={() => {
-                  onClose();
-                  onOpenManualAdd();
-                }}
-                activeOpacity={0.85}
+              <View style={[styles.pttButton, styles.pttButtonOffline]}>
+                <MicOff size={19} color="#FFFFFF" />
+                <Text style={styles.pttButtonText}>Perintah AI Nonaktif (Offline)</Text>
+              </View>
+            </View>
+          ) : isChatMode ? (
+            <View style={[styles.chatDock, { borderTopColor: theme.border }]}>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.quickPromptsRow}
+                keyboardShouldPersistTaps="handled"
               >
-                <Plus size={18} color="#FFFFFF" strokeWidth={2.5} />
-                <Text style={styles.openManualBtnText}>Buka Input Manual</Text>
-              </TouchableOpacity>
+                {CHAT_QUICK_PROMPTS.map((prompt) => (
+                  <TouchableOpacity
+                    key={prompt}
+                    style={[styles.quickPromptChip, { backgroundColor: theme.accentSoft }]}
+                    onPress={() => {
+                      if (!isProcessing) {
+                        triggerHaptic('light');
+                        runCommand(prompt);
+                      }
+                    }}
+                    disabled={isProcessing}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={[styles.quickPromptText, { color: theme.accentSoftText }]}>
+                      {prompt}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+
+              <View style={styles.chatInputRow}>
+                <TextInput
+                  style={[
+                    styles.chatInput,
+                    {
+                      backgroundColor: theme.inputBg,
+                      borderColor: theme.borderStrong,
+                      color: theme.text,
+                    },
+                  ]}
+                  value={chatText}
+                  onChangeText={setChatText}
+                  placeholder="Ketik perintah untuk Aiko…"
+                  placeholderTextColor={theme.textMuted}
+                  returnKeyType="send"
+                  onSubmitEditing={handleSendChat}
+                  editable={!isProcessing}
+                />
+                <TouchableOpacity
+                  style={[
+                    styles.chatSendBtn,
+                    (!chatText.trim() || isProcessing) && { opacity: 0.45 },
+                  ]}
+                  onPress={handleSendChat}
+                  disabled={!chatText.trim() || isProcessing}
+                  activeOpacity={0.85}
+                  accessibilityRole="button"
+                  accessibilityLabel="Kirim perintah teks ke Aiko"
+                >
+                  {isProcessing ? (
+                    <ActivityIndicator size="small" color="#FFFFFF" />
+                  ) : (
+                    <Send size={17} color="#FFFFFF" />
+                  )}
+                </TouchableOpacity>
+              </View>
             </View>
           ) : (
-            <View style={styles.pttDock}>
+            <View style={[styles.pttDock, { borderTopColor: theme.border }]}>
               <Pressable
                 style={({ pressed }) => [
                   styles.pttButton,
@@ -691,25 +871,25 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
                 onPressOut={handlePttPressOut}
                 disabled={isProcessing}
                 accessibilityRole="button"
-                accessibilityLabel="Tahan untuk bicara ke Asisten AI"
+                accessibilityLabel="Tahan untuk bicara ke Aiko"
               >
                 {isProcessing ? (
                   <ActivityIndicator size="small" color="#FFFFFF" />
                 ) : (
-                  <Mic size={22} color="#FFFFFF" strokeWidth={2.4} />
+                  <Mic size={21} color="#FFFFFF" strokeWidth={2.2} />
                 )}
                 <Text style={styles.pttButtonText}>
                   {isProcessing
-                    ? 'Memproses...'
+                    ? 'Aiko Memproses…'
                     : isListening
                       ? `Lepas untuk Kirim (${recordingSeconds}d)`
-                      : 'Tahan untuk Bicara'}
+                      : 'Tahan untuk Bicara ke Aiko'}
                 </Text>
               </Pressable>
             </View>
           )}
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 };
@@ -721,25 +901,32 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   sheet: {
-    backgroundColor: '#F3F6FA',
-    borderTopLeftRadius: 28,
-    borderTopRightRadius: 28,
-    maxHeight: '85%',
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    maxHeight: '86%',
     minHeight: '56%',
-    paddingTop: 16,
-    paddingBottom: Platform.OS === 'ios' ? 28 : 18,
-    shadowColor: '#0F1B33',
+    paddingTop: 10,
+    paddingBottom: Platform.OS === 'ios' ? 28 : 16,
+    shadowColor: '#0E1B33',
     shadowOffset: { width: 0, height: -6 },
     shadowOpacity: 0.14,
     shadowRadius: 16,
     elevation: 16,
+  },
+  handleBar: {
+    width: 38,
+    height: 4,
+    borderRadius: 2,
+    alignSelf: 'center',
+    marginBottom: 10,
   },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 18,
-    paddingBottom: 14,
+    paddingBottom: 12,
     borderBottomWidth: 1,
     borderBottomColor: '#E2E8F0',
   },
@@ -750,23 +937,25 @@ const styles = StyleSheet.create({
     gap: 10,
     marginRight: 8,
   },
-  mascotWrap: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: '#EFF6FF',
-    borderWidth: 1.5,
-    borderColor: '#BFDBFE',
+  aikoStageMini: {
+    width: 52,
+    height: 52,
+    borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
+    overflow: 'hidden',
   },
-  mascotWrapListening: {
-    backgroundColor: '#FEE2E2',
-    borderColor: '#DC2626',
+  modeSwitchBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 7,
+    borderRadius: 10,
   },
-  mascotImg: {
-    width: 32,
-    height: 32,
+  modeSwitchText: {
+    fontSize: 11.5,
+    fontWeight: '600',
   },
   titleRow: {
     flexDirection: 'row',
@@ -774,7 +963,7 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   title: {
-    fontSize: 16,
+    fontSize: 17,
     fontWeight: '800',
     color: '#0F1B33',
   },
@@ -795,7 +984,8 @@ const styles = StyleSheet.create({
   subtitle: {
     fontSize: 12,
     color: '#64748B',
-    marginTop: 1,
+    marginTop: 2,
+    lineHeight: 16,
   },
   headerActions: {
     flexDirection: 'row',
@@ -997,13 +1187,13 @@ const styles = StyleSheet.create({
     width: 8,
     height: 8,
     borderRadius: 4,
-    backgroundColor: '#DC2626',
+    backgroundColor: '#0EA5E9',
   },
   recordingText: {
     flex: 1,
     fontSize: 12,
-    color: '#B91C1C',
-    fontWeight: '700',
+    color: '#0E1B33',
+    fontWeight: '600',
   },
   hintBanner: {
     marginHorizontal: 16,
@@ -1021,6 +1211,47 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     lineHeight: 16,
   },
+  chatDock: {
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    gap: 10,
+  },
+  quickPromptsRow: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingRight: 8,
+  },
+  quickPromptChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
+  quickPromptText: {
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
+  chatInputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  chatInput: {
+    flex: 1,
+    height: 44,
+    borderRadius: 14,
+    borderWidth: 1,
+    paddingHorizontal: 14,
+    fontSize: 13.5,
+  },
+  chatSendBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    backgroundColor: '#2474EB',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   pttDock: {
     paddingHorizontal: 16,
     paddingTop: 12,
@@ -1028,22 +1259,22 @@ const styles = StyleSheet.create({
     borderTopColor: '#E2E8F0',
   },
   pttButton: {
-    height: 54,
-    borderRadius: 27,
-    backgroundColor: '#2563EB',
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: '#2474EB',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 10,
-    shadowColor: '#2563EB',
+    shadowColor: '#2474EB',
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
+    shadowOpacity: 0.24,
     shadowRadius: 8,
     elevation: 5,
   },
   pttButtonListening: {
-    backgroundColor: '#DC2626',
-    shadowColor: '#DC2626',
+    backgroundColor: '#0EA5E9',
+    shadowColor: '#0EA5E9',
     transform: [{ scale: 1.02 }],
   },
   pttButtonPressed: {
@@ -1054,8 +1285,12 @@ const styles = StyleSheet.create({
     backgroundColor: '#94A3B8',
     shadowOpacity: 0.1,
   },
+  pttButtonOffline: {
+    backgroundColor: '#94A3B8',
+    shadowOpacity: 0.05,
+  },
   pttButtonText: {
-    fontSize: 15,
+    fontSize: 14.5,
     fontWeight: '800',
     color: '#FFFFFF',
   },
@@ -1070,31 +1305,18 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    backgroundColor: '#FFFBEB',
+    backgroundColor: '#F1F5F9',
     borderWidth: 1,
-    borderColor: '#FDE68A',
+    borderColor: '#CBD5E1',
     borderRadius: 12,
     paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingVertical: 9,
   },
   offlineNoticeText: {
     flex: 1,
     fontSize: 12,
     fontWeight: '600',
-    color: '#92400E',
-  },
-  openManualBtn: {
-    height: 50,
-    borderRadius: 16,
-    backgroundColor: '#D97706',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-  },
-  openManualBtnText: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: '#FFFFFF',
+    color: '#475569',
+    lineHeight: 17,
   },
 });
