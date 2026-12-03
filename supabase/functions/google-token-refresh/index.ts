@@ -3,24 +3,24 @@
 // so secrets are NEVER shipped in the mobile client bundle.
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-
-const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-};
+import {
+  handleCorsPreflight,
+  makeJsonResponse,
+  parseRequestJson,
+} from '../_shared/security.ts';
 
 serve(async (req: Request) => {
-  if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: corsHeaders });
+  const preflight = handleCorsPreflight(req);
+  if (preflight) return preflight;
+
+  if (req.method !== 'POST') {
+    return makeJsonResponse(req, { error: 'Method Not Allowed' }, 405);
   }
 
   try {
     const authHeader = req.headers.get('Authorization');
-    if (!authHeader) {
-      return new Response(JSON.stringify({ error: 'Unauthorized' }), {
-        status: 401,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
+    if (!authHeader || !authHeader.startsWith('Bearer ') || authHeader.trim().length <= 7) {
+      return makeJsonResponse(req, { error: 'Unauthorized' }, 401);
     }
 
     const supabaseUrl = Deno.env.get('SUPABASE_URL') || '';
@@ -38,25 +38,17 @@ serve(async (req: Request) => {
     } = await supabase.auth.getUser();
 
     if (userError || !user) {
-      return new Response(JSON.stringify({ error: 'Unauthorized: Invalid session' }), {
-        status: 401,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
+      return makeJsonResponse(req, { error: 'Unauthorized: Invalid session' }, 401);
     }
 
-    const { refreshToken } = await req.json();
-    if (!refreshToken || typeof refreshToken !== 'string') {
-      return new Response(JSON.stringify({ error: 'Missing refreshToken' }), {
-        status: 400,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
+    const body = await parseRequestJson(req);
+    const refreshToken = typeof body?.refreshToken === 'string' ? body.refreshToken.trim() : '';
+    if (!refreshToken || refreshToken.length > 2048) {
+      return makeJsonResponse(req, { error: 'Missing or invalid refreshToken' }, 400);
     }
 
     if (!googleClientId || !googleClientSecret) {
-      return new Response(
-        JSON.stringify({ error: 'Server missing GOOGLE_CLIENT_ID or GOOGLE_CLIENT_SECRET' }),
-        { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-      );
+      return makeJsonResponse(req, { error: 'OAuth refresh service is not configured' }, 503);
     }
 
     const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
@@ -68,18 +60,30 @@ serve(async (req: Request) => {
         client_id: googleClientId,
         client_secret: googleClientSecret,
       }).toString(),
+      signal: AbortSignal.timeout(10000),
     });
 
-    const tokenData = await tokenRes.json();
-    return new Response(JSON.stringify(tokenData), {
-      status: tokenRes.status,
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    });
-  } catch (err: any) {
-    return new Response(JSON.stringify({ error: err?.message || 'Internal Server Error' }), {
-      status: 500,
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    });
+    const tokenData = await tokenRes.json().catch(() => ({ error: 'Invalid OAuth response' }));
+    if (!tokenRes.ok) {
+      return makeJsonResponse(
+        req,
+        { error: 'Failed to refresh Google OAuth token' },
+        tokenRes.status >= 400 && tokenRes.status < 500 ? 401 : 502
+      );
+    }
+
+    return makeJsonResponse(
+      req,
+      {
+        access_token: tokenData.access_token,
+        expires_in: tokenData.expires_in,
+        scope: tokenData.scope,
+        token_type: tokenData.token_type,
+      },
+      200
+    );
+  } catch (err) {
+    console.error('[google-token-refresh] Unexpected error:', err);
+    return makeJsonResponse(req, { error: 'Internal Server Error' }, 500);
   }
 });
-

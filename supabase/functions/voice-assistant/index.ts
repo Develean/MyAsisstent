@@ -2,20 +2,21 @@
 // 1. Interprets natural Indonesian student voice (multimodal audio) or text commands
 //    into structured app tool calls using Gemini 3.8 Flash (with automatic fallback chain).
 // 2. Generates natural human-like Indonesian voice replies via Gemini 3.8 Flash-Lite TTS
-//    wrapped into standard playable audio/wav (replacing robotic browser eSpeak TTS).
+//    wrapped into standard playable audio/wav.
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import {
+  handleCorsPreflight,
+  makeJsonResponse,
+  parseRequestJson,
+  safeParseJsonObject,
+  validateVoiceAssistantOutput,
+} from '../_shared/security.ts';
 
-const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-};
-
-const jsonResponse = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-  });
+const ALLOWED_VOICES = new Set(['Leda', 'Aoede', 'Puck']);
+const VOICE_HOURLY_LIMIT = 40;
+const VOICE_DAILY_LIMIT = 200;
+const MAX_AUDIO_BASE64_LEN = 8_000_000;
 
 /**
  * Wraps raw signed 16-bit little-endian PCM base64 (Gemini TTS audio/L16)
@@ -41,8 +42,8 @@ function wrapPcm16Base64AsWav(pcmBase64: string, sampleRate = 24000, numChannels
   view.setUint32(4, 36 + pcmLen, true);
   writeStr(8, 'WAVE');
   writeStr(12, 'fmt ');
-  view.setUint32(16, 16, true); // PCM fmt chunk size
-  view.setUint16(20, 1, true); // PCM format tag
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
   view.setUint16(22, numChannels, true);
   view.setUint32(24, sampleRate, true);
   view.setUint32(28, byteRate, true);
@@ -69,7 +70,6 @@ function sanitizeTranscript(rawTranscript: unknown, fallback: string): string {
   if (!cleaned) return fallback;
 
   const lower = cleaned.toLowerCase();
-  // Guard against any lightweight model accidentally echoing system prompt or context JSON
   if (
     lower.includes('todaydate') ||
     lower.includes('activetaskscount') ||
@@ -85,25 +85,25 @@ function sanitizeTranscript(rawTranscript: unknown, fallback: string): string {
 }
 
 async function handleTtsRequest(
-  text: string,
-  voiceName: string,
+  req: Request,
+  text: unknown,
+  voiceName: unknown,
   geminiApiKey: string
 ): Promise<Response> {
-  const cleanText = String(text || '').trim().slice(0, 420);
+  const cleanText = typeof text === 'string' ? text.trim().slice(0, 420) : '';
   if (!cleanText) {
-    return jsonResponse({ error: 'Missing text for TTS' }, 400);
+    return makeJsonResponse(req, { error: 'Missing text for TTS' }, 400);
   }
 
   const ttsModels = ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'];
-  // Leda = official Google Youthful voice (much brighter & cuter for Aiko mascot than adult Aoede)
-  const selectedVoice = voiceName || 'Leda';
+  const requestedVoice = typeof voiceName === 'string' ? voiceName.trim() : 'Leda';
+  const selectedVoice = ALLOWED_VOICES.has(requestedVoice) ? requestedVoice : 'Leda';
   const mascotStyle =
     'Cute, youthful, bubbly, cheerful cartoon mascot sidekick voice with playful energy, smiling bright tone, friendly casual Indonesian delivery';
 
   for (const ttsModel of ttsModels) {
-    const ttsUrl = `https://generativelanguage.googleapis.com/v1beta/models/${ttsModel}:generateContent?key=${geminiApiKey}`;
+    const ttsUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(ttsModel)}:generateContent`;
 
-    // Try with Gemini 3.8 TTS native speechMetadata.style first; fall back cleanly to plain payload if 400
     const payloads = [
       {
         contents: [
@@ -143,16 +143,18 @@ async function handleTtsRequest(
       try {
         const res = await fetch(ttsUrl, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': geminiApiKey,
+          },
           body: JSON.stringify(payload),
           signal: AbortSignal.timeout(12000),
         });
 
         if (!res.ok) {
-          // If 400 on speechMetadata payload, try plain payload immediately
           if (res.status === 400) continue;
           if ([404, 429, 500, 502, 503, 504].includes(res.status)) break;
-          return jsonResponse({ error: `TTS HTTP ${res.status}`, model: ttsModel }, 502);
+          return makeJsonResponse(req, { error: `TTS HTTP ${res.status}`, model: ttsModel }, 502);
         }
 
         const data = await res.json();
@@ -167,10 +169,9 @@ async function handleTtsRequest(
         if (lowerMime.includes('l16') || lowerMime.includes('pcm')) {
           const rateMatch = rawMime.match(/rate=(\d+)/i);
           const baseRate = rateMatch ? parseInt(rateMatch[1], 10) : 24000;
-          // Subtle +8% bright mascot lift (~1.3 semitones) for an unmistakable cute mascot timbre without chipmunk distortion
           const mascotSampleRate = Math.round(baseRate * 1.08);
           const wavBase64 = wrapPcm16Base64AsWav(inlineData.data, mascotSampleRate, 1);
-          return jsonResponse({
+          return makeJsonResponse(req, {
             audioBase64: wavBase64,
             mimeType: 'audio/wav',
             model: ttsModel,
@@ -178,7 +179,7 @@ async function handleTtsRequest(
           });
         }
 
-        return jsonResponse({
+        return makeJsonResponse(req, {
           audioBase64: inlineData.data,
           mimeType: rawMime.split(';')[0],
           model: ttsModel,
@@ -190,18 +191,21 @@ async function handleTtsRequest(
     }
   }
 
-  return jsonResponse({ code: 'TTS_UNAVAILABLE', error: 'Layanan suara Aiko sedang sibuk.' }, 503);
+  return makeJsonResponse(req, { code: 'TTS_UNAVAILABLE', error: 'Layanan suara Aiko sedang sibuk.' }, 503);
 }
 
 serve(async (req: Request) => {
-  if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: corsHeaders });
+  const preflight = handleCorsPreflight(req);
+  if (preflight) return preflight;
+
+  if (req.method !== 'POST') {
+    return makeJsonResponse(req, { error: 'Method Not Allowed' }, 405);
   }
 
   try {
     const authHeader = req.headers.get('Authorization');
-    if (!authHeader) {
-      return jsonResponse({ error: 'Unauthorized' }, 401);
+    if (!authHeader || !authHeader.startsWith('Bearer ') || authHeader.trim().length <= 7) {
+      return makeJsonResponse(req, { error: 'Unauthorized' }, 401);
     }
 
     const supabaseUrl = Deno.env.get('SUPABASE_URL') || '';
@@ -219,11 +223,12 @@ serve(async (req: Request) => {
     } = await supabase.auth.getUser();
 
     if (userError || !user) {
-      return jsonResponse({ error: 'Unauthorized' }, 401);
+      return makeJsonResponse(req, { error: 'Unauthorized' }, 401);
     }
 
     if (!geminiApiKey) {
-      return jsonResponse(
+      return makeJsonResponse(
+        req,
         {
           code: 'MISSING_GEMINI_KEY',
           error: 'GEMINI_API_KEY not configured',
@@ -232,21 +237,55 @@ serve(async (req: Request) => {
       );
     }
 
-    const body = await req.json();
-
-    // Branch 1: Natural Indonesian Neural Text-to-Speech (Aiko Youthful Mascot Voice via Leda)
-    if (body?.action === 'tts') {
-      return await handleTtsRequest(body.text, body.voiceName || 'Leda', geminiApiKey);
+    const body = await parseRequestJson(req);
+    if (!body) {
+      return makeJsonResponse(req, { error: 'Invalid JSON request body' }, 400);
     }
 
-    // Branch 2: Voice / Text Command Understanding (Aiko Persona + Multi-Turn Memory + Edit Tools)
-    const { transcript, audioBase64, audioMimeType, contextSnapshot, conversationHistory } = body;
+    // Enforce atomic hourly & daily rate limits for voice/chat/TTS requests
+    const { data: limitRows, error: limitErr } = await supabase.rpc('consume_ai_rate_limit', {
+      p_user_id: user.id,
+      p_hourly_limit: VOICE_HOURLY_LIMIT,
+      p_daily_limit: VOICE_DAILY_LIMIT,
+    });
+    if (!limitErr) {
+      const limitResult = Array.isArray(limitRows) ? limitRows[0] : limitRows;
+      if (limitResult && limitResult.allowed === false) {
+        return makeJsonResponse(
+          req,
+          {
+            code: 'GEMINI_RATE_LIMIT',
+            limitScope: limitResult.limit_reason,
+            error:
+              limitResult.limit_reason === 'daily'
+                ? 'Kuota harian Aiko sudah tercapai. Coba lagi besok ya!'
+                : 'Batas permintaan Aiko per jam tercapai. Tunggu sebentar lalu coba lagi ya!',
+          },
+          429
+        );
+      }
+    }
+
+    // Branch 1: Natural Indonesian Neural Text-to-Speech
+    if (body.action === 'tts') {
+      return await handleTtsRequest(req, body.text, body.voiceName || 'Leda', geminiApiKey);
+    }
+
+    // Branch 2: Voice / Text Command Understanding
+    const transcript = typeof body.transcript === 'string' ? body.transcript.trim().slice(0, 1500) : '';
+    const audioBase64 = typeof body.audioBase64 === 'string' ? body.audioBase64.trim() : '';
+    const audioMimeType = typeof body.audioMimeType === 'string' ? body.audioMimeType : 'audio/webm';
+    const contextSnapshot = body.contextSnapshot;
+    const conversationHistory = body.conversationHistory;
 
     if (!transcript && !audioBase64) {
-      return jsonResponse({ error: 'Missing transcript or audioBase64' }, 400);
+      return makeJsonResponse(req, { error: 'Missing transcript or audioBase64' }, 400);
+    }
+    if (audioBase64.length > MAX_AUDIO_BASE64_LEN) {
+      return makeJsonResponse(req, { error: 'Audio payload exceeds maximum allowed size' }, 413);
     }
 
-    const contextSummary = JSON.stringify(contextSnapshot || {});
+    const contextSummary = JSON.stringify(contextSnapshot || {}).slice(0, 6000);
 
     const systemPrompt = `Kamu adalah Aiko, maskot dan asisten belajar AI Indonesia yang ceria, santai, akrab seperti teman sekelas, dan selalu siap membantu mengatur semua aktivitas belajar pengguna.
 Konteks aplikasi saat ini (HANYA untuk referensi internal, JANGAN pernah disalin ke field transcript):
@@ -315,7 +354,7 @@ Panduan args:
       });
     } else {
       currentParts.push({
-        text: String(transcript),
+        text: transcript,
       });
     }
     contents.push({ role: 'user', parts: currentParts });
@@ -325,7 +364,6 @@ Panduan args:
     );
 
     let lastStatus = 502;
-    let lastErrorSummary = 'Semua model Gemini sedang sibuk sementara.';
 
     for (const modelId of candidateModels) {
       const generationConfig: Record<string, unknown> = {
@@ -337,12 +375,15 @@ Panduan args:
         generationConfig.thinkingConfig = { thinkingLevel: 'low' };
       }
 
-      const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:generateContent?key=${geminiApiKey}`;
+      const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent`;
       let geminiRes: Response;
       try {
         geminiRes = await fetch(geminiUrl, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': geminiApiKey,
+          },
           body: JSON.stringify({
             system_instruction: { parts: [{ text: systemPrompt }] },
             contents,
@@ -350,24 +391,21 @@ Panduan args:
           }),
           signal: AbortSignal.timeout(14000),
         });
-      } catch (fetchErr: any) {
+      } catch {
         lastStatus = 504;
-        lastErrorSummary = fetchErr?.message || `Timeout on ${modelId}`;
         continue;
       }
 
       if (!geminiRes.ok) {
         lastStatus = geminiRes.status;
-        const errBody = await geminiRes.text().catch(() => '');
-        lastErrorSummary = `Gemini ${modelId} HTTP ${geminiRes.status}: ${errBody.slice(0, 180)}`;
         if ([404, 429, 500, 502, 503, 504].includes(geminiRes.status)) {
           continue;
         }
-        return jsonResponse(
+        return makeJsonResponse(
+          req,
           {
             code: 'GEMINI_ERROR',
             error: `Gemini HTTP ${geminiRes.status}`,
-            detail: errBody.slice(0, 240),
             model: modelId,
           },
           502
@@ -379,37 +417,38 @@ Panduan args:
       const answerPart =
         responseParts.find((p: any) => !p?.thought && typeof p?.text === 'string') ||
         responseParts[0];
-      const rawText = String(answerPart?.text || '{}')
-        .trim()
-        .replace(/^```(?:json)?\s*/i, '')
-        .replace(/\s*```$/i, '');
-      const parsed = JSON.parse(rawText);
+
+      const rawObj = safeParseJsonObject(String(answerPart?.text || ''));
+      const validated = validateVoiceAssistantOutput(rawObj);
+      if (!validated) {
+        continue;
+      }
 
       const safeTranscript = sanitizeTranscript(
-        parsed?.transcript,
-        audioBase64 ? '(Perintah Suara)' : String(transcript || '')
+        validated.transcript,
+        audioBase64 ? '(Perintah Suara)' : transcript
       );
 
-      return jsonResponse({
-        ...parsed,
+      return makeJsonResponse(req, {
+        ...validated,
         transcript: safeTranscript,
         model: modelId,
       });
     }
 
-    return jsonResponse(
+    return makeJsonResponse(
+      req,
       {
         code: lastStatus === 429 ? 'GEMINI_RATE_LIMIT' : 'GEMINI_OVERLOADED',
         error:
           lastStatus === 429
             ? 'Kuota permintaan Gemini AI tercapai sementara. Coba lagi dalam beberapa saat.'
             : 'Server Gemini AI sedang mengalami lonjakan trafik tinggi (503). Coba tahan mikrofon dan bicara lagi beberapa detik lagi.',
-        detail: lastErrorSummary,
-        triedModels: candidateModels,
       },
       lastStatus === 429 ? 429 : 503
     );
-  } catch (err: any) {
-    return jsonResponse({ error: err?.message || 'Internal Server Error' }, 500);
+  } catch (err) {
+    console.error('[voice-assistant] Unexpected error:', err);
+    return makeJsonResponse(req, { error: 'Internal Server Error' }, 500);
   }
 });

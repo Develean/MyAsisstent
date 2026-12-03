@@ -1,24 +1,30 @@
 // Deno / Supabase Edge Function: schedule-assistant
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import {
+  handleCorsPreflight,
+  isPlainObject,
+  makeJsonResponse,
+  parseRequestJson,
+  safeParseJsonObject,
+  validateScheduleProposal,
+} from '../_shared/security.ts';
 
-const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-};
+const HOURLY_LIMIT = 5;
+const DAILY_LIMIT = 20;
 
 serve(async (req: Request) => {
-  if (req.method === 'OPTIONS') {
-    return new Response('ok', { headers: corsHeaders });
+  const preflight = handleCorsPreflight(req);
+  if (preflight) return preflight;
+
+  if (req.method !== 'POST') {
+    return makeJsonResponse(req, { error: 'Method Not Allowed' }, 405);
   }
 
   try {
     const authHeader = req.headers.get('Authorization');
-    if (!authHeader) {
-      return new Response(JSON.stringify({ error: 'Unauthorized: Missing Authorization header' }), {
-        status: 401,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
+    if (!authHeader || !authHeader.startsWith('Bearer ') || authHeader.trim().length <= 7) {
+      return makeJsonResponse(req, { error: 'Unauthorized: Missing Authorization header' }, 401);
     }
 
     const supabaseUrl = Deno.env.get('SUPABASE_URL') || '';
@@ -26,57 +32,95 @@ serve(async (req: Request) => {
     const geminiApiKey = Deno.env.get('GEMINI_API_KEY') || '';
     const geminiModel = Deno.env.get('GEMINI_MODEL_ID') || 'gemini-3.8-flash';
 
+    if (!geminiApiKey) {
+      return makeJsonResponse(req, { error: 'AI service not configured' }, 503);
+    }
+
     const supabase = createClient(supabaseUrl, supabaseAnonKey, {
       global: { headers: { Authorization: authHeader } },
     });
 
     // 1. Verify caller identity via Supabase JWT
-    const { data: { user }, error: userError } = await supabase.auth.getUser();
+    const {
+      data: { user },
+      error: userError,
+    } = await supabase.auth.getUser();
     if (userError || !user) {
-      return new Response(JSON.stringify({ error: 'Unauthorized: Invalid Supabase token' }), {
-        status: 401,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
+      return makeJsonResponse(req, { error: 'Unauthorized: Invalid Supabase token' }, 401);
     }
 
-    // 2. Check Global Circuit Breaker
+    // 2. Validate incoming request schema before consuming rate limits
+    const body = await parseRequestJson(req);
+    if (!body || !isPlainObject(body.sanitizedPayload) || !Array.isArray(body.conflicts)) {
+      return makeJsonResponse(
+        req,
+        { error: 'Invalid request body: sanitizedPayload object and conflicts array are required.' },
+        400
+      );
+    }
+
+    const slots = Array.isArray(body.sanitizedPayload.slots)
+      ? body.sanitizedPayload.slots.slice(0, 200)
+      : [];
+    const tasks = Array.isArray(body.sanitizedPayload.tasks)
+      ? body.sanitizedPayload.tasks.slice(0, 200)
+      : [];
+    const conflicts = body.conflicts.slice(0, 100);
+    const sanitizedPayload = { slots, tasks };
+
+    // 3. Check Global Circuit Breaker
     const { data: cb } = await supabase
       .from('ai_global_circuit_breaker')
-      .select('*')
+      .select('circuit_open_until')
       .eq('id', 1)
       .single();
 
     if (cb?.circuit_open_until && new Date(cb.circuit_open_until) > new Date()) {
-      return new Response(
-        JSON.stringify({
+      return makeJsonResponse(
+        req,
+        {
           error: 'Circuit Breaker Open',
-          message: 'Layanan AI sedang diistirahatkan sementara karena batas kuota server tercapai. Menggunakan penjadwal lokal.',
+          message:
+            'Layanan AI sedang diistirahatkan sementara karena batas kuota server tercapai. Menggunakan penjadwal lokal.',
           retryAfter: 600,
-        }),
-        { status: 503, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        },
+        503
       );
     }
 
-    // 3. Check Per-User Rate Limit (5 req/hr, 20 req/day)
-    const { data: userLimit } = await supabase
-      .from('ai_user_limits')
-      .select('*')
-      .eq('user_id', user.id)
-      .single();
+    // 4. Atomic Per-User Rate Limit (checks & increments BOTH hourly and daily in one locked TX)
+    const { data: limitRows, error: limitErr } = await supabase.rpc('consume_ai_rate_limit', {
+      p_user_id: user.id,
+      p_hourly_limit: HOURLY_LIMIT,
+      p_daily_limit: DAILY_LIMIT,
+    });
 
-    if (userLimit && userLimit.hourly_count >= 5) {
-      return new Response(
-        JSON.stringify({
+    if (limitErr) {
+      console.error('[schedule-assistant] Rate limit RPC error:', limitErr.message);
+      return makeJsonResponse(
+        req,
+        { error: 'Rate limit service unavailable. Please retry later.' },
+        503
+      );
+    }
+
+    const limitResult = Array.isArray(limitRows) ? limitRows[0] : limitRows;
+    if (limitResult && limitResult.allowed === false) {
+      const isDaily = limitResult.limit_reason === 'daily';
+      return makeJsonResponse(
+        req,
+        {
           error: 'Rate Limit Exceeded',
-          message: 'Batas penggunaan AI Anda adalah 5 kali per jam. Silakan coba lagi nanti atau gunakan penjadwal lokal.',
-        }),
-        { status: 429, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+          limitScope: limitResult.limit_reason,
+          message: isDaily
+            ? `Batas penggunaan AI harian (${DAILY_LIMIT} kali/hari) tercapai. Gunakan penjadwal lokal hari ini.`
+            : `Batas penggunaan AI Anda adalah ${HOURLY_LIMIT} kali per jam. Silakan coba lagi nanti atau gunakan penjadwal lokal.`,
+        },
+        429
       );
     }
 
-    const { sanitizedPayload, conflicts } = await req.json();
-
-    // 4. Construct prompt and invoke Gemini API
+    // 5. Construct prompt and invoke Gemini API using x-goog-api-key header (never in URL query string)
     const systemPrompt = `You are an elite student schedule optimization engine.
 Analyze the provided schedule slots, tasks, and detected conflicts.
 Constraints:
@@ -104,11 +148,14 @@ Constraints:
       generationConfig.thinkingConfig = { thinkingLevel: 'low' };
     }
 
-    const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${geminiModel}:generateContent?key=${geminiApiKey}`;
+    const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(geminiModel)}:generateContent`;
 
     const geminiRes = await fetch(geminiUrl, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': geminiApiKey,
+      },
       body: JSON.stringify({
         system_instruction: { parts: [{ text: systemPrompt }] },
         contents: [
@@ -125,26 +172,20 @@ Constraints:
         ],
         generationConfig,
       }),
+      signal: AbortSignal.timeout(15000),
     });
 
     if (!geminiRes.ok) {
       if (geminiRes.status === 429) {
-        // Trip Circuit Breaker for 10 minutes
         const openUntil = new Date(Date.now() + 10 * 60 * 1000).toISOString();
         await supabase
           .from('ai_global_circuit_breaker')
           .update({ circuit_open_until: openUntil })
           .eq('id', 1);
 
-        return new Response(
-          JSON.stringify({ error: 'Gemini Rate Limit Exceeded', circuitOpen: true }),
-          { status: 429, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-        );
+        return makeJsonResponse(req, { error: 'Gemini Rate Limit Exceeded', circuitOpen: true }, 429);
       }
-      return new Response(JSON.stringify({ error: 'Gemini API Error' }), {
-        status: 502,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-      });
+      return makeJsonResponse(req, { error: 'Gemini API Error' }, 502);
     }
 
     const geminiData = await geminiRes.json();
@@ -152,27 +193,16 @@ Constraints:
     const answerPart =
       responseParts.find((p: any) => !p?.thought && typeof p?.text === 'string') ||
       responseParts[0];
-    const rawText = String(answerPart?.text || '{}')
-      .trim()
-      .replace(/^```(?:json)?\s*/i, '')
-      .replace(/\s*```$/i, '');
-    const proposal = JSON.parse(rawText || '{}');
 
-    // Increment user usage count
-    await supabase.from('ai_user_limits').upsert({
-      user_id: user.id,
-      hourly_count: (userLimit?.hourly_count || 0) + 1,
-      daily_count: (userLimit?.daily_count || 0) + 1,
-    });
+    const parsedObj = safeParseJsonObject(String(answerPart?.text || ''));
+    const proposal = validateScheduleProposal(parsedObj);
+    if (!proposal) {
+      return makeJsonResponse(req, { error: 'Invalid AI proposal schema' }, 502);
+    }
 
-    return new Response(JSON.stringify({ proposal }), {
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    });
-  } catch (err: any) {
-    return new Response(JSON.stringify({ error: err?.message || 'Internal Server Error' }), {
-      status: 500,
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    });
+    return makeJsonResponse(req, { proposal }, 200);
+  } catch (err) {
+    console.error('[schedule-assistant] Unexpected error:', err);
+    return makeJsonResponse(req, { error: 'Internal Server Error' }, 500);
   }
 });
-
