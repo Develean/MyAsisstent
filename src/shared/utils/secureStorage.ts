@@ -21,12 +21,33 @@ const webMemoryStore = new Map<string, string>();
 
 const isNonSensitiveWebKey = (key: string): boolean => NON_SENSITIVE_WEB_PREF_KEYS.has(key);
 
+/**
+ * Short-lived OAuth PKCE verifier keys (e.g. `sb-<ref>-auth-token-code-verifier`)
+ * must survive same-tab full-page redirects during browser OAuth login.
+ * They are stored in tab-scoped `window.sessionStorage` (never `localStorage`)
+ * and deleted immediately by Supabase after `exchangeCodeForSession`.
+ */
+const isEphemeralPkceVerifierKey = (key: string): boolean =>
+  key.endsWith('-code-verifier') || key.includes('code-verifier');
+
 const hasWebLocalStorage = (): boolean => {
   try {
     return (
       typeof window !== 'undefined' &&
       typeof window.localStorage !== 'undefined' &&
       typeof window.localStorage.getItem === 'function'
+    );
+  } catch {
+    return false;
+  }
+};
+
+const hasWebSessionStorage = (): boolean => {
+  try {
+    return (
+      typeof window !== 'undefined' &&
+      typeof window.sessionStorage !== 'undefined' &&
+      typeof window.sessionStorage.getItem === 'function'
     );
   } catch {
     return false;
@@ -81,6 +102,14 @@ export const createSecureStorageAdapter = (nativeStore: NativeSecureStoreLike) =
       }
     }
 
+    if (isEphemeralPkceVerifierKey(key) && hasWebSessionStorage()) {
+      try {
+        return window.sessionStorage.getItem(key) ?? webMemoryStore.get(key) ?? null;
+      } catch {
+        return webMemoryStore.get(key) ?? null;
+      }
+    }
+
     if (isNonSensitiveWebKey(key) && hasWebLocalStorage()) {
       try {
         return window.localStorage.getItem(key);
@@ -125,6 +154,16 @@ export const createSecureStorageAdapter = (nativeStore: NativeSecureStoreLike) =
       }
     }
 
+    if (isEphemeralPkceVerifierKey(key) && hasWebSessionStorage()) {
+      try {
+        window.sessionStorage.setItem(key, value);
+        webMemoryStore.set(key, value);
+        return;
+      } catch {
+        // Fall through to memory store
+      }
+    }
+
     if (isNonSensitiveWebKey(key) && hasWebLocalStorage()) {
       try {
         window.localStorage.setItem(key, value);
@@ -134,10 +173,15 @@ export const createSecureStorageAdapter = (nativeStore: NativeSecureStoreLike) =
       }
     }
 
-    // Security cleanup: ensure any legacy plaintext token in localStorage is removed
+    // Security cleanup: ensure any legacy plaintext token in localStorage/sessionStorage is removed
     if (!isNonSensitiveWebKey(key) && hasWebLocalStorage()) {
       try {
         window.localStorage.removeItem(key);
+      } catch {}
+    }
+    if (!isEphemeralPkceVerifierKey(key) && hasWebSessionStorage()) {
+      try {
+        window.sessionStorage.removeItem(key);
       } catch {}
     }
     webMemoryStore.set(key, value);
@@ -162,6 +206,11 @@ export const createSecureStorageAdapter = (nativeStore: NativeSecureStoreLike) =
     }
 
     webMemoryStore.delete(key);
+    if (hasWebSessionStorage()) {
+      try {
+        window.sessionStorage.removeItem(key);
+      } catch {}
+    }
     if (hasWebLocalStorage()) {
       try {
         window.localStorage.removeItem(key);

@@ -45,6 +45,7 @@ export const supabase = createClient(
 export interface CloudAuthResult {
   ok: boolean;
   needsEmailVerification?: boolean;
+  canFallbackLocal?: boolean;
   error?: string;
   user?: {
     id: string;
@@ -52,6 +53,53 @@ export interface CloudAuthResult {
     name: string;
   };
 }
+
+const classifySupabaseSignupError = (rawMessage: string): { message: string; canFallbackLocal: boolean } => {
+  const lower = String(rawMessage || '').toLowerCase();
+  if (lower.includes('already registered') || lower.includes('user already exists')) {
+    return {
+      message: 'Email ini sudah terdaftar. Silakan masuk di tab Masuk.',
+      canFallbackLocal: false,
+    };
+  }
+  if (lower.includes('password') && (lower.includes('short') || lower.includes('weak') || lower.includes('at least'))) {
+    return {
+      message: 'Kata sandi terlalu lemah. Gunakan minimal 8 karakter kombinasi huruf dan angka.',
+      canFallbackLocal: false,
+    };
+  }
+  if (lower.includes('invalid email') || lower.includes('unable to validate email')) {
+    return {
+      message: 'Format alamat email tidak diterima server. Periksa kembali emailmu.',
+      canFallbackLocal: false,
+    };
+  }
+  // Infrastructure / rate-limit / SMTP / network errors -> safe to fall back to local PBKDF2 registration
+  if (
+    lower.includes('rate limit') ||
+    lower.includes('over_email_send_rate_limit') ||
+    lower.includes('confirmation email') ||
+    lower.includes('error sending') ||
+    lower.includes('smtp') ||
+    lower.includes('network') ||
+    lower.includes('failed to fetch') ||
+    lower.includes('fetch') ||
+    lower.includes('timeout') ||
+    lower.includes('503') ||
+    lower.includes('502') ||
+    lower.includes('504') ||
+    lower.includes('500')
+  ) {
+    return {
+      message: rawMessage,
+      canFallbackLocal: true,
+    };
+  }
+  return {
+    message: rawMessage || 'Gagal mendaftarkan akun di server cloud.',
+    canFallbackLocal: false,
+  };
+};
 
 export class SupabaseAuthService {
   /**
@@ -84,7 +132,21 @@ export class SupabaseAuthService {
       });
 
       if (error) {
-        return { ok: false, error: error.message };
+        const classified = classifySupabaseSignupError(error.message);
+        return {
+          ok: false,
+          error: classified.message,
+          canFallbackLocal: classified.canFallbackLocal,
+        };
+      }
+
+      // Supabase anti-enumeration: existing confirmed email returns user with empty identities[] and sends NO OTP
+      if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+        return {
+          ok: false,
+          error: 'Email ini sudah terdaftar. Silakan masuk menggunakan tab Masuk.',
+          canFallbackLocal: false,
+        };
       }
 
       // If user session is returned immediately (confirmation disabled in Supabase dashboard)
@@ -113,6 +175,7 @@ export class SupabaseAuthService {
     } catch (err: any) {
       return {
         ok: false,
+        canFallbackLocal: true,
         error: err?.message || 'Gagal menghubungi server autentikasi cloud.',
       };
     }

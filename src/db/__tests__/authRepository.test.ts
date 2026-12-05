@@ -310,5 +310,19 @@ describe('LocalDataRepository - Auth & Session', () => {
     expect(validLogin.ok).toBe(true);
     expect(validLogin.user?.name).toBe('Budi Santoso');
   });
+
+  it('allows registering a new account after explicit resetDeviceAccount()', async () => {
+    const first = await LocalDataRepository.registerUser('Budi', 'budi@sekolah.com', 'PasswordAman123!');
+    expect(first.ok).toBe(true);
+    expect(LocalDataRepository.hasExistingAccount()).toBe(true);
+
+    await LocalDataRepository.resetDeviceAccount();
+    expect(LocalDataRepository.hasExistingAccount()).toBe(false);
+    expect(await LocalDataRepository.getActiveSessionUser()).toBeNull();
+
+    const second = await LocalDataRepository.registerUser('Siti', 'siti@sekolah.com', 'SitiAman987!');
+    expect(second.ok).toBe(true);
+    expect(second.user?.email).toBe('siti@sekolah.com');
+  });
 });
 

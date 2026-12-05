@@ -62,8 +62,9 @@ describe('SecureStorageAdapter (Chunked & Cross-Platform)', () => {
     expect(await nativeAdapter.getItem('k')).toBe('short');
   });
 
-  it('keeps sensitive auth tokens out of window.localStorage on Web (memory-only) while allowing non-sensitive prefs', async () => {
+  it('keeps sensitive auth tokens memory-only on Web, stores PKCE code verifier in sessionStorage across redirect, and allows non-sensitive prefs in localStorage', async () => {
     const localStorageMap = new Map<string, string>();
+    const sessionStorageMap = new Map<string, string>();
     const prevWindow = (globalThis as any).window;
     (globalThis as any).window = {
       localStorage: {
@@ -71,12 +72,27 @@ describe('SecureStorageAdapter (Chunked & Cross-Platform)', () => {
         setItem: (k: string, v: string) => localStorageMap.set(k, v),
         removeItem: (k: string) => localStorageMap.delete(k),
       },
+      sessionStorage: {
+        getItem: (k: string) => sessionStorageMap.get(k) ?? null,
+        setItem: (k: string, v: string) => sessionStorageMap.set(k, v),
+        removeItem: (k: string) => sessionStorageMap.delete(k),
+      },
     };
 
     try {
       await webAdapter.setItem('auth_session_token', 'super-secret-token-xyz');
       expect(localStorageMap.has('auth_session_token')).toBe(false);
+      expect(sessionStorageMap.has('auth_session_token')).toBe(false);
       expect(await webAdapter.getItem('auth_session_token')).toBe('super-secret-token-xyz');
+
+      // PKCE verifier must survive same-tab OAuth redirect (memory wiped) via sessionStorage, never localStorage
+      await webAdapter.setItem('sb-proj-auth-token-code-verifier', 'pkce-verifier-123');
+      expect(localStorageMap.has('sb-proj-auth-token-code-verifier')).toBe(false);
+      expect(sessionStorageMap.get('sb-proj-auth-token-code-verifier')).toBe('pkce-verifier-123');
+      webAdapter.clearWebMemoryStore();
+      expect(await webAdapter.getItem('sb-proj-auth-token-code-verifier')).toBe('pkce-verifier-123');
+      await webAdapter.removeItem('sb-proj-auth-token-code-verifier');
+      expect(sessionStorageMap.has('sb-proj-auth-token-code-verifier')).toBe(false);
 
       await webAdapter.setItem('myasisten_app_settings_v1', '{"darkMode":true}');
       expect(localStorageMap.get('myasisten_app_settings_v1')).toBe('{"darkMode":true}');

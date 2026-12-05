@@ -1523,6 +1523,43 @@ export class LocalDataRepository {
   }
 
   /**
+   * Explicitly clears the local device account & session so a student can register
+   * a fresh account on this device/browser after confirming they want to switch.
+   */
+  static async resetDeviceAccount(): Promise<void> {
+    try {
+      await SecureStorageAdapter.removeItem('auth_session_token');
+    } catch (secErr) {
+      console.warn('SecureStore remove error on resetDeviceAccount:', secErr);
+    }
+
+    const db = tryGetDb();
+    if (!db) {
+      const state = readWebDb();
+      state.user_account = null;
+      state.active_session = null;
+      state.user_profile = null;
+      state.auth_rate_limit = { failed_attempts: 0, locked_until_ms: 0 };
+      writeWebDb(state);
+      return;
+    }
+
+    try {
+      db.execSync('BEGIN TRANSACTION;');
+      db.runSync('DELETE FROM active_sessions;');
+      db.runSync('DELETE FROM user_accounts;');
+      db.runSync('DELETE FROM user_profile;');
+      db.runSync('DELETE FROM auth_rate_limit;');
+      db.execSync('COMMIT;');
+    } catch (err) {
+      try {
+        db.execSync('ROLLBACK;');
+      } catch {}
+      console.warn('resetDeviceAccount SQLite error:', err);
+    }
+  }
+
+  /**
    * Registers a new user account with Defense-in-Depth validation and hardware session token.
    */
   static async registerUser(
@@ -1664,7 +1701,7 @@ export class LocalDataRepository {
       // Keep legacy user_profile synced for offline profile compatibility
       this.saveUserProfile({
         name: cleanName,
-        hasCompletedOnboarding: true,
+        hasCompletedOnboarding: false,
       });
 
       return {

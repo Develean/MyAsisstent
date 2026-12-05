@@ -10,9 +10,10 @@ import {
   Alert,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ShieldCheck } from 'lucide-react-native';
+import { ShieldCheck, Info } from 'lucide-react-native';
 import { AikoLiveAvatar } from '../mascot/components/AikoLiveAvatar';
-import { useAppDispatch } from '../../store/store';
+import { useAppDispatch, useAppSelector } from '../../store/store';
+import { selectIsEffectiveOffline } from '../network/networkSlice';
 import { useAppTheme } from '../../shared/theme/appTheme';
 import { setAuthenticatedUser } from './authSlice';
 import { setUserProfile, updateProfile } from '../user/userSlice';
@@ -33,9 +34,12 @@ export const AuthScreen: React.FC = () => {
   const insets = useSafeAreaInsets();
   const dispatch = useAppDispatch();
   const theme = useAppTheme();
+  const isOffline = useAppSelector(selectIsEffectiveOffline);
 
   const [activeTab, setActiveTab] = useState<'login' | 'register'>('login');
   const [hasExistingAccount, setHasExistingAccount] = useState<boolean>(false);
+  const [existingAccountEmail, setExistingAccountEmail] = useState<string>('');
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [completeModalVisible, setCompleteModalVisible] = useState<boolean>(false);
   const [needsCredentialsUserId, setNeedsCredentialsUserId] = useState<number | null>(null);
   const [lockoutSecondsLeft, setLockoutSecondsLeft] = useState<number>(0);
@@ -50,8 +54,10 @@ export const AuthScreen: React.FC = () => {
 
   // Check if an account already exists on device
   useEffect(() => {
-    const exists = LocalDataRepository.hasExistingAccount();
+    const firstAcc = LocalDataRepository.getFirstAccount();
+    const exists = Boolean(firstAcc);
     setHasExistingAccount(exists);
+    setExistingAccountEmail(firstAcc?.email || '');
     // Default to login if account exists, otherwise to register
     setActiveTab(exists ? 'login' : 'register');
   }, []);
@@ -66,6 +72,7 @@ export const AuthScreen: React.FC = () => {
   }, [lockoutSecondsLeft]);
 
   const handleTabPress = (tab: 'login' | 'register') => {
+    setAuthNotice(null);
     if (tab === 'register' && hasExistingAccount) {
       const existingAccount = LocalDataRepository.getFirstAccount();
       if (existingAccount && existingAccount.needsCredentials) {
@@ -73,16 +80,19 @@ export const AuthScreen: React.FC = () => {
         setCompleteModalVisible(true);
         return;
       }
-
-      Alert.alert(
-        'Akun Sudah Terdaftar',
-        'Perangkat ini sudah terhubung dengan akun siswa. Untuk menjaga keamanan data belajar, silakan masuk menggunakan akun tersebut.',
-        [{ text: 'Mengerti', style: 'default' }]
-      );
-      return;
+      // Always allow switching to the Register tab so Web/Mobile users can see the existing-account banner
+      // and explicitly choose to register a new account on this device (Alert.alert is a no-op on Web).
     }
     setActiveTab(tab);
   };
+
+  const handleResetExistingAccountForNewSignup = useCallback(async () => {
+    await LocalDataRepository.resetDeviceAccount();
+    setHasExistingAccount(false);
+    setExistingAccountEmail('');
+    setAuthNotice('Akun lokal sebelumnya telah dilepas. Silakan isi form di bawah untuk mendaftar akun baru.');
+    setActiveTab('register');
+  }, []);
 
   const hydrateLocalDomainToStore = useCallback(() => {
     const loadedSchedules = LocalDataRepository.loadSchedules();
@@ -164,13 +174,51 @@ export const AuthScreen: React.FC = () => {
     [dispatch, hydrateLocalDomainToStore]
   );
 
+  const completeLocalRegistration = useCallback(
+    async (name: string, email: string, pass: string): Promise<{ ok: boolean; error?: string }> => {
+      const res = await LocalDataRepository.registerUser(name, email, pass);
+      if (res.ok && res.user) {
+        setHasExistingAccount(true);
+        setExistingAccountEmail(res.user.email);
+        dispatch(
+          setAuthenticatedUser({
+            id: res.user.id,
+            name: res.user.name,
+            email: res.user.email,
+            needsCredentials: false,
+            createdAt: res.user.createdAt,
+          })
+        );
+        dispatch(updateProfile({ name: res.user.name }));
+        return { ok: true };
+      }
+      return { ok: false, error: res.error || 'Gagal mendaftarkan akun baru.' };
+    },
+    [dispatch]
+  );
+
   const handleRegister = useCallback(
     async (name: string, email: string, pass: string): Promise<{ ok: boolean; error?: string }> => {
       try {
-        // If Supabase cloud auth is configured, trigger real 6-digit email OTP
-        if (isSupabaseConfigured) {
+        setAuthNotice(null);
+
+        // Guard against orphan cloud signup if another local account is still bound to this device
+        if (LocalDataRepository.hasExistingAccount()) {
+          return {
+            ok: false,
+            error:
+              'Perangkat ini masih terhubung dengan akun sebelumnya. Klik "Ganti dengan Akun Baru" di atas untuk mendaftar akun baru.',
+          };
+        }
+
+        // If Supabase cloud auth is configured and device is online, try cloud signup first
+        if (isSupabaseConfigured && !isOffline) {
           const cloudRes = await SupabaseAuthService.signUp(name, email, pass);
           if (!cloudRes.ok) {
+            // Fall back seamlessly to local PBKDF2 registration on transient cloud/rate-limit/SMTP errors
+            if (cloudRes.canFallbackLocal) {
+              return await completeLocalRegistration(name, email, pass);
+            }
             return { ok: false, error: cloudRes.error || 'Gagal mendaftarkan akun di server cloud.' };
           }
 
@@ -181,28 +229,13 @@ export const AuthScreen: React.FC = () => {
           }
         }
 
-        // Fallback / direct local SQLite registration
-        const res = await LocalDataRepository.registerUser(name, email, pass);
-        if (res.ok && res.user) {
-          setHasExistingAccount(true);
-          dispatch(
-            setAuthenticatedUser({
-              id: res.user.id,
-              name: res.user.name,
-              email: res.user.email,
-              needsCredentials: false,
-              createdAt: res.user.createdAt,
-            })
-          );
-          dispatch(updateProfile({ name: res.user.name }));
-          return { ok: true };
-        }
-        return { ok: false, error: res.error || 'Gagal mendaftarkan akun baru.' };
+        // Direct local SQLite / WebFallbackStore registration
+        return await completeLocalRegistration(name, email, pass);
       } catch {
         return { ok: false, error: 'Terjadi kesalahan sistem saat mendaftar.' };
       }
     },
-    [dispatch]
+    [isOffline, completeLocalRegistration]
   );
 
   const finalizeGoogleAuthResult = useCallback(
@@ -317,7 +350,7 @@ export const AuthScreen: React.FC = () => {
     async (verifiedEmail: string) => {
       if (!pendingRegistration) return;
       try {
-        const res = await LocalDataRepository.registerUser(
+        const res = await completeLocalRegistration(
           pendingRegistration.name,
           verifiedEmail,
           pendingRegistration.pass
@@ -325,32 +358,28 @@ export const AuthScreen: React.FC = () => {
         setShowOtpModal(false);
         setPendingRegistration(null);
 
-        if (res.ok && res.user) {
-          setHasExistingAccount(true);
-          dispatch(
-            setAuthenticatedUser({
-              id: res.user.id,
-              name: res.user.name,
-              email: res.user.email,
-              needsCredentials: false,
-              createdAt: res.user.createdAt,
-            })
-          );
-          dispatch(updateProfile({ name: res.user.name }));
-          Alert.alert(
-            'Email Terverifikasi!',
-            'Akun siswa berhasil dibuat dan diverifikasi secara online.',
-            [{ text: 'Lanjut Belajar', style: 'default' }]
-          );
-        } else {
-          Alert.alert('Pemberitahuan', res.error || 'Akun berhasil diverifikasi.');
+        if (!res.ok) {
+          setAuthNotice(res.error || 'Gagal menyimpan akun setelah verifikasi.');
         }
       } catch {
-        Alert.alert('Gagal Menyimpan Akun', 'Kode valid, namun terjadi kesalahan lokal saat menyimpan data.');
+        setShowOtpModal(false);
+        setPendingRegistration(null);
+        setAuthNotice('Kode valid, namun terjadi kesalahan lokal saat menyimpan data akun.');
       }
     },
-    [pendingRegistration, dispatch]
+    [pendingRegistration, completeLocalRegistration]
   );
+
+  const handleContinueLocalFromOtp = useCallback(async () => {
+    if (!pendingRegistration) return;
+    const { name, email, pass } = pendingRegistration;
+    setShowOtpModal(false);
+    setPendingRegistration(null);
+    const res = await completeLocalRegistration(name, email, pass);
+    if (!res.ok) {
+      setAuthNotice(res.error || 'Gagal mendaftarkan akun lokal.');
+    }
+  }, [pendingRegistration, completeLocalRegistration]);
 
   return (
     <View style={[styles.root, { backgroundColor: theme.canvas, paddingTop: Math.max(insets.top, 16) }]}>
@@ -433,6 +462,49 @@ export const AuthScreen: React.FC = () => {
             </TouchableOpacity>
           </View>
 
+          {/* Inline notice for existing device account on Register tab (works cleanly on both Web & Native) */}
+          {activeTab === 'register' && hasExistingAccount ? (
+            <View
+              style={[
+                styles.existingNoticeCard,
+                { backgroundColor: theme.warnBg, borderColor: theme.borderStrong },
+              ]}
+            >
+              <View style={styles.existingNoticeHeader}>
+                <Info size={16} color={theme.warnText} />
+                <Text style={[styles.existingNoticeTitle, { color: theme.warnText }]}>
+                  Perangkat sudah terhubung ke akun lain
+                </Text>
+              </View>
+              <Text style={[styles.existingNoticeDesc, { color: theme.textSub }]}>
+                Akun terdaftar sebelumnya: {existingAccountEmail || 'Akun lokal'}. Masuk lewat tab
+                Masuk, atau lepas akun lama dari perangkat ini untuk mendaftar akun baru.
+              </Text>
+              <TouchableOpacity
+                style={[styles.switchAccountBtn, { backgroundColor: theme.surface, borderColor: theme.borderStrong }]}
+                onPress={handleResetExistingAccountForNewSignup}
+                activeOpacity={0.82}
+              >
+                <Text style={[styles.switchAccountBtnText, { color: theme.text }]}>
+                  Ganti dengan Akun Baru
+                </Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
+
+          {authNotice ? (
+            <View
+              style={[
+                styles.inlineNoticeBox,
+                { backgroundColor: theme.accentSoft, borderColor: theme.borderActive },
+              ]}
+            >
+              <Text style={[styles.inlineNoticeText, { color: theme.accentSoftText }]}>
+                {authNotice}
+              </Text>
+            </View>
+          ) : null}
+
           {/* Active Form (Buat Akun / Masuk di atas, tombol Google di bawah form) */}
           {activeTab === 'login' ? (
             <LoginForm
@@ -491,6 +563,7 @@ export const AuthScreen: React.FC = () => {
           visible={showOtpModal}
           email={pendingRegistration.email}
           onSuccess={handleOtpVerified}
+          onContinueLocal={handleContinueLocalFromOtp}
           onDismiss={() => {
             setShowOtpModal(false);
             setPendingRegistration(null);
@@ -581,6 +654,51 @@ const styles = StyleSheet.create({
   segmentTextActive: {
     fontWeight: '700',
     color: '#0F1B33',
+  },
+  existingNoticeCard: {
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 14,
+    marginBottom: 14,
+    gap: 8,
+  },
+  existingNoticeHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  existingNoticeTitle: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    flex: 1,
+  },
+  existingNoticeDesc: {
+    fontSize: 12.5,
+    lineHeight: 18,
+  },
+  switchAccountBtn: {
+    alignSelf: 'flex-start',
+    borderRadius: 10,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    marginTop: 2,
+  },
+  switchAccountBtnText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  inlineNoticeBox: {
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 14,
+  },
+  inlineNoticeText: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    lineHeight: 18,
   },
   footerSecurityBadge: {
     flexDirection: 'row',

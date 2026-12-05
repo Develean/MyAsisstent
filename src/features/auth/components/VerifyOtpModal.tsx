@@ -12,11 +12,13 @@ import {
 } from 'react-native';
 import { MailCheck, AlertCircle, ArrowRight, RefreshCw, X } from 'lucide-react-native';
 import { SupabaseAuthService } from '../services/supabaseAuth';
+import { useAppTheme } from '../../../shared/theme/appTheme';
 
 interface VerifyOtpModalProps {
   visible: boolean;
   email: string;
   onSuccess: (verifiedEmail: string) => void;
+  onContinueLocal?: () => void;
   onDismiss: () => void;
 }
 
@@ -24,8 +26,10 @@ export const VerifyOtpModal: React.FC<VerifyOtpModalProps> = ({
   visible,
   email,
   onSuccess,
+  onContinueLocal,
   onDismiss,
 }) => {
+  const theme = useAppTheme();
   const [digits, setDigits] = useState<string[]>(['', '', '', '', '', '']);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -157,41 +161,41 @@ export const VerifyOtpModal: React.FC<VerifyOtpModalProps> = ({
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           style={styles.keyboardView}
         >
-          <View style={styles.card}>
+          <View style={[styles.card, { backgroundColor: theme.surface, borderColor: theme.border }]}>
             {/* Close Button */}
             <TouchableOpacity
-              style={styles.closeButton}
+              style={[styles.closeButton, { backgroundColor: theme.surfaceAlt }]}
               onPress={onDismiss}
               accessibilityRole="button"
               accessibilityLabel="Tutup dialog verifikasi"
             >
-              <X size={18} color="#64748B" />
+              <X size={18} color={theme.textSub} />
             </TouchableOpacity>
 
             {/* Header */}
             <View style={styles.header}>
-              <View style={styles.iconCircle}>
-                <MailCheck size={26} color="#2563EB" />
+              <View style={[styles.iconCircle, { backgroundColor: theme.accentSoft, borderColor: theme.borderActive }]}>
+                <MailCheck size={26} color={theme.accent} />
               </View>
-              <Text style={styles.title}>Verifikasi Email Siswa</Text>
-              <Text style={styles.subtitle}>
+              <Text style={[styles.title, { color: theme.text }]}>Verifikasi Email Siswa</Text>
+              <Text style={[styles.subtitle, { color: theme.textSub }]}>
                 Kode OTP 6 digit telah dikirimkan ke:{'\n'}
-                <Text style={styles.emailHighlight}>{email}</Text>
+                <Text style={[styles.emailHighlight, { color: theme.text }]}>{email}</Text>
               </Text>
             </View>
 
             {/* Error Banner */}
             {error && (
-              <View style={styles.errorBox} accessibilityRole="alert">
-                <AlertCircle size={15} color="#DC2626" style={{ marginRight: 6 }} />
-                <Text style={styles.errorText}>{error}</Text>
+              <View style={[styles.errorBox, { backgroundColor: theme.dangerBg, borderColor: theme.dangerBorder }]} accessibilityRole="alert">
+                <AlertCircle size={15} color={theme.dangerText} style={{ marginRight: 6 }} />
+                <Text style={[styles.errorText, { color: theme.dangerText }]}>{error}</Text>
               </View>
             )}
 
             {/* Resend Success Note */}
             {resendSuccess && !error && (
-              <View style={styles.successBox}>
-                <Text style={styles.successText}>Kode baru telah dikirimkan ke email Anda.</Text>
+              <View style={[styles.successBox, { backgroundColor: theme.doneBg, borderColor: theme.border }]}>
+                <Text style={[styles.successText, { color: theme.doneText }]}>Kode baru telah dikirimkan ke email Anda.</Text>
               </View>
             )}
 
@@ -202,15 +206,16 @@ export const VerifyOtpModal: React.FC<VerifyOtpModalProps> = ({
                   key={idx}
                   style={[
                     styles.otpBox,
-                    Boolean(digit) && styles.otpBoxFilled,
-                    error ? styles.otpBoxError : null,
+                    { backgroundColor: theme.inputBg, borderColor: theme.borderStrong },
+                    Boolean(digit) && { borderColor: theme.accent, backgroundColor: theme.surface },
+                    error ? { borderColor: theme.dangerText, backgroundColor: theme.dangerBg } : null,
                   ]}
                 >
                   <TextInput
                     ref={(ref) => {
                       inputRefs.current[idx] = ref;
                     }}
-                    style={styles.otpInput}
+                    style={[styles.otpInput, { color: theme.text }]}
                     value={digit}
                     onChangeText={(val) => handleDigitChange(val, idx)}
                     onKeyPress={(e) => handleKeyPress(e, idx)}
@@ -227,8 +232,8 @@ export const VerifyOtpModal: React.FC<VerifyOtpModalProps> = ({
             {/* Resend Action */}
             <View style={styles.resendContainer}>
               {countdown > 0 ? (
-                <Text style={styles.resendCountdownText}>
-                  Kirim ulang kode dalam <Text style={{ fontWeight: '700' }}>{countdown}s</Text>
+                <Text style={[styles.resendCountdownText, { color: theme.textMuted }]}>
+                  Kirim ulang kode dalam <Text style={{ fontWeight: '700', color: theme.textSub }}>{countdown}s</Text>
                 </Text>
               ) : (
                 <TouchableOpacity
@@ -239,11 +244,11 @@ export const VerifyOtpModal: React.FC<VerifyOtpModalProps> = ({
                   accessibilityLabel="Kirim ulang kode verifikasi"
                 >
                   {isResending ? (
-                    <ActivityIndicator size="small" color="#2563EB" />
+                    <ActivityIndicator size="small" color={theme.accent} />
                   ) : (
                     <>
-                      <RefreshCw size={13} color="#2563EB" style={{ marginRight: 4 }} />
-                      <Text style={styles.resendButtonText}>Kirim Ulang Kode</Text>
+                      <RefreshCw size={13} color={theme.accent} style={{ marginRight: 4 }} />
+                      <Text style={[styles.resendButtonText, { color: theme.accent }]}>Kirim Ulang Kode</Text>
                     </>
                   )}
                 </TouchableOpacity>
@@ -254,6 +259,7 @@ export const VerifyOtpModal: React.FC<VerifyOtpModalProps> = ({
             <TouchableOpacity
               style={[
                 styles.submitButton,
+                { backgroundColor: theme.accentSolid },
                 (!isComplete || isLoading) && styles.submitButtonDisabled,
               ]}
               onPress={handleVerify}
@@ -266,11 +272,27 @@ export const VerifyOtpModal: React.FC<VerifyOtpModalProps> = ({
                 <ActivityIndicator color="#FFFFFF" size="small" />
               ) : (
                 <View style={styles.submitContent}>
-                  <Text style={styles.submitButtonText}>Verifikasi & Masuk</Text>
+                  <Text style={styles.submitButtonText}>Verifikasi &amp; Masuk</Text>
                   <ArrowRight size={16} color="#FFFFFF" style={{ marginLeft: 6 }} />
                 </View>
               )}
             </TouchableOpacity>
+
+            {/* Fallback: Continue with Local Offline Registration if OTP email didn't arrive */}
+            {onContinueLocal ? (
+              <TouchableOpacity
+                style={[styles.localFallbackBtn, { backgroundColor: theme.surfaceAlt, borderColor: theme.borderStrong }]}
+                onPress={onContinueLocal}
+                disabled={isLoading}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel="Lewati OTP dan daftar akun lokal"
+              >
+                <Text style={[styles.localFallbackText, { color: theme.text }]}>
+                  Belum menerima kode? Lanjutkan Daftar Lokal
+                </Text>
+              </TouchableOpacity>
+            ) : null}
 
             {/* Switch / Change Email */}
             <TouchableOpacity
@@ -279,7 +301,7 @@ export const VerifyOtpModal: React.FC<VerifyOtpModalProps> = ({
               accessibilityRole="button"
               accessibilityLabel="Ubah alamat email"
             >
-              <Text style={styles.cancelLinkText}>Ganti Alamat Email</Text>
+              <Text style={[styles.cancelLinkText, { color: theme.textSub }]}>Ganti Alamat Email</Text>
             </TouchableOpacity>
           </View>
         </KeyboardAvoidingView>
@@ -467,6 +489,20 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '700',
     color: '#FFFFFF',
+  },
+  localFallbackBtn: {
+    marginTop: 10,
+    paddingVertical: 11,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  localFallbackText: {
+    fontSize: 12.5,
+    fontWeight: '700',
+    textAlign: 'center',
   },
   cancelLink: {
     alignItems: 'center',
