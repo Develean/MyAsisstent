@@ -31,9 +31,15 @@ const MainAppContent: React.FC = () => {
   const hasCompletedOnboarding = useAppSelector((state) => state.user.hasCompletedOnboarding);
   const isEffectiveOffline = useAppSelector(selectIsEffectiveOffline);
 
+  const handleNavigateTab = useCallback((tab: string) => {
+    if (navigationRef.isReady()) {
+      navigationRef.navigate(tab as keyof RootTabParamList);
+    }
+  }, []);
+
   const { isInitializing } = useAppBootstrap();
   useFocusRewardClaimer();
-  const ptt = useTabPushToTalk(isEffectiveOffline);
+  const ptt = useTabPushToTalk(isEffectiveOffline, handleNavigateTab);
 
   const [isModalVisible, setIsModalVisible] = useState(false);
   const [modalInitialMode, setModalInitialMode] = useState<'task' | 'exam' | 'subject'>('task');
@@ -41,12 +47,6 @@ const MainAppContent: React.FC = () => {
   const handleOpenAdd = useCallback((mode: 'task' | 'exam' | 'subject' = 'task') => {
     setModalInitialMode(mode);
     setIsModalVisible(true);
-  }, []);
-
-  const handleNavigateTab = useCallback((tab: string) => {
-    if (navigationRef.isReady()) {
-      navigationRef.navigate(tab as keyof RootTabParamList);
-    }
   }, []);
 
   if (isInitializing) {
@@ -81,6 +81,8 @@ const MainAppContent: React.FC = () => {
             tabPttInterim={ptt.tabPttInterim}
             tabPttSeconds={ptt.tabPttSeconds}
             statusPill={ptt.statusPill}
+            onDismissPill={ptt.dismissStatusPill}
+            onConfirmHighRisk={ptt.confirmPendingHighRiskCalls}
           />
 
           <QuickAddModal

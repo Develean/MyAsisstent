@@ -259,7 +259,26 @@ export const ProfileScreen: React.FC = () => {
     }
   };
 
+  const executeLogout = async () => {
+    await LocalDataRepository.clearActiveSession();
+    dispatch(clearSession());
+  };
+
   const handleLogout = () => {
+    if (Platform.OS === 'web') {
+      const msg = authUser?.needsCredentials
+        ? 'Akun belum memiliki sandi. Tetap keluar dari akun ini?'
+        : 'Apakah kamu yakin ingin keluar dari akun ini?';
+      if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
+        if (window.confirm(msg)) {
+          executeLogout();
+        }
+      } else {
+        executeLogout();
+      }
+      return;
+    }
+
     if (authUser?.needsCredentials) {
       Alert.alert(
         'Akun Belum Memiliki Sandi',
@@ -269,10 +288,7 @@ export const ProfileScreen: React.FC = () => {
           {
             text: 'Tetap Keluar',
             style: 'destructive',
-            onPress: async () => {
-              await LocalDataRepository.clearActiveSession();
-              dispatch(clearSession());
-            },
+            onPress: executeLogout,
           },
           {
             text: 'Lengkapi Akun',
@@ -288,10 +304,7 @@ export const ProfileScreen: React.FC = () => {
       {
         text: 'Keluar',
         style: 'destructive',
-        onPress: async () => {
-          await LocalDataRepository.clearActiveSession();
-          dispatch(clearSession());
-        },
+        onPress: executeLogout,
       },
     ]);
   };
@@ -806,6 +819,21 @@ export const ProfileScreen: React.FC = () => {
               </TouchableOpacity>
             </View>
           </View>
+
+          {/* Logout Action inside Settings */}
+          <TouchableOpacity
+            style={[
+              styles.logoutBtn,
+              { backgroundColor: theme.dangerBg, borderColor: theme.dangerBorder, marginTop: 8 },
+            ]}
+            onPress={handleLogout}
+            activeOpacity={0.8}
+            accessibilityRole="button"
+            accessibilityLabel="Keluar dari akun"
+          >
+            <LogOut size={16} color={theme.dangerText} />
+            <Text style={[styles.logoutText, { color: theme.dangerText }]}>Keluar akun</Text>
+          </TouchableOpacity>
         </ScrollView>
 
         <RestoreDataModal
@@ -1037,21 +1065,6 @@ export const ProfileScreen: React.FC = () => {
               })}
             </View>
           </View>
-
-          {/* 5. LOGOUT ACTION */}
-          <TouchableOpacity
-            style={[
-              styles.logoutBtn,
-              { backgroundColor: theme.dangerBg, borderColor: theme.dangerBorder },
-            ]}
-            onPress={handleLogout}
-            activeOpacity={0.8}
-            accessibilityRole="button"
-            accessibilityLabel="Keluar dari akun"
-          >
-            <LogOut size={16} color={theme.dangerText} />
-            <Text style={[styles.logoutText, { color: theme.dangerText }]}>Keluar akun</Text>
-          </TouchableOpacity>
         </View>
       </ScrollView>
 
