@@ -48,10 +48,12 @@ import {
   ParsedVoiceIntent,
 } from '../services/voiceCommandParser';
 import {
+  buildConfirmationFeedbackText,
   buildVoiceContextSnapshot,
   executeAiToolCall,
   interpretVoiceCommand,
   interpretVoiceAudio,
+  shouldRequestVoiceConfirmation,
   synthesizeGeminiVoiceReply,
 } from '../services/aiCommandExecutor';
 import { SpeechRecognitionService, MicMode } from '../services/speechRecognitionService';
@@ -72,6 +74,7 @@ interface ChatItem {
   badges?: string[];
   engineLabel?: string;
   pendingConfirmation?: AiVoiceToolCall[];
+  confirmationKind?: 'danger' | 'clarify';
   confirmationResolved?: 'confirmed' | 'cancelled';
 }
 
@@ -184,12 +187,61 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
 
   const applyParsedIntent = useCallback(
     (intent: ParsedVoiceIntent) => {
+      // If the command was unclear/ambiguous, pause & ask for confirmation before running actions
+      if (shouldRequestVoiceConfirmation(intent)) {
+        const pendingCalls = intent.toolCalls;
+        const feedbackText = buildConfirmationFeedbackText(intent, pendingCalls);
+        const assistantMsg: ChatItem = {
+          id: `a_${Date.now()}`,
+          role: 'assistant',
+          text: feedbackText,
+          badges: [pendingCalls.length > 0 ? 'Pastikan Perintah' : 'Perlu Klarifikasi'],
+          engineLabel: intent.usedCloudAi ? `Aiko · ${intent.model || 'gemini-3.8-flash'}` : 'Aiko · Lokal',
+          pendingConfirmation: pendingCalls.length > 0 ? pendingCalls : undefined,
+          confirmationKind: pendingCalls.length > 0 ? 'clarify' : undefined,
+        };
+        setMessages((prev) => [...prev, assistantMsg]);
+        setAikoMood('surprised');
+        triggerHaptic('medium');
+
+        if (
+          voiceReplyEnabled &&
+          feedbackText &&
+          isSupabaseConfigured &&
+          !selectIsEffectiveOffline(store.getState())
+        ) {
+          supabase.auth
+            .getSession()
+            .then(async ({ data }) => {
+              const token = data?.session?.access_token;
+              if (!token) return;
+              const tts = await synthesizeGeminiVoiceReply(feedbackText, {
+                supabaseUrl: SUPABASE_URL,
+                supabaseAnonKey: SUPABASE_ANON_KEY,
+                accessToken: token,
+                voiceName: voicePreset || 'Leda',
+              });
+              if (tts.ok && tts.audioBase64) {
+                await SpeechRecognitionService.playAudioBase64(tts.audioBase64, tts.mimeType, {
+                  onStart: () => setIsSpeaking(true),
+                  onEnd: () => setIsSpeaking(false),
+                });
+              }
+            })
+            .catch(() => {
+              setIsSpeaking(false);
+            });
+        }
+        return;
+      }
+
       const highRiskCalls = intent.toolCalls.filter((c) => c.riskLevel === 'high');
       const safeCalls = intent.toolCalls.filter((c) => c.riskLevel !== 'high');
 
       const badges: string[] = [];
       const summaries: string[] = [];
       let hadConflict = false;
+      let hadFailure = false;
 
       for (const call of safeCalls) {
         const outcome = executeAiToolCall(call, {
@@ -206,11 +258,12 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
         if (outcome.badge) badges.push(outcome.badge);
         if (outcome.summary) summaries.push(outcome.summary);
         if (outcome.hasConflict) hadConflict = true;
+        if (!outcome.ok) hadFailure = true;
       }
 
       const hasDataQuery = safeCalls.some((c) => c.tool === 'query_summary');
       const finalReply =
-        intent.usedCloudAi && intent.replyText && !hasDataQuery && !hadConflict
+        intent.usedCloudAi && intent.replyText && !hasDataQuery && !hadConflict && !hadFailure
           ? intent.replyText
           : summaries.length > 0
             ? summaries.join('\n\n')
@@ -223,11 +276,12 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
         badges: badges.length > 0 ? badges : undefined,
         engineLabel: intent.usedCloudAi ? `Aiko · ${intent.model || 'gemini-3.8-flash'}` : 'Aiko · Lokal',
         pendingConfirmation: highRiskCalls.length > 0 ? highRiskCalls : undefined,
+        confirmationKind: highRiskCalls.length > 0 ? 'danger' : undefined,
       };
 
       setMessages((prev) => [...prev, assistantMsg]);
-      setAikoMood(hadConflict ? 'surprised' : safeCalls.length > 0 ? 'sparkle' : 'happy');
-      triggerHaptic('success');
+      setAikoMood(hadFailure ? 'sad' : hadConflict ? 'surprised' : safeCalls.length > 0 ? 'sparkle' : 'happy');
+      triggerHaptic(hadFailure ? 'warning' : 'success');
 
       // Speak reply using natural Gemini 3.8 Flash-Lite Neural TTS with live lip-sync
       if (
@@ -346,11 +400,13 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
           return;
         }
 
-        const spokenText = res.intent.transcript || '(Perintah Suara)';
-        setMessages((prev) => [
-          ...prev,
-          { id: `u_${Date.now()}`, role: 'user', text: spokenText },
-        ]);
+        const spokenText = (res.intent.transcript || '').trim();
+        if (spokenText) {
+          setMessages((prev) => [
+            ...prev,
+            { id: `u_${Date.now()}`, role: 'user', text: spokenText },
+          ]);
+        }
         applyParsedIntent(res.intent);
       } catch {
         setAikoMood('sad');
@@ -381,19 +437,24 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
   }, [visible, incomingCommand, onConsumeIncomingCommand, runAudioCommand, runCommand]);
 
   const handleConfirmHighRisk = useCallback(
-    (msgId: string, calls: AiVoiceToolCall[]) => {
+    (msgId: string, calls: AiVoiceToolCall[], kind: 'danger' | 'clarify' = 'danger') => {
       const badges: string[] = [];
       const summaries: string[] = [];
+      let hadFailure = false;
 
       for (const call of calls) {
         const outcome = executeAiToolCall(call, {
           dispatch,
           getState: store.getState,
           onNavigateTab,
+          onScheduleTaskNotification: (taskId, title, deadlineISO) => {
+            LocalNotificationService.scheduleTaskDeadlineReminder(taskId, title, deadlineISO);
+          },
           onBackgroundDriveSync: triggerBackgroundDriveSync,
         });
         if (outcome.badge) badges.push(outcome.badge);
         if (outcome.summary) summaries.push(outcome.summary);
+        if (!outcome.ok) hadFailure = true;
       }
 
       setMessages((prev) => [
@@ -403,29 +464,39 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
         {
           id: `c_${Date.now()}`,
           role: 'assistant',
-          text: summaries.join('\n') || 'Beres, sudah aku hapus ya!',
+          text:
+            summaries.join('\n') ||
+            (kind === 'clarify'
+              ? 'Sip, perintahnya sudah aku jalankan ya!'
+              : 'Beres, sudah aku hapus ya!'),
           badges,
         },
       ]);
-      setAikoMood('happy');
-      triggerHaptic('success');
+      setAikoMood(hadFailure ? 'sad' : 'happy');
+      triggerHaptic(hadFailure ? 'warning' : 'success');
     },
     [dispatch, onNavigateTab, triggerBackgroundDriveSync]
   );
 
-  const handleCancelHighRisk = useCallback((msgId: string) => {
-    setMessages((prev) => [
-      ...prev.map((m) =>
-        m.id === msgId ? { ...m, confirmationResolved: 'cancelled' as const } : m
-      ),
-      {
-        id: `x_${Date.now()}`,
-        role: 'assistant',
-        text: 'Oke sip, batal dihapus ya. Datamu tetap aman!',
-      },
-    ]);
-    setAikoMood('normal');
-  }, []);
+  const handleCancelHighRisk = useCallback(
+    (msgId: string, kind: 'danger' | 'clarify' = 'danger') => {
+      setMessages((prev) => [
+        ...prev.map((m) =>
+          m.id === msgId ? { ...m, confirmationResolved: 'cancelled' as const } : m
+        ),
+        {
+          id: `x_${Date.now()}`,
+          role: 'assistant',
+          text:
+            kind === 'clarify'
+              ? 'Oke sip, batal dijalankan ya. Kasih tahu aja perintah yang kamu mau!'
+              : 'Oke sip, batal dihapus ya. Datamu tetap aman!',
+        },
+      ]);
+      setAikoMood('normal');
+    },
+    []
+  );
 
   const handlePttPressIn = useCallback(async () => {
     if (isProcessing || isEffectiveOffline || pttHoldingRef.current) return;
@@ -700,13 +771,34 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
                     <View
                       style={[
                         styles.confirmBox,
-                        { backgroundColor: theme.dangerBg, borderColor: theme.dangerBorder },
+                        msg.confirmationKind === 'clarify'
+                          ? { backgroundColor: theme.accentSoft, borderColor: theme.borderActive }
+                          : { backgroundColor: theme.dangerBg, borderColor: theme.dangerBorder },
                       ]}
                     >
                       <View style={styles.confirmHeader}>
-                        <AlertTriangle size={14} color={theme.dangerText} />
-                        <Text style={[styles.confirmTitle, { color: theme.dangerText }]}>
-                          Konfirmasi Penghapusan
+                        <AlertTriangle
+                          size={14}
+                          color={
+                            msg.confirmationKind === 'clarify'
+                              ? theme.accent
+                              : theme.dangerText
+                          }
+                        />
+                        <Text
+                          style={[
+                            styles.confirmTitle,
+                            {
+                              color:
+                                msg.confirmationKind === 'clarify'
+                                  ? theme.accentSoftText
+                                  : theme.dangerText,
+                            },
+                          ]}
+                        >
+                          {msg.confirmationKind === 'clarify'
+                            ? 'Pastikan Perintah Sudah Sesuai'
+                            : 'Konfirmasi Penghapusan'}
                         </Text>
                       </View>
                       <View style={styles.confirmButtons}>
@@ -715,15 +807,28 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
                             styles.confirmCancelBtn,
                             { backgroundColor: theme.surface, borderColor: theme.borderStrong },
                           ]}
-                          onPress={() => handleCancelHighRisk(msg.id)}
+                          onPress={() =>
+                            handleCancelHighRisk(msg.id, msg.confirmationKind || 'danger')
+                          }
                         >
                           <Text style={[styles.confirmCancelText, { color: theme.textSub }]}>Batal</Text>
                         </TouchableOpacity>
                         <TouchableOpacity
-                          style={styles.confirmDangerBtn}
-                          onPress={() => handleConfirmHighRisk(msg.id, msg.pendingConfirmation!)}
+                          style={[
+                            styles.confirmDangerBtn,
+                            msg.confirmationKind === 'clarify' && { backgroundColor: theme.accent },
+                          ]}
+                          onPress={() =>
+                            handleConfirmHighRisk(
+                              msg.id,
+                              msg.pendingConfirmation!,
+                              msg.confirmationKind || 'danger'
+                            )
+                          }
                         >
-                          <Text style={styles.confirmDangerText}>Ya, Hapus</Text>
+                          <Text style={styles.confirmDangerText}>
+                            {msg.confirmationKind === 'clarify' ? 'Ya, Sesuai' : 'Ya, Hapus'}
+                          </Text>
                         </TouchableOpacity>
                       </View>
                     </View>

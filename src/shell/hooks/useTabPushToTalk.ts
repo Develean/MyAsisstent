@@ -4,10 +4,12 @@ import { selectIsEffectiveOffline } from '../../features/network/networkSlice';
 import { SpeechRecognitionService, MicMode } from '../../features/ai/services/speechRecognitionService';
 import { IncomingVoiceCommand } from '../../features/ai/components/AiVoiceAssistantModal';
 import {
+  buildConfirmationFeedbackText,
   buildVoiceContextSnapshot,
   executeAiToolCall,
   interpretVoiceAudio,
   interpretVoiceCommand,
+  shouldRequestVoiceConfirmation,
   synthesizeGeminiVoiceReply,
 } from '../../features/ai/services/aiCommandExecutor';
 import {
@@ -26,14 +28,16 @@ import { GoogleDriveSyncOrchestrator } from '../../features/storage/services/goo
 import { LocalNotificationService } from '../../shared/notifications/notificationService';
 import { triggerHaptic } from '../../shared/utils/haptics';
 
-const HOLD_TO_SPEAK_DELAY_MS = 140;
+const HOLD_TO_SPEAK_DELAY_MS = 90;
 const DOUBLE_TAP_WINDOW_MS = 340;
 
 export interface StatusPillState {
   text: string;
+  heardTranscript?: string;
   badge?: string;
   tone: 'info' | 'offline' | 'processing' | 'reply' | 'error';
   pendingConfirmCalls?: AiVoiceToolCall[];
+  confirmKind?: 'danger' | 'clarify';
 }
 
 /**
@@ -76,13 +80,20 @@ export function useTabPushToTalk(
       text: string,
       tone: StatusPillState['tone'] = 'info',
       ms = 2600,
-      extra?: { badge?: string; pendingConfirmCalls?: AiVoiceToolCall[] }
+      extra?: {
+        badge?: string;
+        heardTranscript?: string;
+        pendingConfirmCalls?: AiVoiceToolCall[];
+        confirmKind?: 'danger' | 'clarify';
+      }
     ) => {
       setStatusPill({
         text,
         tone,
         badge: extra?.badge,
+        heardTranscript: extra?.heardTranscript,
         pendingConfirmCalls: extra?.pendingConfirmCalls,
+        confirmKind: extra?.confirmKind,
       });
       if (statusPillTimerRef.current) clearTimeout(statusPillTimerRef.current);
       if (ms > 0) {
@@ -163,11 +174,45 @@ export function useTabPushToTalk(
 
   const executeAndPresentIntent = useCallback(
     (intent: ParsedVoiceIntent, userUtterance: string) => {
+      const rawHeard = (intent.transcript || userUtterance || '').trim();
+      const heardTranscript =
+        rawHeard && rawHeard !== '(Perintah Suara)' ? rawHeard : undefined;
+
+      // If the command was unclear/ambiguous, pause and ask the user to verify before executing!
+      if (shouldRequestVoiceConfirmation(intent, userUtterance)) {
+        const pendingCalls = intent.toolCalls;
+        const feedbackText = buildConfirmationFeedbackText(intent, pendingCalls);
+        historyRef.current = [
+          ...historyRef.current.slice(-4),
+          { role: 'user', text: heardTranscript || '(Perintah Suara)' },
+          { role: 'assistant', text: feedbackText },
+        ];
+        triggerHaptic('medium');
+
+        if (pendingCalls.length > 0) {
+          showStatusPill(feedbackText, 'reply', 0, {
+            badge: 'Pastikan Perintah',
+            heardTranscript,
+            pendingConfirmCalls: pendingCalls,
+            confirmKind: 'clarify',
+          });
+        } else {
+          showStatusPill(feedbackText, 'info', 7000, {
+            badge: 'Perlu Klarifikasi',
+            heardTranscript,
+          });
+        }
+        speakAikoReply(feedbackText);
+        return;
+      }
+
       const highRiskCalls = intent.toolCalls.filter((c) => c.riskLevel === 'high');
       const safeCalls = intent.toolCalls.filter((c) => c.riskLevel !== 'high');
 
       const badges: string[] = [];
       const summaries: string[] = [];
+      let hadConflict = false;
+      let hadFailure = false;
 
       for (const call of safeCalls) {
         const outcome = executeAiToolCall(call, {
@@ -181,11 +226,13 @@ export function useTabPushToTalk(
         });
         if (outcome.badge) badges.push(outcome.badge);
         if (outcome.summary) summaries.push(outcome.summary);
+        if (outcome.hasConflict) hadConflict = true;
+        if (!outcome.ok) hadFailure = true;
       }
 
       const hasDataQuery = safeCalls.some((c) => c.tool === 'query_summary');
       const finalReply =
-        intent.usedCloudAi && intent.replyText && !hasDataQuery
+        intent.usedCloudAi && intent.replyText && !hasDataQuery && !hadConflict && !hadFailure
           ? intent.replyText
           : summaries.length > 0
             ? summaries.join(' · ')
@@ -193,11 +240,11 @@ export function useTabPushToTalk(
 
       historyRef.current = [
         ...historyRef.current.slice(-4),
-        { role: 'user', text: userUtterance },
+        { role: 'user', text: heardTranscript || userUtterance || '(Perintah Suara)' },
         { role: 'assistant', text: finalReply },
       ];
 
-      triggerHaptic('success');
+      triggerHaptic(hadFailure ? 'warning' : 'success');
 
       if (highRiskCalls.length > 0) {
         const labels = highRiskCalls.map((c) => c.label || c.tool).join(', ');
@@ -205,11 +252,17 @@ export function useTabPushToTalk(
           `${finalReply || 'Konfirmasi aksi:'} (${labels})`,
           'reply',
           0,
-          { badge: 'Konfirmasi', pendingConfirmCalls: highRiskCalls }
+          {
+            badge: 'Konfirmasi Hapus',
+            heardTranscript,
+            pendingConfirmCalls: highRiskCalls,
+            confirmKind: 'danger',
+          }
         );
       } else {
-        showStatusPill(finalReply, 'reply', 4600, {
-          badge: badges[0],
+        showStatusPill(finalReply, hadFailure ? 'error' : 'reply', 5200, {
+          badge: hadFailure ? 'Perlu Cek' : badges[0],
+          heardTranscript,
         });
       }
 
@@ -222,6 +275,8 @@ export function useTabPushToTalk(
     const pending = statusPill?.pendingConfirmCalls;
     if (!pending || pending.length === 0) return;
     const summaries: string[] = [];
+    const badges: string[] = [];
+    let hadFailure = false;
     for (const call of pending) {
       const outcome = executeAiToolCall(call, {
         dispatch,
@@ -232,11 +287,19 @@ export function useTabPushToTalk(
         },
         onBackgroundDriveSync: triggerBackgroundDriveSync,
       });
+      if (outcome.badge) badges.push(outcome.badge);
       if (outcome.summary) summaries.push(outcome.summary);
+      if (!outcome.ok) hadFailure = true;
     }
-    triggerHaptic('success');
+    triggerHaptic(hadFailure ? 'warning' : 'success');
     const doneText = summaries.join(' · ') || 'Perintah berhasil dijalankan.';
-    showStatusPill(doneText, 'reply', 3200, { badge: 'Selesai' });
+    historyRef.current = [
+      ...historyRef.current.slice(-4),
+      { role: 'assistant', text: doneText },
+    ];
+    showStatusPill(doneText, hadFailure ? 'error' : 'reply', 4000, {
+      badge: hadFailure ? 'Perlu Cek' : badges[0] || 'Selesai',
+    });
     speakAikoReply(doneText);
   }, [statusPill, dispatch, onNavigateTab, triggerBackgroundDriveSync, showStatusPill, speakAikoReply]);
 
@@ -318,7 +381,7 @@ export function useTabPushToTalk(
         }
         executeAndPresentIntent(
           audioRes.intent,
-          audioRes.intent.transcript || '(Perintah Suara)'
+          audioRes.intent.transcript || ''
         );
       } catch {
         showStatusPill('Gagal mengirim audio ke Aiko. Coba lagi sebentar ya.', 'error', 3200);

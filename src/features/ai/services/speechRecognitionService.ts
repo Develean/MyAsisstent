@@ -28,6 +28,8 @@ type WebSpeechRecognitionInstance = {
 
 export interface SpeechStartOptions {
   pushToTalk?: boolean;
+  /** Prefer raw microphone recording -> Gemini multimodal audio over browser Web Speech STT. Defaults to true in pushToTalk mode. */
+  preferAudioRecording?: boolean;
 }
 
 let activeRecognition: WebSpeechRecognitionInstance | null = null;
@@ -37,6 +39,13 @@ let activeExpoRecording: Audio.Recording | null = null;
 let activeWebAudioPlayer: HTMLAudioElement | null = null;
 let activeExpoSound: Audio.Sound | null = null;
 let activeAutoStopTimer: ReturnType<typeof setTimeout> | null = null;
+let activeTrailingStopTimer: ReturnType<typeof setTimeout> | null = null;
+let activeTrailingStopResolve: (() => void) | null = null;
+let activeAudioMeterCtx: AudioContext | null = null;
+let activeAudioMeterTimer: ReturnType<typeof setInterval> | null = null;
+let activePeakRms = 0;
+let activeAudioMeterMeasured = false;
+let activeRecordingStartedAt = 0;
 let activeCallbacks: SpeechCallbacks | null = null;
 let webSpeechUnavailableAtRuntime = false;
 let activePttWebSpeechTranscript = '';
@@ -44,6 +53,10 @@ let activePttDiscardRequested = false;
 let activeStartRequestId = 0;
 
 const MAX_RECORDING_MS = 30000;
+const MIN_RECORDING_MS = 350;
+const MIN_AUDIO_BLOB_BYTES = 1200;
+const MIN_VOICE_PEAK_RMS = 0.012;
+const PTT_TRAILING_BUFFER_MS = 280;
 
 const getWebSpeechConstructor = (): (new () => WebSpeechRecognitionInstance) | null => {
   if (webSpeechUnavailableAtRuntime) return null;
@@ -81,7 +94,68 @@ const clearAutoStopTimer = () => {
   }
 };
 
+const clearTrailingStopTimer = () => {
+  if (activeTrailingStopTimer) {
+    clearTimeout(activeTrailingStopTimer);
+    activeTrailingStopTimer = null;
+  }
+  if (activeTrailingStopResolve) {
+    const resolve = activeTrailingStopResolve;
+    activeTrailingStopResolve = null;
+    resolve();
+  }
+};
+
+const stopAudioLevelMeter = () => {
+  if (activeAudioMeterTimer) {
+    clearInterval(activeAudioMeterTimer);
+    activeAudioMeterTimer = null;
+  }
+  if (activeAudioMeterCtx) {
+    try {
+      activeAudioMeterCtx.close().catch(() => {});
+    } catch {}
+    activeAudioMeterCtx = null;
+  }
+};
+
+const startAudioLevelMeter = (stream: MediaStream) => {
+  stopAudioLevelMeter();
+  activePeakRms = 0;
+  activeAudioMeterMeasured = false;
+  if (typeof window === 'undefined') return;
+  const AudioCtx = (window as any).AudioContext || (window as any).webkitAudioContext;
+  if (!AudioCtx) return;
+
+  try {
+    const ctx: AudioContext = new AudioCtx();
+    const source = ctx.createMediaStreamSource(stream);
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 512;
+    source.connect(analyser);
+    const buffer = new Float32Array(analyser.fftSize);
+    activeAudioMeterCtx = ctx;
+
+    activeAudioMeterTimer = setInterval(() => {
+      try {
+        analyser.getFloatTimeDomainData(buffer);
+        let sumSq = 0;
+        for (let i = 0; i < buffer.length; i++) {
+          const sample = buffer[i];
+          sumSq += sample * sample;
+        }
+        const rms = Math.sqrt(sumSq / buffer.length);
+        activeAudioMeterMeasured = true;
+        if (rms > activePeakRms) activePeakRms = rms;
+      } catch {}
+    }, 60);
+  } catch {
+    stopAudioLevelMeter();
+  }
+};
+
 const stopMediaStreamTracks = () => {
+  stopAudioLevelMeter();
   if (activeMediaStream) {
     try {
       activeMediaStream.getTracks().forEach((t) => t.stop());
@@ -90,11 +164,30 @@ const stopMediaStreamTracks = () => {
   }
 };
 
+const buildSpeechRecordingOptions = (): Audio.RecordingOptions => {
+  const base = Audio.RecordingOptionsPresets.HIGH_QUALITY;
+  return {
+    ...base,
+    android: {
+      ...base.android,
+      sampleRate: 44100,
+      numberOfChannels: 1,
+      bitRate: 64000,
+    },
+    ios: {
+      ...base.ios,
+      sampleRate: 44100,
+      numberOfChannels: 1,
+      bitRate: 64000,
+    },
+  };
+};
+
 /**
  * Universal cross-platform microphone & speech service:
- * 1. Web with SpeechRecognition (Chrome/Edge): Instant streaming Indonesian STT (`id-ID`).
- * 2. Web without SpeechRecognition (Firefox/Brave/Linux Chromium/Safari): Real mic recording via `MediaRecorder` -> sent to Gemini 3.8 Flash multimodal audio!
- * 3. Native Mobile (Android/iOS/Expo Go): Real mic recording via `expo-av` -> sent to Gemini 3.8 Flash multimodal audio!
+ * 1. Push-to-Talk on Web: prefers crisp mono MediaRecorder audio -> Gemini 3.8 Flash multimodal (avoids browser STT id-ID errors & mid-sentence network fallbacks).
+ * 2. Non-PTT Web fallback: Web Speech API (`id-ID`) if preferred/only option.
+ * 3. Native Mobile (Android/iOS/Expo Go): crisp mono AAC via `expo-av` (`audio/mp4`) -> Gemini 3.8 Flash multimodal audio!
  */
 export const SpeechRecognitionService = {
   isLiveMicSupported(): boolean {
@@ -111,11 +204,13 @@ export const SpeechRecognitionService = {
     activeCallbacks = callbacks;
     activePttWebSpeechTranscript = '';
     activePttDiscardRequested = false;
+    activeRecordingStartedAt = 0;
     const isPtt = Boolean(options?.pushToTalk);
+    const preferAudio = options?.preferAudioRecording ?? isPtt;
 
-    // 1. Web Speech API (instant streaming STT on Chrome/Edge)
+    // 1. Web Speech API (used only when audio recording is not preferred or MediaRecorder is unavailable)
     const SpeechCtor = getWebSpeechConstructor();
-    if (SpeechCtor) {
+    if (SpeechCtor && (!preferAudio || !hasWebMediaRecorder())) {
       try {
         const recognition = new SpeechCtor();
         recognition.lang = 'id-ID';
@@ -209,6 +304,7 @@ export const SpeechRecognitionService = {
           return { started: false };
         }
         activeMediaStream = stream;
+        startAudioLevelMeter(stream);
 
         const preferredMimes = [
           'audio/webm;codecs=opus',
@@ -229,7 +325,7 @@ export const SpeechRecognitionService = {
         try {
           recorder = new MediaRecorder(stream, {
             ...(chosenMime ? { mimeType: chosenMime } : {}),
-            audioBitsPerSecond: 32000,
+            audioBitsPerSecond: 48000,
           });
         } catch {
           recorder = chosenMime
@@ -244,6 +340,9 @@ export const SpeechRecognitionService = {
 
         recorder.onstop = async () => {
           clearAutoStopTimer();
+          const durationMs = activeRecordingStartedAt ? Date.now() - activeRecordingStartedAt : 0;
+          const peakRms = activePeakRms;
+          const measuredAudio = activeAudioMeterMeasured;
           stopMediaStreamTracks();
           const finalMime = (recorder.mimeType || chosenMime || 'audio/webm').split(';')[0];
           activeMediaRecorder = null;
@@ -255,8 +354,13 @@ export const SpeechRecognitionService = {
 
           try {
             const blob = new Blob(chunks, { type: finalMime });
-            if (blob.size < 400) {
-              callbacks.onError?.('Rekaman terlalu singkat. Tekan mikrofon, bicara, lalu tekan tombol merah untuk mengirim.');
+            if (durationMs < MIN_RECORDING_MS || blob.size < MIN_AUDIO_BLOB_BYTES) {
+              callbacks.onError?.('Rekaman terlalu singkat. Tahan tombol mikrofon agak lebih lama saat bicara ya.');
+              callbacks.onEnd?.();
+              return;
+            }
+            if (measuredAudio && peakRms < MIN_VOICE_PEAK_RMS) {
+              callbacks.onError?.('Suaramu belum terdengar jelas (mikrofon terlalu pelan/hening). Coba bicara lebih dekat ya.');
               callbacks.onEnd?.();
               return;
             }
@@ -270,7 +374,8 @@ export const SpeechRecognitionService = {
         };
 
         activeMediaRecorder = recorder;
-        recorder.start();
+        activeRecordingStartedAt = Date.now();
+        recorder.start(250);
         callbacks.onStart?.('media-recorder');
 
         activeAutoStopTimer = setTimeout(() => {
@@ -318,15 +423,14 @@ export const SpeechRecognitionService = {
           playsInSilentModeIOS: true,
         });
 
-        const { recording } = await Audio.Recording.createAsync(
-          Audio.RecordingOptionsPresets.LOW_QUALITY
-        );
+        const { recording } = await Audio.Recording.createAsync(buildSpeechRecordingOptions());
         if (requestId !== activeStartRequestId) {
           await recording.stopAndUnloadAsync().catch(() => {});
           await Audio.setAudioModeAsync({ allowsRecordingIOS: false }).catch(() => {});
           return { started: false };
         }
         activeExpoRecording = recording;
+        activeRecordingStartedAt = Date.now();
         callbacks.onStart?.('expo-av');
 
         activeAutoStopTimer = setTimeout(() => {
@@ -351,12 +455,27 @@ export const SpeechRecognitionService = {
   },
 
   async stopListening(discardAudio = false): Promise<void> {
+    clearTrailingStopTimer();
     if (discardAudio) {
       // Cancel any in-flight async startListening (e.g. released while mic permission dialog was open)
       activeStartRequestId++;
     }
     clearAutoStopTimer();
     activePttDiscardRequested = discardAudio;
+
+    const hasActiveCapture = Boolean(activeRecognition || activeMediaRecorder || activeExpoRecording);
+    if (!discardAudio && hasActiveCapture) {
+      // Keep the microphone open briefly after finger release so the final word is never clipped
+      await new Promise<void>((resolve) => {
+        activeTrailingStopResolve = resolve;
+        activeTrailingStopTimer = setTimeout(() => {
+          activeTrailingStopTimer = null;
+          activeTrailingStopResolve = null;
+          resolve();
+        }, PTT_TRAILING_BUFFER_MS);
+      });
+      if (activePttDiscardRequested) return;
+    }
 
     if (activeRecognition) {
       try {
@@ -388,6 +507,7 @@ export const SpeechRecognitionService = {
     if (activeExpoRecording) {
       const rec = activeExpoRecording;
       const cb = activeCallbacks;
+      const durationMs = activeRecordingStartedAt ? Date.now() - activeRecordingStartedAt : 0;
       activeExpoRecording = null;
       try {
         await rec.stopAndUnloadAsync();
@@ -398,8 +518,12 @@ export const SpeechRecognitionService = {
         if (!discardAudio && uri) {
           const response = await fetch(uri);
           const blob = await response.blob();
+          if (durationMs < MIN_RECORDING_MS || blob.size < MIN_AUDIO_BLOB_BYTES) {
+            cb?.onError?.('Rekaman terlalu singkat. Tahan tombol mikrofon agak lebih lama saat bicara ya.');
+            return;
+          }
           const base64 = await blobToBase64(blob);
-          cb?.onAudioRecorded?.(base64, 'audio/m4a');
+          cb?.onAudioRecorded?.(base64, 'audio/mp4');
         }
       } catch {
         cb?.onEnd?.();

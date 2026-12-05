@@ -170,6 +170,7 @@ const ALLOWED_RISK_LEVELS = new Set(['low', 'medium', 'high']);
 export interface ValidatedVoiceOutput {
   transcript: string;
   replyText: string;
+  needsConfirmation: boolean;
   toolCalls: Array<{
     tool: string;
     args: Record<string, unknown>;
@@ -187,6 +188,7 @@ export const validateVoiceAssistantOutput = (
     typeof raw.replyText === 'string' && raw.replyText.trim().length > 0
       ? raw.replyText.trim().slice(0, 600)
       : 'Siap, ada yang bisa Aiko bantu lagi?';
+  const needsConfirmation = raw.needsConfirmation === true;
 
   const toolCalls: ValidatedVoiceOutput['toolCalls'] = [];
   if (Array.isArray(raw.toolCalls)) {
@@ -210,6 +212,6 @@ export const validateVoiceAssistantOutput = (
     }
   }
 
-  return { transcript, replyText, toolCalls };
+  return { transcript, replyText, needsConfirmation, toolCalls };
 };
 

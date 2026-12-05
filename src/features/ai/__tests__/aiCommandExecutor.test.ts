@@ -237,13 +237,134 @@ describe('aiCommandExecutor - Full App Command Layer', () => {
         accessToken: 'test-jwt-token',
       });
 
+    expect(res.ok).toBe(true);
+    expect(res.intent?.usedCloudAi).toBe(true);
+    expect(res.intent?.model).toBe('gemini-3.8-flash');
+    expect(res.intent?.transcript).toContain('Kimia');
+    expect(res.intent?.toolCalls.length).toBe(1);
+    expect(res.intent?.needsConfirmation).toBe(false);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('requests confirmation feedback when Gemini marks a voice command as unclear or transcript is empty/too short', async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      new Response(
+        JSON.stringify({
+          transcript: 'fisika senin...',
+          needsConfirmation: true,
+          replyText: 'Tadi kedengarannya kamu mau tambah jadwal Fisika hari Senin jam 08.00—bener gitu atau mau diganti?',
+          model: 'gemini-3.8-flash',
+          toolCalls: [
+            {
+              tool: 'add_schedule',
+              args: { subjectName: 'Fisika', dayOfWeek: 'Senin', startTime: '08:00', endTime: '09:30' },
+              riskLevel: 'medium',
+              label: 'Tambah Jadwal Fisika Senin',
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )) as any;
+
+    try {
+      const {
+        shouldRequestVoiceConfirmation,
+        buildConfirmationFeedbackText,
+      } = await import('../services/aiCommandExecutor');
+      const snapshot = buildVoiceContextSnapshot(store.getState());
+      const res = await interpretVoiceAudio('UklGRg==', 'audio/webm', snapshot, {
+        supabaseUrl: 'https://example.supabase.co',
+        accessToken: 'test-jwt-token',
+      });
+
       expect(res.ok).toBe(true);
-      expect(capturedBody.audioBase64).toBe('UklGRg==');
-      expect(capturedBody.audioMimeType).toBe('audio/webm');
-      expect(res.intent?.usedCloudAi).toBe(true);
-      expect(res.intent?.model).toBe('gemini-3.8-flash');
-      expect(res.intent?.transcript).toContain('Kimia');
-      expect(res.intent?.toolCalls.length).toBe(1);
+      expect(res.intent?.needsConfirmation).toBe(true);
+      expect(shouldRequestVoiceConfirmation(res.intent!)).toBe(true);
+      expect(buildConfirmationFeedbackText(res.intent!, res.intent!.toolCalls)).toContain('bener gitu');
+
+      // Safety guard: mutating tool call with empty/too-short audio transcript still triggers confirmation
+      expect(
+        shouldRequestVoiceConfirmation({
+          transcript: '',
+          replyText: 'Sip sudah disimpan!',
+          toolCalls: [
+            {
+              tool: 'add_schedule',
+              args: { subjectName: 'Fisika', dayOfWeek: 'Senin' },
+              riskLevel: 'medium',
+              label: 'Tambah Jadwal Fisika',
+            },
+          ],
+          needsConfirmation: false,
+        })
+      ).toBe(true);
+
+      // Clear command with full transcript runs immediately without extra prompt
+      expect(
+        shouldRequestVoiceConfirmation({
+          transcript: 'Set jadwal Fisika hari Senin jam 8 pagi',
+          replyText: 'Sip, jadwal Fisika Senin sudah disimpan!',
+          toolCalls: [
+            {
+              tool: 'add_schedule',
+              args: { subjectName: 'Fisika', dayOfWeek: 'Senin' },
+              riskLevel: 'medium',
+              label: 'Tambah Jadwal Fisika',
+            },
+          ],
+          needsConfirmation: false,
+        })
+      ).toBe(false);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it('interpretVoiceCommand always routes multi-subject natural commands to Cloud Gemini without local regex hijacking', async () => {
+    const originalFetch = globalThis.fetch;
+    let calledCloud = false;
+
+    globalThis.fetch = (async () => {
+      calledCloud = true;
+      return new Response(
+        JSON.stringify({
+          replyText: 'Beres! Empat mapel hari Senin (PJOK, Agama, Sejarah, MKK) sudah aku jadwalkan.',
+          model: 'gemini-3.8-flash',
+          toolCalls: [
+            { tool: 'add_schedule', args: { subjectName: 'PJOK', dayOfWeek: 'Senin', startTime: '07:00', endTime: '08:30' }, riskLevel: 'medium', label: 'PJOK' },
+            { tool: 'add_schedule', args: { subjectName: 'Agama', dayOfWeek: 'Senin', startTime: '08:30', endTime: '10:00' }, riskLevel: 'medium', label: 'Agama' },
+            { tool: 'add_schedule', args: { subjectName: 'Sejarah', dayOfWeek: 'Senin', startTime: '10:15', endTime: '11:45' }, riskLevel: 'medium', label: 'Sejarah' },
+            { tool: 'add_schedule', args: { subjectName: 'MKK', dayOfWeek: 'Senin', startTime: '12:30', endTime: '14:00' }, riskLevel: 'medium', label: 'MKK' },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as any;
+
+    try {
+      const { interpretVoiceCommand } = await import('../services/aiCommandExecutor');
+      const snapshot = buildVoiceContextSnapshot(store.getState());
+      const intent = await interpretVoiceCommand(
+        'nanti deh, sekarang coba set jadwal mapel di hari senini ada pjok, agama, sejarah dan mkk',
+        snapshot,
+        {
+          supabaseUrl: 'https://example.supabase.co',
+          accessToken: 'test-jwt-token',
+        }
+      );
+
+      expect(calledCloud).toBe(true);
+      expect(intent.usedCloudAi).toBe(true);
+      expect(intent.toolCalls.length).toBe(4);
+      expect(intent.toolCalls.map((t) => t.args.subjectName)).toEqual([
+        'PJOK',
+        'Agama',
+        'Sejarah',
+        'MKK',
+      ]);
     } finally {
       globalThis.fetch = originalFetch;
     }

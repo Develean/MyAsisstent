@@ -37,6 +37,7 @@ export interface ParsedVoiceIntent {
   transcript?: string;
   replyText: string;
   toolCalls: AiVoiceToolCall[];
+  needsConfirmation?: boolean;
   usedCloudAi?: boolean;
   model?: string;
 }
@@ -244,109 +245,9 @@ const toTitleCase = (s: string): string =>
     .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
     .join(' ');
 
-const SUBJECT_STUDY_TIPS: Array<{
-  keywords: string[];
-  label: string;
-  tip: string;
-}> = [
-  {
-    keywords: ['fisika', 'physics', 'gerak', 'gaya', 'newton', 'energi', 'listrik', 'gelombang', 'optik'],
-    label: 'Fisika',
-    tip: 'Yuk kita taklukin Fisika bareng! Mulai dari 3 langkah cepat: (1) pahami konsep & satuan dasarnya dulu sebelum hafal rumus, (2) gambar sketsa/diagram gaya untuk tiap soal cerita, dan (3) kerjain 3 soal bertahap dari mudah ke sedang. Bab apa yang lagi kamu pelajari? Atau mau aku mulai timer fokus 25 menit?',
-  },
-  {
-    keywords: ['matematika', 'mtk', 'math', 'kalkulus', 'aljabar', 'trigonometri', 'integral', 'turunan', 'matriks', 'peluang'],
-    label: 'Matematika',
-    tip: 'Siap bantuin Matematika! Cara paling efektif: (1) catat 1 contoh soal + langkahnya di kertas kosong, (2) tutup solusinya lalu coba kerjain ulang sendiri, dan (3) latihan 3–5 soal variasi biar polanya nempel. Lagi bahas bab apa nih? Mau sekalian mulai fokus 25 menit?',
-  },
-  {
-    keywords: ['kimia', 'chemistry', 'stoikiometri', 'mol', 'reaksi', 'asam', 'basa', 'organik', 'periodik'],
-    label: 'Kimia',
-    tip: 'Ayo bedah Kimia santai aja! Coba urutan ini: (1) pahami pola reaksi & tabel periodiknya dulu, (2) latihan penyetaraan reaksi & konversi mol pelan-pelan, lalu (3) rangkum 5 rumus inti di satu halaman. Bab Kimia mana yang lagi bikin bingung?',
-  },
-  {
-    keywords: ['biologi', 'biology', 'sel', 'genetika', 'anatomi', 'ekosistem', 'metabolisme'],
-    label: 'Biologi',
-    tip: 'Buat Biologi biar cepat nempel tanpa hafalan kaku: (1) bikin peta konsep alur prosesnya, (2) pakai singkatan unik buat istilah Latin, dan (3) jelasin ulang materinya pakai bahasamu sendiri dalam 2 menit. Mau fokus bahas bab Biologi apa hari ini?',
-  },
-  {
-    keywords: ['inggris', 'english', 'grammar', 'tenses', 'vocab', 'reading'],
-    label: 'Bahasa Inggris',
-    tip: 'Yuk latihan Bahasa Inggris! Coba baca 1 paragraf pendek, tandai 5 kosakata baru, lalu buat 1 kalimat sendiri dari tiap kata itu. Kalau mau sekalian set timer fokus 20 menit, tinggal bilang ya!',
-  },
-  {
-    keywords: ['sejarah', 'ekonomi', 'geografi', 'sosiologi', 'pkn', 'indo', 'indonesia'],
-    label: 'materi ini',
-    tip: 'Biar gampang ingat materi bacaan: pakai teknik 5W+1H, bikin timeline singkat poin-poin penting, lalu uji diri sendiri tanpa lihat catatan. Mau aku mulai sesi fokus 25 menit biar makin konsen?',
-  },
-  {
-    keywords: ['informatika', 'komputer', 'coding', 'pemrograman', 'algoritma', 'python', 'javascript'],
-    label: 'Informatika',
-    tip: 'Untuk Informatika/coding, paling cepat langsung praktik: baca 1 konsep, tulis kode mini 10–15 baris, lalu ubah-ubah inputnya biar paham cara kerjanya. Lagi belajar topik apa nih?',
-  },
-];
-
-const tryBuildNaturalConversationReply = (raw: string, lower: string): ParsedVoiceIntent | null => {
-  // Greetings
-  if (/^(?:halo|hai|hi|hello|hey|pagi|selamat\s+(?:pagi|siang|sore|malam)|assalamualaikum|p|yo)\b[!.?,\s]*(?:aiko)?[!.?,\s]*$/i.test(raw)) {
-    return {
-      replyText: 'Hai! Aku Aiko, siap nemenin kamu belajar hari ini. Mau cek jadwal, catat tugas, mulai fokus, atau bahas materi pelajaran nih?',
-      toolCalls: [],
-    };
-  }
-
-  // Gratitude / Acknowledgement
-  if (/^(?:makasih|terima\s*kasih|thanks|thank\s*you|thx|sip|oke|ok|mantap|keren)\b/i.test(lower)) {
-    return {
-      replyText: 'Sama-sama! Semangat terus ya, kalau butuh atur jadwal atau ditemenin belajar panggil aku aja kapan pun.',
-      toolCalls: [],
-    };
-  }
-
-  // Who are you
-  if (/\b(siapa\s+kamu|kamu\s+siapa|kenalan|apa\s+bisa|bisa\s+apa)\b/i.test(lower)) {
-    return {
-      replyText: 'Aku Aiko, teman belajarmu di MyAsisten! Aku bisa bantu atur jadwal kelas, catat PR & ujian, nemenin timer fokus, sampai kasih strategi belajar per mapel. Mau mulai dari mana?',
-      toolCalls: [],
-    };
-  }
-
-  // Motivation / Tired / Stressed
-  if (/\b(capek|lelah|malas|mager|bosan|bosen|stres|stress|ngantuk|pusing|burnout|semangatin|motivasi)\b/i.test(lower)) {
-    return {
-      replyText: 'Tarik napas dulu sebentar ya, wajar banget kok ngerasa capek. Nggak usah langsung lama — coba cicil 10 atau 15 menit aja dulu biar momentumnya jalan. Mau aku set fokus 15 menit yang santai?',
-      toolCalls: [],
-    };
-  }
-
-  // Study help / Tutoring ("bantu belajar fisika", "ajarin matematika", "bingung kimia", "tips belajar")
-  if (
-    /\b(bantu|ajarin|ajari|jelasin|jelaskan|belajar|bingung|susah|sulit|tips|cara\s+belajar|persiapan|review|riview|materi|rumus|paham|ngerti)\b/i.test(
-      lower
-    )
-  ) {
-    const matched = SUBJECT_STUDY_TIPS.find((entry) =>
-      entry.keywords.some((kw) => lower.includes(kw))
-    );
-    if (matched) {
-      return {
-        replyText: matched.tip,
-        toolCalls: [],
-      };
-    }
-    return {
-      replyText:
-        'Siap, yuk belajar bareng! Biar efektif, pilih 1 topik spesifik dulu, baca ringkasannya 10 menit, lalu langsung coba 3 soal latihan. Mapel dan bab apa yang mau kamu kuasai sekarang? Atau bilang "Mulai fokus 25 menit" biar langsung jalan!',
-      toolCalls: [],
-    };
-  }
-
-  return null;
-};
-
 /**
  * Deterministic Indonesian Voice/Text Command Parser.
- * Parses natural Indonesian student commands into safe, validated tool calls.
+ * Parses structured Indonesian student commands into safe, validated tool calls.
  */
 export const parseIndonesianVoiceCommand = (
   transcript: string,
@@ -721,19 +622,13 @@ export const parseIndonesianVoiceCommand = (
     };
   }
 
-  // 10. Natural conversation, study help, and motivation (warm Aiko tutor fallback)
-  const convo = tryBuildNaturalConversationReply(raw, lower);
-  if (convo) {
-    return convo;
-  }
-
-  // Fallback: if time or day was clearly stated, treat as schedule; otherwise friendly Aiko prompt
+  // Fallback: if time or day was clearly stated, treat as schedule; otherwise no-op
   const maybeTime = extractTimeRange(raw);
   const maybeDay = extractDayOfWeek(raw, now);
   if (maybeTime && maybeDay) {
     const subjectName = toTitleCase(cleanEntityPhrase(raw) || 'Sesi Belajar').slice(0, 60);
     return {
-      replyText: `Sip! Jadwal ${subjectName} hari ${maybeDay} jam ${maybeTime.startTime}–${maybeTime.endTime} sudah aku simpan.`,
+      replyText: `Jadwal ${subjectName} hari ${maybeDay} pukul ${maybeTime.startTime} - ${maybeTime.endTime} ditambahkan.`,
       toolCalls: [
         {
           tool: 'add_schedule',
@@ -752,8 +647,7 @@ export const parseIndonesianVoiceCommand = (
   }
 
   return {
-    replyText:
-      'Boleh ceritain lebih detail? Kamu bisa minta aku bantu strategi belajar mapel tertentu, atau langsung suruh atur jadwal, catat PR, dan mulai timer fokus!',
+    replyText: 'Perintah tidak dikenali oleh parser offline.',
     toolCalls: [],
   };
 };

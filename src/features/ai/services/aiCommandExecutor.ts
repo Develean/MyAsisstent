@@ -748,9 +748,8 @@ export const synthesizeGeminiVoiceReply = async (
 };
 
 /**
- * Attempts fast local execution for unambiguous standalone app commands (<1ms latency),
- * and calls Cloud Gemini AI (`voice-assistant`) for natural tutoring, conversation, and
- * multi-turn follow-ups with a snappy 7-second timeout before falling back to local Aiko.
+ * Sends every student text/voice command directly to Cloud Gemini AI (`voice-assistant`).
+ * Never hijacks natural Indonesian commands with rigid local regex or canned template responses.
  */
 export const interpretVoiceCommand = async (
   transcript: string,
@@ -764,62 +763,96 @@ export const interpretVoiceCommand = async (
 ): Promise<ParsedVoiceIntent> => {
   const trimmed = transcript.trim();
   if (!trimmed) {
-    return parseIndonesianVoiceCommand('');
+    return {
+      transcript: '',
+      replyText: 'Ketik atau ucapkan sesuatu dulu ya.',
+      toolCalls: [],
+      usedCloudAi: false,
+    };
   }
 
-  const localParsed = parseIndonesianVoiceCommand(trimmed);
-  const lower = trimmed.toLowerCase();
-  const isContextualFollowUp = /\b(tadi|itu|barusan|eh\s+ganti|ganti\s+jadi|pindah\s+ke|ubah\s+jadi|sama\s+kayak)\b/i.test(
-    lower
-  );
-
-  // Instant zero-latency fast path for crisp standalone app commands (schedules, tasks, exams, focus, nav, queries)
-  if (localParsed.toolCalls.length > 0 && !isContextualFollowUp) {
-    return localParsed;
+  if (!options?.supabaseUrl || !options?.accessToken) {
+    return {
+      transcript: trimmed,
+      replyText:
+        'Aiko AI membutuhkan sesi login cloud (Google/Supabase) yang aktif agar bisa memproses perintahmu dengan Gemini.',
+      toolCalls: [],
+      usedCloudAi: false,
+    };
   }
 
-  // Try Cloud AI Edge Function for natural tutoring, open Q&A, and multi-turn edits
-  if (options?.supabaseUrl && options?.accessToken) {
-    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    const timer = controller ? setTimeout(() => controller.abort(), 7500) : null;
-    try {
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${options.accessToken}`,
-      };
-      if (options.supabaseAnonKey) headers.apikey = options.supabaseAnonKey;
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 15000) : null;
+  try {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${options.accessToken}`,
+    };
+    if (options.supabaseAnonKey) headers.apikey = options.supabaseAnonKey;
 
-      const res = await fetch(`${options.supabaseUrl}/functions/v1/voice-assistant`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          transcript: trimmed,
-          contextSnapshot,
-          conversationHistory: (options.conversationHistory || []).slice(-6),
-        }),
-        ...(controller ? { signal: controller.signal } : {}),
-      });
+    const res = await fetch(`${options.supabaseUrl}/functions/v1/voice-assistant`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        transcript: trimmed,
+        contextSnapshot,
+        conversationHistory: (options.conversationHistory || []).slice(-6),
+      }),
+      ...(controller ? { signal: controller.signal } : {}),
+    });
 
-      if (res.ok) {
-        const data = await res.json();
-        if (typeof data?.replyText === 'string' && Array.isArray(data?.toolCalls)) {
-          return {
-            transcript: typeof data.transcript === 'string' ? data.transcript : trimmed,
-            replyText: data.replyText,
-            toolCalls: data.toolCalls,
-            usedCloudAi: true,
-            model: typeof data.model === 'string' ? data.model : 'gemini-3.5-flash-lite',
-          };
-        }
+    if (res.ok) {
+      const data = await res.json();
+      if (typeof data?.replyText === 'string' && Array.isArray(data?.toolCalls)) {
+        return {
+          transcript: typeof data.transcript === 'string' ? data.transcript : trimmed,
+          replyText: data.replyText,
+          toolCalls: data.toolCalls,
+          needsConfirmation: data.needsConfirmation === true,
+          usedCloudAi: true,
+          model: typeof data.model === 'string' ? data.model : 'gemini-3.8-flash',
+        };
       }
-    } catch {
-      // Smoothly fall back to warm local Aiko tutor & parser
-    } finally {
-      if (timer) clearTimeout(timer);
     }
-  }
 
-  return localParsed;
+    const errData = await res.json().catch(() => ({}));
+    if (res.status === 429 || errData?.code === 'GEMINI_RATE_LIMIT') {
+      return {
+        transcript: trimmed,
+        replyText: 'Kuota Gemini AI sedang penuh sementara. Tunggu sebentar lalu kirim lagi ya.',
+        toolCalls: [],
+        usedCloudAi: false,
+      };
+    }
+    if (res.status === 401) {
+      return {
+        transcript: trimmed,
+        replyText: 'Sesi login cloud sudah kedaluwarsa. Silakan masuk ulang agar Aiko AI aktif kembali.',
+        toolCalls: [],
+        usedCloudAi: false,
+      };
+    }
+    return {
+      transcript: trimmed,
+      replyText:
+        errData?.error ||
+        `Server Aiko AI belum merespons (HTTP ${res.status}). Coba kirim ulang sebentar lagi.`,
+      toolCalls: [],
+      usedCloudAi: false,
+    };
+  } catch (err: any) {
+    const isTimeout = err?.name === 'AbortError';
+    return {
+      transcript: trimmed,
+      replyText: isTimeout
+        ? 'Koneksi ke Aiko AI sedang lambat (timeout). Coba kirim ulang ya.'
+        : 'Gagal terhubung ke server Aiko AI. Periksa koneksi internetmu lalu coba lagi.',
+      toolCalls: [],
+      usedCloudAi: false,
+    };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 };
 
 /**
@@ -920,12 +953,17 @@ export const interpretVoiceAudio = async (
 
     const data = await res.json();
     if (typeof data?.replyText === 'string' && Array.isArray(data?.toolCalls)) {
+      const rawTranscript = typeof data.transcript === 'string' ? data.transcript.trim() : '';
+      const cleanTranscript = rawTranscript
+        ? sanitizeVoiceTranscript(rawTranscript, '')
+        : '';
       return {
         ok: true,
         intent: {
-          transcript: sanitizeVoiceTranscript(data.transcript, '(Perintah Suara)'),
+          transcript: cleanTranscript,
           replyText: data.replyText,
           toolCalls: data.toolCalls,
+          needsConfirmation: data.needsConfirmation === true,
           usedCloudAi: true,
           model: typeof data.model === 'string' ? data.model : 'gemini-3.8-flash',
         },
@@ -938,11 +976,53 @@ export const interpretVoiceAudio = async (
       ok: false,
       error:
         err?.name === 'AbortError'
-          ? 'Server AI terlalu lama merespons (>45 detik). Pastikan Edge Function voice-assistant terbaru sudah di-deploy, lalu coba bicara lagi.'
+          ? 'Server AI terlalu lama merespons. Pastikan Edge Function voice-assistant terbaru sudah di-deploy, lalu coba bicara lagi.'
           : 'Tidak dapat mengirim rekaman suara ke server AI. Periksa koneksi internet atau ketik perintah di bawah.',
     };
   } finally {
     if (timer) clearTimeout(timer);
   }
+};
+
+const READ_ONLY_TOOLS = new Set(['query_summary', 'navigate_to', 'pause_focus', 'reset_focus']);
+
+/**
+ * Determines whether Aiko should pause and ask the user to confirm before running tool calls
+ * (either because Gemini flagged the command as unclear/ambiguous, or because an audio command
+ * with mutating actions arrived with an empty/suspiciously short transcript).
+ */
+export const shouldRequestVoiceConfirmation = (
+  intent: ParsedVoiceIntent,
+  userUtterance?: string
+): boolean => {
+  if (intent.needsConfirmation) return true;
+  const hasMutatingCall = intent.toolCalls.some((c) => !READ_ONLY_TOOLS.has(c.tool));
+  if (!hasMutatingCall) return false;
+
+  const heard = (intent.transcript ?? userUtterance ?? '').trim();
+  if (!heard || heard === '(Perintah Suara)' || heard.length < 5) {
+    return true;
+  }
+  return false;
+};
+
+/**
+ * Formats a concise Indonesian confirmation prompt when Aiko needs to verify an unclear command.
+ */
+export const buildConfirmationFeedbackText = (
+  intent: ParsedVoiceIntent,
+  pendingCalls: AiVoiceToolCall[]
+): string => {
+  if (intent.needsConfirmation && intent.replyText.trim()) {
+    return intent.replyText.trim();
+  }
+  const actionSummary = pendingCalls
+    .map((c) => c.label || c.tool)
+    .filter(Boolean)
+    .join(', ');
+  if (actionSummary) {
+    return `Perintah tadi kurang jelas. Pastikan dulu ya — maksudnya mau jalankan: ${actionSummary}?`;
+  }
+  return intent.replyText || 'Perintahnya kurang jelas nih. Coba ulangi supaya aku nggak salah eksekusi ya!';
 };
 

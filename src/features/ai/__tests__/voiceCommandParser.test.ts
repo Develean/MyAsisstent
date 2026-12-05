@@ -93,18 +93,10 @@ describe('voiceCommandParser - Indonesian Student AI Commands', () => {
     expect(nav.toolCalls[0].args.tab).toBe('Jadwal');
   });
 
-  it('strips redundant "tugas" word from PR titles and gives warm study help for tutoring prompts', () => {
+  it('strips redundant "tugas" word from PR titles cleanly', () => {
     const pr = parseIndonesianVoiceCommand('Tambah tugas PR Fisika deadline besok', refNow);
     expect(pr.toolCalls[0].tool).toBe('create_task');
     expect(pr.toolCalls[0].args.title).toBe('PR Fisika');
-
-    const tutor = parseIndonesianVoiceCommand('bantu belajar fisika', refNow);
-    expect(tutor.toolCalls.length).toBe(0);
-    expect(tutor.replyText.toLowerCase()).toContain('fisika');
-    expect(tutor.replyText).not.toContain('belum yakin perintah itu');
-
-    const greet = parseIndonesianVoiceCommand('halo aiko', refNow);
-    expect(greet.replyText.toLowerCase()).toContain('aiko');
   });
 });
 

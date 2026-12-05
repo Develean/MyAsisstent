@@ -59,6 +59,7 @@ export const TabPttOverlay: React.FC<TabPttOverlayProps> = ({
     const isOffline = statusPill.tone === 'offline';
     const isProcessing = statusPill.tone === 'processing';
     const hasConfirm = Boolean(statusPill.pendingConfirmCalls?.length);
+    const isClarifyConfirm = statusPill.confirmKind === 'clarify';
 
     const bgColor = isError
       ? theme.dangerBg
@@ -73,9 +74,11 @@ export const TabPttOverlay: React.FC<TabPttOverlayProps> = ({
       ? theme.dangerBorder
       : isOffline
         ? theme.borderStrong
-        : theme.dark
-          ? 'rgba(56,189,248,0.34)'
-          : 'rgba(36,116,235,0.24)';
+        : isClarifyConfirm
+          ? theme.accent
+          : theme.dark
+            ? 'rgba(56,189,248,0.34)'
+            : 'rgba(36,116,235,0.24)';
     const textColor = isError
       ? theme.dangerText
       : isOffline
@@ -91,11 +94,24 @@ export const TabPttOverlay: React.FC<TabPttOverlayProps> = ({
             ) : null}
             <View style={{ flex: 1 }}>
               {statusPill.badge ? (
-                <Text style={[styles.badgeText, { color: theme.accent }]}>
+                <Text
+                  style={[
+                    styles.badgeText,
+                    { color: isError ? theme.dangerText : theme.accent },
+                  ]}
+                >
                   {statusPill.badge}
                 </Text>
               ) : null}
-              <Text style={[styles.pttHudTextLeft, { color: textColor }]} numberOfLines={3}>
+              {statusPill.heardTranscript ? (
+                <Text
+                  style={[styles.heardTranscriptText, { color: theme.textMuted }]}
+                  numberOfLines={2}
+                >
+                  Terdengar: &ldquo;{statusPill.heardTranscript}&rdquo;
+                </Text>
+              ) : null}
+              <Text style={[styles.pttHudTextLeft, { color: textColor }]} numberOfLines={4}>
                 {statusPill.text}
               </Text>
             </View>
@@ -121,12 +137,17 @@ export const TabPttOverlay: React.FC<TabPttOverlayProps> = ({
                 <Text style={[styles.confirmCancelText, { color: theme.textSub }]}>Batal</Text>
               </TouchableOpacity>
               <TouchableOpacity
-                style={[styles.confirmOkBtn, { backgroundColor: theme.dangerText }]}
+                style={[
+                  styles.confirmOkBtn,
+                  { backgroundColor: isClarifyConfirm ? theme.accent : theme.dangerText },
+                ]}
                 onPress={onConfirmHighRisk}
                 activeOpacity={0.85}
               >
                 <Check size={13} color="#FFFFFF" />
-                <Text style={styles.confirmOkText}>Ya, Jalankan</Text>
+                <Text style={styles.confirmOkText}>
+                  {isClarifyConfirm ? 'Ya, Sesuai' : 'Ya, Jalankan'}
+                </Text>
               </TouchableOpacity>
             </View>
           ) : null}
@@ -185,6 +206,12 @@ const styles = StyleSheet.create({
     fontSize: 10.5,
     fontWeight: '700',
     marginBottom: 2,
+  },
+  heardTranscriptText: {
+    fontSize: 11,
+    fontStyle: 'italic',
+    lineHeight: 15,
+    marginBottom: 3,
   },
   pttHudDot: {
     width: 9,

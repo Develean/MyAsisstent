@@ -293,7 +293,8 @@ ${contextSummary}
 
 Balas HANYA dalam format JSON valid dengan struktur:
 {
-  "transcript": "transkrip persis ucapan suara pengguna dalam bahasa Indonesia (jika audio tidak jelas/hening, isi string kosong \"\")",
+  "transcript": "transkrip persis ucapan suara pengguna dalam bahasa Indonesia (jika audio tidak jelas/hening/hanya noise, isi string kosong \"\")",
+  "needsConfirmation": false,
   "replyText": "balasan luwes, hangat, dan bersahabat bergaya Aiko dalam bahasa Indonesia (2-4 kalimat ringkas yang langsung membantu — kalau ditanya materi pelajaran seperti Fisika/Matematika/Kimia, jelaskan konsep atau langkah belajar konkret dengan jelas; tanpa emoji, tanpa markdown)",
   "toolCalls": [
     {
@@ -307,12 +308,17 @@ Balas HANYA dalam format JSON valid dengan struktur:
 
 Aturan PENTING:
 - Kamu adalah Aiko! Gunakan gaya bicara santai, ceria, dan bersahabat (misal pakai "aku/kamu", "Sip!", "Oke beres!", "Yuk!"), tapi tetap jelas dan ringkas.
-- Manfaatkan riwayat percakapan sebelumnya jika pengguna menyambung perintah (misal "eh ganti jadi jam 10 aja" atau "pindah ke hari Rabu" merujuk pada item yang baru dibahas).
-- Field "transcript" HANYA boleh berisi kata-kata yang benar-benar diucapkan pengguna. DILARANG menyalin instruksi atau JSON konteks ke "transcript".
-- Jika audio hening atau tidak jelas, isi "transcript": "", "toolCalls": [], dan minta pengguna mengulanginya dengan santai di "replyText".
+- Manfaatkan riwayat percakapan sebelumnya jika pengguna menyambung perintah (misal "eh ganti jadi jam 10 aja", "iya bener", atau "pindah ke hari Rabu" merujuk pada item yang baru dibahas).
+- Field "transcript" HANYA boleh berisi kata-kata yang benar-benar diucapkan pengguna. DILARANG menyalin instruksi atau mengarang isi dari JSON konteks ke "transcript".
+- ANTI-HALUSINASI AUDIO: Jika audio hening, bising, terpotong parah, atau tidak ada ucapan yang bisa dipastikan, WAJIB isi "transcript": "", "needsConfirmation": false, "toolCalls": [], dan minta pengguna mengulanginya dengan santai di "replyText". JANGAN pernah menebak perintah dari contextSnapshot!
+- KONFIRMASI PERINTAH KURANG JELAS: Jika ucapan/teks pengguna terpotong, agak ambigu, suara kurang jelas, atau ada detail penting yang harus ditebak (misalnya nama mapel/hari/jam/judul tugas tidak terdengar pasti atau niat aksinya masih meragukan):
+  1. WAJIB set "needsConfirmation": true.
+  2. Di "replyText", JANGAN bilang sudah disimpan/dijalankan — sebaliknya ulangi apa yang kamu tangkap dan tanya apakah sudah sesuai (contoh: "Tadi kedengarannya kamu mau tambah jadwal Fisika hari Senin jam 08.00—bener gitu atau mau diganti?").
+  3. Jika dugaan aksinya cukup dekat untuk dikonfirmasi dengan 1 klik, sertakan rencana aksinya di "toolCalls" (aplikasi akan menahan eksekusi sampai pengguna klik konfirmasi). Jika perintahnya terlalu kabur, isi "toolCalls": [] dan tanyakan detail yang kurang.
+- Jika perintah sudah jelas dan tidak meragukan (atau pengguna mengonfirmasi jawaban sebelumnya seperti "iya bener"/"lanjut"), set "needsConfirmation": false.
 
 Panduan args:
-- add_schedule: { subjectName, dayOfWeek ("Senin".."Minggu"), startTime ("HH:mm"), endTime ("HH:mm"), room?, specificDate? ("YYYY-MM-DD" hanya jika untuk satu tanggal spesifik) } (riskLevel: "medium")
+- add_schedule: { subjectName, dayOfWeek ("Senin".."Minggu"), startTime ("HH:mm"), endTime ("HH:mm"), room?, specificDate? ("YYYY-MM-DD" hanya jika untuk satu tanggal spesifik) } (riskLevel: "medium"). PENTING: Jika pengguna menyebut BANYAK mapel sekaligus dalam satu kalimat (misal "hari senin ada pjok, agama, sejarah dan mkk", termasuk typo seperti "senini" -> "Senin"), buat toolCall add_schedule TERPISAH untuk SETIAP mapel dengan jam berurutan yang rapi (misal 07:00-08:30, 08:30-10:00, 10:15-11:45, 12:30-14:00) jika jam belum disebutkan, dan JANGAN pernah menggabungkan nama beberapa mapel atau kata pengantar ("nanti deh", "sekarang") ke dalam satu subjectName!
 - update_schedule: { id?, query, newSubjectName?, dayOfWeek?, startTime?, endTime?, room?, specificDate? } (riskLevel: "medium")
 - create_task: { title, deadlineDate ("YYYY-MM-DD"), deadlineTime? ("HH:mm"), priority ("low"|"normal"|"urgent"), subjectName?, autoSubtasks: true } (riskLevel: "medium")
 - update_task: { id?, query, newTitle?, deadlineDate?, deadlineTime?, priority? } (riskLevel: "medium")
@@ -342,7 +348,8 @@ Panduan args:
     const currentParts: any[] = [];
     if (audioBase64) {
       const rawMime = String(audioMimeType || 'audio/webm').split(';')[0].trim().toLowerCase();
-      const cleanMime = rawMime === 'audio/mp4' ? 'audio/m4a' : rawMime;
+      const cleanMime =
+        rawMime === 'audio/m4a' || rawMime === 'audio/x-m4a' ? 'audio/mp4' : rawMime;
       currentParts.push({
         inline_data: {
           mime_type: cleanMime,
@@ -350,7 +357,7 @@ Panduan args:
         },
       });
       currentParts.push({
-        text: 'Transkripsikan ucapan di audio tersebut dan eksekusi perintahnya sesuai format JSON.',
+        text: 'Dengarkan audio ini dengan teliti. Transkripsikan persis kata yang terdengar tanpa mengarang dari konteks. Jika suara tidak jelas/hening, kosongkan transcript dan toolCalls. Jika perintah kurang jelas atau meragukan, set needsConfirmation: true dan tanyakan konfirmasi dulu di replyText.',
       });
     } else {
       currentParts.push({
@@ -426,10 +433,25 @@ Panduan args:
         continue;
       }
 
+      const hasRawAudioTranscript =
+        typeof validated.transcript === 'string' && validated.transcript.trim().length > 0;
       const safeTranscript = sanitizeTranscript(
         validated.transcript,
-        audioBase64 ? '(Perintah Suara)' : transcript
+        audioBase64 ? '' : transcript
       );
+
+      // Guard against hallucinated actions when audio had no intelligible speech
+      if (audioBase64 && (!hasRawAudioTranscript || !safeTranscript)) {
+        return makeJsonResponse(req, {
+          transcript: '',
+          replyText:
+            validated.replyText ||
+            'Maaf, suaramu tadi kurang terdengar jelas. Coba tahan mikrofon dan ucapkan ulang pelan-pelan ya!',
+          needsConfirmation: false,
+          toolCalls: [],
+          model: modelId,
+        });
+      }
 
       return makeJsonResponse(req, {
         ...validated,
