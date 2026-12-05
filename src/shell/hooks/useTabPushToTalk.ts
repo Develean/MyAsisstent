@@ -64,6 +64,7 @@ export function useTabPushToTalk(
 
   const pttHoldingRef = useRef(false);
   const pttRecordingStartedRef = useRef(false);
+  const pttActuallyListeningRef = useRef(false);
   const pttHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const singleTapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastTapAtRef = useRef(0);
@@ -407,18 +408,23 @@ export function useTabPushToTalk(
   const startTabPttRecording = useCallback(async () => {
     if (!pttHoldingRef.current || selectIsEffectiveOffline(store.getState())) return;
     pttRecordingStartedRef.current = true;
+    pttActuallyListeningRef.current = false;
     SpeechRecognitionService.stopSpeaking();
     setTabPttInterim('');
-    dismissStatusPill();
+    showStatusPill('Menyiapkan mikrofon…', 'processing', 0);
     triggerHaptic('medium');
 
     const res = await SpeechRecognitionService.startListening(
       {
         onStart: (mode) => {
           if (!pttHoldingRef.current) {
+            pttActuallyListeningRef.current = false;
+            dismissStatusPill();
             SpeechRecognitionService.stopListening(true);
             return;
           }
+          pttActuallyListeningRef.current = true;
+          dismissStatusPill();
           setIsTabPttListening(true);
           setTabPttMode(mode);
         },
@@ -452,10 +458,13 @@ export function useTabPushToTalk(
     if (!res.started) {
       pttHoldingRef.current = false;
       pttRecordingStartedRef.current = false;
+      pttActuallyListeningRef.current = false;
       setIsTabPttListening(false);
       setTabPttMode(null);
       if (res.fallbackReason) {
         showStatusPill(res.fallbackReason, 'error', 3400);
+      } else {
+        dismissStatusPill();
       }
     }
   }, [dismissStatusPill, processHeadlessTranscript, processHeadlessAudio, showStatusPill]);
@@ -484,8 +493,15 @@ export function useTabPushToTalk(
 
     // Direct Push-to-Talk: stop recording & process inline WITHOUT opening any popup modal!
     if (pttRecordingStartedRef.current) {
+      const wasListening = pttActuallyListeningRef.current;
       pttRecordingStartedRef.current = false;
-      await SpeechRecognitionService.stopListening(false);
+      pttActuallyListeningRef.current = false;
+      if (!wasListening) {
+        await SpeechRecognitionService.stopListening(true);
+        showStatusPill('Tahan sebentar sampai muncul "Mendengarkan" lalu bicara ya.', 'info', 2600);
+      } else {
+        await SpeechRecognitionService.stopListening(false);
+      }
       setIsTabPttListening(false);
       setTabPttMode(null);
       return;

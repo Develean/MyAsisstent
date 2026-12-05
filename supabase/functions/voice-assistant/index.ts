@@ -84,6 +84,133 @@ function sanitizeTranscript(rawTranscript: unknown, fallback: string): string {
   return cleaned.slice(0, 300);
 }
 
+const supportsMinimalThinking = (id: string): boolean =>
+  id === 'gemini-3.5-flash-lite' || id === 'gemini-3.6-flash';
+
+function isSilenceMarker(text: string): boolean {
+  const norm = text.trim().toLowerCase();
+  if (!norm) return true;
+  if (
+    norm === '[silence]' ||
+    norm === 'silence' ||
+    norm === '[no_speech]' ||
+    norm === '[inaudible]' ||
+    norm === '(silence)' ||
+    norm === '...' ||
+    norm.startsWith('[silence') ||
+    norm.startsWith('[inaudible')
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Stage 1 (Blind Verbatim Transcription):
+ * Transcribes raw audio with ZERO app context/tool schemas so Gemini can NEVER
+ * hallucinate schedules or delete commands from contextSnapshot when the user says
+ * something short like "hello" or when audio is silent/clipped.
+ */
+async function transcribeAudioBlind(
+  audioBase64: string,
+  audioMimeType: string,
+  geminiApiKey: string,
+  preferredModel: string
+): Promise<{ ok: boolean; transcript: string; model?: string; status: number; detail?: string }> {
+  const rawMime = String(audioMimeType || 'audio/webm').split(';')[0].trim().toLowerCase();
+  // Official Gemini API audio docs list audio/m4a (not audio/mp4) for M4A/MP4 audio containers
+  const cleanMime =
+    rawMime === 'audio/mp4' || rawMime === 'audio/x-m4a' ? 'audio/m4a' : rawMime;
+
+  const sttModels = Array.from(
+    new Set(['gemini-3.5-flash-lite', 'gemini-3.6-flash', preferredModel, 'gemini-3.8-flash'])
+  );
+
+  let lastStatus = 502;
+  let lastDetail = '';
+
+  for (const modelId of sttModels) {
+    const generationConfig: Record<string, unknown> = {
+      temperature: 0.0,
+      maxOutputTokens: 256,
+    };
+    if (modelId.startsWith('gemini-3') || modelId.startsWith('gemini-4')) {
+      generationConfig.thinkingConfig = {
+        thinkingLevel: supportsMinimalThinking(modelId) ? 'minimal' : 'low',
+      };
+    }
+
+    const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent`;
+    let res: Response;
+    try {
+      res = await fetch(geminiUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': geminiApiKey,
+        },
+        body: JSON.stringify({
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  inline_data: {
+                    mime_type: cleanMime,
+                    data: audioBase64,
+                  },
+                },
+                {
+                  text:
+                    'You are a strict verbatim speech-to-text transcriber. Transcribe ONLY the exact words clearly spoken in this audio (Indonesian, English, or mixed). Output ONLY plain text with no quotes or explanation. Keep short greetings or single words exact (for example: hello, halo, hai, tes). NEVER guess or invent words that are not clearly spoken. If the audio is silent, only background noise, breath, or unintelligible, reply with exactly: [SILENCE]',
+                },
+              ],
+            },
+          ],
+          generationConfig,
+        }),
+        signal: AbortSignal.timeout(10000),
+      });
+    } catch {
+      lastStatus = 504;
+      continue;
+    }
+
+    if (!res.ok) {
+      lastStatus = res.status;
+      const errJson = await res.json().catch(() => null);
+      const upstreamMsg =
+        typeof errJson?.error?.message === 'string' ? errJson.error.message.slice(0, 220) : '';
+      if (upstreamMsg) lastDetail = upstreamMsg;
+
+      if ([404, 429, 500, 502, 503, 504].includes(res.status)) continue;
+      if (res.status === 400 && !upstreamMsg.toLowerCase().includes('api key')) continue;
+      return { ok: false, transcript: '', status: res.status, detail: lastDetail, model: modelId };
+    }
+
+    const data = await res.json();
+    const parts = data.candidates?.[0]?.content?.parts || [];
+    const textPart =
+      parts.find((p: any) => !p?.thought && typeof p?.text === 'string') || parts[0];
+    const rawText = String(textPart?.text || '')
+      .trim()
+      .replace(/^["'`]+|["'`]+$/g, '')
+      .trim();
+
+    if (isSilenceMarker(rawText)) {
+      return { ok: true, transcript: '', status: 200, model: modelId };
+    }
+    return {
+      ok: true,
+      transcript: sanitizeTranscript(rawText, ''),
+      status: 200,
+      model: modelId,
+    };
+  }
+
+  return { ok: false, transcript: '', status: lastStatus, detail: lastDetail };
+}
+
 async function handleTtsRequest(
   req: Request,
   text: unknown,
@@ -333,6 +460,51 @@ Panduan args:
 - navigate_to: { tab ("Beranda"|"Jadwal"|"Fokus"|"Profil") } (riskLevel: "low")
 - Untuk obrolan santai atau pertanyaan belajar biasa (tutor Q&A), jawab langsung dengan gaya Aiko di replyText dan toolCalls: [].`;
 
+    // Stage 1: If audio was sent, transcribe it BLIND first (zero app context / tool bias)
+    // so short words like "hello" or silence can NEVER hallucinate schedule/delete commands.
+    let effectiveTranscript = transcript;
+    if (audioBase64) {
+      const sttRes = await transcribeAudioBlind(
+        audioBase64,
+        audioMimeType,
+        geminiApiKey,
+        geminiModel
+      );
+      if (!sttRes.ok) {
+        return makeJsonResponse(
+          req,
+          {
+            code:
+              sttRes.status === 429
+                ? 'GEMINI_RATE_LIMIT'
+                : sttRes.status === 400 || sttRes.status === 403
+                  ? 'GEMINI_ERROR'
+                  : 'GEMINI_OVERLOADED',
+            error:
+              sttRes.status === 429
+                ? 'Kuota permintaan Gemini AI tercapai sementara. Coba lagi dalam beberapa saat.'
+                : sttRes.status === 400 || sttRes.status === 403
+                  ? `Gemini HTTP ${sttRes.status}`
+                  : 'Server Gemini AI sedang sibuk. Coba tahan mikrofon dan ucapkan ulang.',
+            detail: sttRes.detail || undefined,
+            model: sttRes.model,
+          },
+          sttRes.status === 429 ? 429 : sttRes.status === 400 || sttRes.status === 403 ? 502 : 503
+        );
+      }
+      if (!sttRes.transcript) {
+        return makeJsonResponse(req, {
+          transcript: '',
+          needsConfirmation: false,
+          replyText:
+            'Suaramu tadi belum terdengar jelas nih. Tunggu indikator "Mendengarkan" muncul dulu lalu bicara dekat mikrofon ya!',
+          toolCalls: [],
+          model: sttRes.model || 'gemini-3.5-flash-lite',
+        });
+      }
+      effectiveTranscript = sttRes.transcript;
+    }
+
     const contents: any[] = [];
     if (Array.isArray(conversationHistory)) {
       for (const turn of conversationHistory.slice(-6)) {
@@ -345,34 +517,16 @@ Panduan args:
       }
     }
 
-    const currentParts: any[] = [];
-    if (audioBase64) {
-      const rawMime = String(audioMimeType || 'audio/webm').split(';')[0].trim().toLowerCase();
-      const cleanMime =
-        rawMime === 'audio/m4a' || rawMime === 'audio/x-m4a' ? 'audio/mp4' : rawMime;
-      currentParts.push({
-        inline_data: {
-          mime_type: cleanMime,
-          data: audioBase64,
-        },
-      });
-      currentParts.push({
-        text: 'Dengarkan audio ini dengan teliti. Transkripsikan persis kata yang terdengar tanpa mengarang dari konteks. Jika suara tidak jelas/hening, kosongkan transcript dan toolCalls. Jika perintah kurang jelas atau meragukan, set needsConfirmation: true dan tanyakan konfirmasi dulu di replyText.',
-      });
-    } else {
-      currentParts.push({
-        text: transcript,
-      });
-    }
-    contents.push({ role: 'user', parts: currentParts });
+    // Stage 2: Fast text-only intent understanding using the verified verbatim transcript
+    contents.push({ role: 'user', parts: [{ text: effectiveTranscript }] });
 
-    // For text chat, prefer fastest lite/flash tier first; for multimodal audio, prefer flagship flash
-    const candidateModels = audioBase64
-      ? Array.from(new Set([geminiModel, 'gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite']))
-      : Array.from(new Set(['gemini-3.5-flash-lite', geminiModel, 'gemini-3.8-flash', 'gemini-3.6-flash']));
+    const candidateModels = Array.from(
+      new Set(['gemini-3.5-flash-lite', geminiModel, 'gemini-3.8-flash', 'gemini-3.6-flash'])
+    );
 
     let lastStatus = 502;
-    const perModelTimeoutMs = audioBase64 ? 11000 : 7000;
+    let lastErrorDetail = '';
+    const perModelTimeoutMs = 8000;
 
     for (const modelId of candidateModels) {
       const generationConfig: Record<string, unknown> = {
@@ -380,8 +534,10 @@ Panduan args:
         temperature: 0.35,
         maxOutputTokens: 1024,
       };
-      if (modelId.startsWith('gemini-3')) {
-        generationConfig.thinkingConfig = { thinkingLevel: 'minimal' };
+      if (modelId.startsWith('gemini-3') || modelId.startsWith('gemini-4')) {
+        generationConfig.thinkingConfig = {
+          thinkingLevel: supportsMinimalThinking(modelId) ? 'minimal' : 'low',
+        };
       }
 
       const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent`;
@@ -407,7 +563,19 @@ Panduan args:
 
       if (!geminiRes.ok) {
         lastStatus = geminiRes.status;
+        const errJson = await geminiRes.json().catch(() => null);
+        const upstreamMsg =
+          typeof errJson?.error?.message === 'string' ? errJson.error.message.slice(0, 220) : '';
+        if (upstreamMsg) lastErrorDetail = upstreamMsg;
+
         if ([404, 429, 500, 502, 503, 504].includes(geminiRes.status)) {
+          continue;
+        }
+        // Fail fast on bad API key; otherwise fall back to next candidate model
+        if (
+          geminiRes.status === 400 &&
+          !upstreamMsg.toLowerCase().includes('api key')
+        ) {
           continue;
         }
         return makeJsonResponse(
@@ -415,6 +583,7 @@ Panduan args:
           {
             code: 'GEMINI_ERROR',
             error: `Gemini HTTP ${geminiRes.status}`,
+            detail: lastErrorDetail || undefined,
             model: modelId,
           },
           502
@@ -433,29 +602,10 @@ Panduan args:
         continue;
       }
 
-      const hasRawAudioTranscript =
-        typeof validated.transcript === 'string' && validated.transcript.trim().length > 0;
-      const safeTranscript = sanitizeTranscript(
-        validated.transcript,
-        audioBase64 ? '' : transcript
-      );
-
-      // Guard against hallucinated actions when audio had no intelligible speech
-      if (audioBase64 && (!hasRawAudioTranscript || !safeTranscript)) {
-        return makeJsonResponse(req, {
-          transcript: '',
-          replyText:
-            validated.replyText ||
-            'Maaf, suaramu tadi kurang terdengar jelas. Coba tahan mikrofon dan ucapkan ulang pelan-pelan ya!',
-          needsConfirmation: false,
-          toolCalls: [],
-          model: modelId,
-        });
-      }
-
+      // Always preserve the verified Stage 1 verbatim transcript so Stage 2 cannot distort it
       return makeJsonResponse(req, {
         ...validated,
-        transcript: safeTranscript,
+        transcript: effectiveTranscript,
         model: modelId,
       });
     }
@@ -463,13 +613,21 @@ Panduan args:
     return makeJsonResponse(
       req,
       {
-        code: lastStatus === 429 ? 'GEMINI_RATE_LIMIT' : 'GEMINI_OVERLOADED',
+        code:
+          lastStatus === 429
+            ? 'GEMINI_RATE_LIMIT'
+            : lastStatus === 400 || lastStatus === 403
+              ? 'GEMINI_ERROR'
+              : 'GEMINI_OVERLOADED',
         error:
           lastStatus === 429
             ? 'Kuota permintaan Gemini AI tercapai sementara. Coba lagi dalam beberapa saat.'
-            : 'Server Gemini AI sedang mengalami lonjakan trafik tinggi (503). Coba tahan mikrofon dan bicara lagi beberapa detik lagi.',
+            : lastStatus === 400 || lastStatus === 403
+              ? `Gemini HTTP ${lastStatus}`
+              : 'Server Gemini AI sedang mengalami lonjakan trafik tinggi (503). Coba tahan mikrofon dan bicara lagi beberapa detik lagi.',
+        detail: lastErrorDetail || undefined,
       },
-      lastStatus === 429 ? 429 : 503
+      lastStatus === 429 ? 429 : lastStatus === 400 || lastStatus === 403 ? 502 : 503
     );
   } catch (err) {
     console.error('[voice-assistant] Unexpected error:', err);

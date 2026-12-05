@@ -375,7 +375,8 @@ export const SpeechRecognitionService = {
 
         activeMediaRecorder = recorder;
         activeRecordingStartedAt = Date.now();
-        recorder.start(250);
+        // Record as a single complete container blob so WebM headers are always intact
+        recorder.start();
         callbacks.onStart?.('media-recorder');
 
         activeAutoStopTimer = setTimeout(() => {
@@ -523,7 +524,7 @@ export const SpeechRecognitionService = {
             return;
           }
           const base64 = await blobToBase64(blob);
-          cb?.onAudioRecorded?.(base64, 'audio/mp4');
+          cb?.onAudioRecorded?.(base64, 'audio/m4a');
         }
       } catch {
         cb?.onEnd?.();

@@ -945,9 +945,14 @@ export const interpretVoiceAudio = async (
             'Server Gemini AI sedang mengalami lonjakan trafik sementara (503). Tunggu beberapa detik lalu tahan mikrofon dan ucapkan ulang.',
         };
       }
+      const errParts = [
+        typeof errData?.error === 'string' ? errData.error.trim() : '',
+        typeof errData?.detail === 'string' ? errData.detail.trim() : '',
+      ].filter(Boolean);
+      const detailSnippet = errParts.length > 0 ? ` (${errParts.join(': ').slice(0, 110)})` : '';
       return {
         ok: false,
-        error: `Gagal memproses suara di Gemini AI (HTTP ${res.status}). Coba tahan mikrofon dan ucapkan ulang.`,
+        error: `Gagal memproses suara di Gemini AI (HTTP ${res.status})${detailSnippet}. Coba tahan mikrofon dan ucapkan ulang.`,
       };
     }
 
