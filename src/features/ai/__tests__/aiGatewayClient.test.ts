@@ -1,28 +1,37 @@
-import { describe, it, expect, beforeEach, mock } from 'bun:test';
+import { describe, it, expect, beforeEach, afterEach, mock, spyOn } from 'bun:test';
 import { ScheduleSlot } from '../../scheduler/types/schedulerTypes';
 
 let mockAccessToken: string | null = 'mock_jwt_token';
 
+const actualSupabaseAuth = await import('../../auth/services/supabaseAuth');
+
 mock.module('../../auth/services/supabaseAuth', () => ({
+  ...actualSupabaseAuth,
   SUPABASE_URL: 'https://mock.supabase.co',
   SUPABASE_ANON_KEY: 'mock_supabase_anon_key_1234567890',
   isSupabaseConfigured: true,
-  supabase: {
-    auth: {
-      getSession: async () => ({
-        data: { session: mockAccessToken ? { access_token: mockAccessToken } : null },
-        error: null,
-      }),
-    },
-  },
 }));
 
 const { AiGatewayClient } = await import('../services/aiGatewayClient');
+
+let sessionSpy: { mockRestore: () => void } | null = null;
 
 describe('AiGatewayClient', () => {
   beforeEach(() => {
     mockAccessToken = 'mock_jwt_token';
     AiGatewayClient.resetSnapshotCache();
+    sessionSpy = spyOn(actualSupabaseAuth.supabase.auth, 'getSession').mockImplementation(
+      async () =>
+        ({
+          data: { session: mockAccessToken ? { access_token: mockAccessToken } : null },
+          error: null,
+        }) as any
+    );
+  });
+
+  afterEach(() => {
+    sessionSpy?.mockRestore();
+    sessionSpy = null;
   });
 
   const cleanSlots: ScheduleSlot[] = [

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, mock } from 'bun:test';
+import { describe, it, expect, beforeEach, afterEach, mock, spyOn } from 'bun:test';
 import * as nodeCrypto from 'node:crypto';
 import { Database } from 'bun:sqlite';
 
@@ -34,14 +34,7 @@ mock.module('expo-crypto', () => ({
   },
 }));
 
-mock.module('../../auth/services/supabaseAuth', () => ({
-  supabase: {
-    auth: {
-      getSession: async () => ({ data: { session: null }, error: null }),
-      signOut: async () => ({ error: null }),
-    },
-  },
-}));
+const { supabase } = await import('../../auth/services/supabaseAuth');
 
 let testDb: Database;
 
@@ -69,13 +62,28 @@ mock.module('../../../db/client', () => ({
 }));
 
 const { LocalDataRepository } = await import('../../../db/repository');
+const { SecureStorageAdapter } = await import('../../../shared/utils/secureStorage');
 const { OfflineSyncQueueService } = await import('../../network/services/offlineSyncQueue');
 const { GoogleDriveSyncOrchestrator } = await import('../services/googleDriveSyncOrchestrator');
 const { DriveSyncEngine } = await import('../services/driveSyncEngine');
 
+let supaSpies: Array<{ mockRestore: () => void }> = [];
+
 describe('GoogleDriveSyncOrchestrator - Per-Account Google Drive Storage', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     secureStoreMap.clear();
+    await SecureStorageAdapter.removeItem('gdrive_access_token');
+    await SecureStorageAdapter.removeItem('gdrive_refresh_token');
+    await SecureStorageAdapter.removeItem('gdrive_account_email');
+    await SecureStorageAdapter.removeItem('gdrive_last_sync_at');
+    supaSpies = [
+      spyOn(supabase.auth, 'getSession').mockImplementation(
+        async () => ({ data: { session: null }, error: null }) as any
+      ),
+      spyOn(supabase.auth, 'signOut').mockImplementation(
+        async () => ({ error: null }) as any
+      ),
+    ];
     testDb = new Database(':memory:');
     testDb.exec('PRAGMA foreign_keys = ON;');
     testDb.exec(`
@@ -185,9 +193,14 @@ describe('GoogleDriveSyncOrchestrator - Per-Account Google Drive Storage', () =>
       );
     `);
 
-    secureStoreMap.set('gdrive_access_token', 'valid_google_token');
-    secureStoreMap.set('gdrive_refresh_token', 'valid_refresh_token');
-    secureStoreMap.set('gdrive_account_email', 'akmal@gmail.com');
+    await SecureStorageAdapter.setItem('gdrive_access_token', 'valid_google_token');
+    await SecureStorageAdapter.setItem('gdrive_refresh_token', 'valid_refresh_token');
+    await SecureStorageAdapter.setItem('gdrive_account_email', 'akmal@gmail.com');
+  });
+
+  afterEach(() => {
+    for (const s of supaSpies) s.mockRestore();
+    supaSpies = [];
   });
 
   it('exports ONLY domain tables and strictly excludes credentials', () => {
@@ -244,7 +257,7 @@ describe('GoogleDriveSyncOrchestrator - Per-Account Google Drive Storage', () =>
       expect(res.hadRemoteData).toBe(false);
       expect(uploadedMethod).toBe('POST');
       expect(OfflineSyncQueueService.getPendingCount()).toBe(0);
-      expect(secureStoreMap.get('gdrive_last_sync_at')).toBe('2026-11-27T15:00:00.000Z');
+      expect(await SecureStorageAdapter.getItem('gdrive_last_sync_at')).toBe('2026-11-27T15:00:00.000Z');
     } finally {
       globalThis.fetch = originalFetch;
     }
@@ -374,7 +387,7 @@ describe('GoogleDriveSyncOrchestrator - Per-Account Google Drive Storage', () =>
       const res = await GoogleDriveSyncOrchestrator.syncNow();
       expect(res.ok).toBe(true);
       expect(findAttempts).toBe(2);
-      expect(secureStoreMap.get('gdrive_access_token')).toBe('brand_new_drive_token');
+      expect(await SecureStorageAdapter.getItem('gdrive_access_token')).toBe('brand_new_drive_token');
     } finally {
       globalThis.fetch = originalFetch;
     }

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, mock } from 'bun:test';
+import { describe, it, expect, beforeEach, afterEach, mock, spyOn } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { ScheduleSlot, TaskDeadline, AiScheduleProposal } from '../../scheduler/types/schedulerTypes';
 
@@ -27,21 +27,20 @@ mock.module('../../../db/client', () => ({
   getRawDb: () => mockDbAdapter,
 }));
 
-mock.module('../../auth/services/supabaseAuth', () => ({
-  supabase: {
-    auth: {
-      getSession: async () => ({
-        data: { session: { access_token: 'mock_jwt_token' } },
-        error: null,
-      }),
-    },
-  },
-}));
-
+const { supabase } = await import('../../auth/services/supabaseAuth');
 const { AutonomousController } = await import('../services/autonomousController');
+
+let sessionSpy: { mockRestore: () => void } | null = null;
 
 describe('AutonomousController', () => {
   beforeEach(() => {
+    sessionSpy = spyOn(supabase.auth, 'getSession').mockImplementation(
+      async () =>
+        ({
+          data: { session: { access_token: 'mock_jwt_token' } },
+          error: null,
+        }) as any
+    );
     testDb = new Database(':memory:');
     testDb.exec(`
       CREATE TABLE schedules (
@@ -95,6 +94,11 @@ describe('AutonomousController', () => {
         is_undone INTEGER NOT NULL DEFAULT 0
       );
     `);
+  });
+
+  afterEach(() => {
+    sessionSpy?.mockRestore();
+    sessionSpy = null;
   });
 
   it('ignores triggers coming from source: ai or undo (infinite loop prevention)', async () => {
