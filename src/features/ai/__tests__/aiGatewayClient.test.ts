@@ -5,6 +5,7 @@ let mockAccessToken: string | null = 'mock_jwt_token';
 
 mock.module('../../auth/services/supabaseAuth', () => ({
   SUPABASE_URL: 'https://mock.supabase.co',
+  SUPABASE_ANON_KEY: 'mock_supabase_anon_key_1234567890',
   isSupabaseConfigured: true,
   supabase: {
     auth: {

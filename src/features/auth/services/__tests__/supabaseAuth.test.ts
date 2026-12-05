@@ -1,18 +1,30 @@
 import { describe, it, expect } from 'bun:test';
-import { SupabaseAuthService, SUPABASE_URL, SUPABASE_ANON_KEY, isSupabaseConfigured } from '../supabaseAuth';
+import {
+  SupabaseAuthService,
+  computeIsSupabaseConfigured,
+  isSupabaseConfigured,
+} from '../supabaseAuth';
 
 describe('SupabaseAuthService', () => {
-  it('detects Supabase configuration state correctly based on environment', () => {
+  it('detects Supabase configuration state correctly based on URL and key validity', () => {
     expect(typeof isSupabaseConfigured).toBe('boolean');
-    const expectedConfigured = Boolean(
-      SUPABASE_URL &&
-        SUPABASE_ANON_KEY &&
-        SUPABASE_URL.startsWith('https://') &&
-        !SUPABASE_URL.includes('your-project-ref') &&
-        SUPABASE_ANON_KEY !== 'your-anon-key-here' &&
-        SUPABASE_ANON_KEY.length > 20
-    );
-    expect(isSupabaseConfigured).toBe(expectedConfigured);
+    expect(
+      computeIsSupabaseConfigured(
+        'https://example-project.supabase.co',
+        'sb_publishable_valid_key_1234567890'
+      )
+    ).toBe(true);
+    expect(computeIsSupabaseConfigured('', '')).toBe(false);
+    expect(
+      computeIsSupabaseConfigured('https://your-project-ref.supabase.co', 'valid_key_123456789012345')
+    ).toBe(false);
+    expect(
+      computeIsSupabaseConfigured('https://example-project.supabase.co', 'your-anon-key-here')
+    ).toBe(false);
+    expect(
+      computeIsSupabaseConfigured('http://insecure.supabase.co', 'sb_publishable_valid_key_1234567890')
+    ).toBe(false);
+    expect(computeIsSupabaseConfigured('https://example-project.supabase.co', 'short')).toBe(false);
   });
 
   it('provides active cloud auth methods', () => {

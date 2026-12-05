@@ -19,14 +19,17 @@ export const SUPABASE_URL = rawUrl
 
 export const SUPABASE_ANON_KEY = rawAnonKey.trim();
 
-export const isSupabaseConfigured = Boolean(
-  SUPABASE_URL &&
-    SUPABASE_ANON_KEY &&
-    SUPABASE_URL.startsWith('https://') &&
-    !SUPABASE_URL.includes('your-project-ref') &&
-    SUPABASE_ANON_KEY !== 'your-anon-key-here' &&
-    SUPABASE_ANON_KEY.length > 20
-);
+export const computeIsSupabaseConfigured = (url: string, anonKey: string): boolean =>
+  Boolean(
+    url &&
+      anonKey &&
+      url.startsWith('https://') &&
+      !url.includes('your-project-ref') &&
+      anonKey !== 'your-anon-key-here' &&
+      anonKey.length > 20
+  );
+
+export const isSupabaseConfigured = computeIsSupabaseConfigured(SUPABASE_URL, SUPABASE_ANON_KEY);
 
 export const supabase = createClient(
   SUPABASE_URL || 'https://placeholder.supabase.co',
