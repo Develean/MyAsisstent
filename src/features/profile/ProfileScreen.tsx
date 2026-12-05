@@ -43,7 +43,6 @@ import { GoogleIntegrationService } from '../auth/services/googleIntegrationServ
 import { GoogleDriveSyncOrchestrator } from '../storage/services/googleDriveSyncOrchestrator';
 import { SecureCredentialsBanner } from '../auth/components/SecureCredentialsBanner';
 import { CompleteCredentialsModal } from '../auth/components/CompleteCredentialsModal';
-import { AikoVectorRig } from '../mascot/components/AikoVectorRig';
 import { AikoLiveAvatar } from '../mascot/components/AikoLiveAvatar';
 import { WaterWaveHeader } from '../../shared/components/WaterWaveHeader';
 import { useAppTheme } from '../../shared/theme/appTheme';
@@ -864,7 +863,7 @@ export const ProfileScreen: React.FC = () => {
           rippleAlign="center"
         >
           <View style={styles.hubWaveCenter}>
-            <AikoVectorRig
+            <AikoLiveAvatar
               size={92}
               onDark
               pose="senang"

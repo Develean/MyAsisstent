@@ -5,10 +5,10 @@
     "scheme": "myasisten",
     "version": "2.0.0",
     "orientation": "portrait",
-    "icon": "./assets/senang.png",
+    "icon": "./assets/aiko-icon.png",
     "userInterfaceStyle": "automatic",
     "splash": {
-      "image": "./assets/senang.png",
+      "image": "./assets/aiko-droplet.png",
       "resizeMode": "contain",
       "backgroundColor": "#F4F7FB"
     },
@@ -24,8 +24,8 @@
     },
     "android": {
       "adaptiveIcon": {
-        "foregroundImage": "./assets/senang.png",
-        "backgroundColor": "#2474EB"
+        "foregroundImage": "./assets/aiko-droplet.png",
+        "backgroundColor": "#EAF4FF"
       },
       "package": "com.develean.myasisten",
       "permissions": [
@@ -36,7 +36,7 @@
       [
         "expo-notifications",
         {
-          "icon": "./assets/senang.png",
+          "icon": "./assets/aiko-droplet.png",
           "color": "#2474EB"
         }
       ],

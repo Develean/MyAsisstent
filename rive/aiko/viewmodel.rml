@@ -1,0 +1,50 @@
+<Rive version="1" kind="fragment">
+    <!-- AikoViewModel: Exact 16-property contract from Spesifikasi Animasi Aiko di Rive (Bab 12.1) -->
+    <ViewModel defaultInstanceId="0:41" name="AikoViewModel" id="0:40">
+        <!-- Core expression & voice mode state -->
+        <ViewModelPropertyNumber name="stateId" id="0:42"/>
+        <ViewModelPropertyBoolean name="isListening" id="0:43"/>
+        <ViewModelPropertyBoolean name="isThinking" id="0:44"/>
+        <ViewModelPropertyBoolean name="isSpeaking" id="0:45"/>
+        <ViewModelPropertyBoolean name="onDark" id="0:46"/>
+
+        <!-- Interactive puppet & lip-sync controls -->
+        <ViewModelPropertyNumber name="gazeX" id="0:47"/>
+        <ViewModelPropertyNumber name="gazeY" id="0:48"/>
+        <ViewModelPropertyNumber name="tilt" id="0:49"/>
+        <ViewModelPropertyNumber name="squish" id="0:50"/>
+        <ViewModelPropertyNumber name="mouthOpen" id="0:51"/>
+
+        <!-- 6 One-shot action clip triggers -->
+        <ViewModelPropertyTrigger name="trigJumpSplash" id="0:52"/>
+        <ViewModelPropertyTrigger name="trigCelebrate" id="0:53"/>
+        <ViewModelPropertyTrigger name="trigWave" id="0:54"/>
+        <ViewModelPropertyTrigger name="trigPoke" id="0:55"/>
+        <ViewModelPropertyTrigger name="trigPet" id="0:56"/>
+        <ViewModelPropertyTrigger name="trigGiggle" id="0:57"/>
+
+        <ViewModelInstance exports="true" name="Default" id="0:41">
+            <ViewModelInstanceNumber propertyValue="0" viewModelPropertyId="0:42" id="0:4369"/>
+            <ViewModelInstanceBoolean propertyValue="false" viewModelPropertyId="0:43" id="0:4370"/>
+            <ViewModelInstanceBoolean propertyValue="false" viewModelPropertyId="0:44" id="0:4371"/>
+            <ViewModelInstanceBoolean propertyValue="false" viewModelPropertyId="0:45" id="0:4372"/>
+            <ViewModelInstanceBoolean propertyValue="false" viewModelPropertyId="0:46" id="0:4373"/>
+            <ViewModelInstanceNumber propertyValue="0" viewModelPropertyId="0:47" id="0:4374"/>
+            <ViewModelInstanceNumber propertyValue="0" viewModelPropertyId="0:48" id="0:4375"/>
+            <ViewModelInstanceNumber propertyValue="0" viewModelPropertyId="0:49" id="0:4376"/>
+            <ViewModelInstanceNumber propertyValue="0" viewModelPropertyId="0:50" id="0:4377"/>
+            <ViewModelInstanceNumber propertyValue="0" viewModelPropertyId="0:51" id="0:4378"/>
+            <ViewModelInstanceTrigger viewModelPropertyId="0:52" id="0:4379"/>
+            <ViewModelInstanceTrigger viewModelPropertyId="0:53" id="0:4380"/>
+            <ViewModelInstanceTrigger viewModelPropertyId="0:54" id="0:4381"/>
+            <ViewModelInstanceTrigger viewModelPropertyId="0:55" id="0:4382"/>
+            <ViewModelInstanceTrigger viewModelPropertyId="0:56" id="0:4383"/>
+            <ViewModelInstanceTrigger viewModelPropertyId="0:57" id="0:4384"/>
+        </ViewModelInstance>
+    </ViewModel>
+
+    <!-- Range mappers for BlendState1D (0..100) and Joysticks (-1..+1) -->
+    <DataConverterRangeMapper name="MouthOpenTo100" minInput="0" maxInput="1" minOutput="0" maxOutput="100" clampLower="true" clampUpper="true" id="0:60"/>
+    <DataConverterRangeMapper name="TiltToUnit" minInput="-18" maxInput="18" minOutput="-1" maxOutput="1" clampLower="true" clampUpper="true" id="0:61"/>
+    <DataConverterRangeMapper name="SquishToUnit" minInput="-0.3" maxInput="0.45" minOutput="-1" maxOutput="1" clampLower="true" clampUpper="true" id="0:62"/>
+</Rive>

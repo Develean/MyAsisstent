@@ -1,27 +1,13 @@
 import React from 'react';
-import { AikoMood, AikoPose } from '../services/aikoBrain';
-import { AikoVectorRig } from './AikoVectorRig';
-import { AikoRigStateId } from '../assets/aikoParametricRig';
-import { AikoActionClipId } from '../assets/aikoActionClips';
+import { AikoRiveAvatar, AikoRiveAvatarProps } from './AikoRiveAvatar';
 
-interface AikoLiveAvatarProps {
-  size?: number;
-  pose?: AikoPose;
-  mood?: AikoMood;
-  stateId?: AikoRigStateId;
-  isListening?: boolean;
-  isThinking?: boolean;
-  isSpeaking?: boolean;
-  onDark?: boolean;
-  impulseNonce?: number;
-  actionClip?: AikoActionClipId;
-  onPress?: () => void;
-  accessibilityLabel?: string;
-}
+export type AikoLiveAvatarProps = AikoRiveAvatarProps;
 
 /**
- * Reusable living water-droplet Aiko avatar powered by the zero-rerender 60/120fps fluid AikoVectorRig.
+ * Reusable living water-droplet Aiko avatar.
+ * Renders assets/aiko.riv via native GPU @rive-app/react-native on EAS/Dev builds
+ * with automatic fallback to fluid AikoVectorRig on Web & Expo Go.
  */
 export const AikoLiveAvatar: React.FC<AikoLiveAvatarProps> = (props) => {
-  return <AikoVectorRig {...props} />;
+  return <AikoRiveAvatar {...props} />;
 };

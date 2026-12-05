@@ -19,7 +19,7 @@ export const getExamUrgencyConfig = (daysLeft: number): ExamUrgencyConfig => {
     // 0 - 1 day remaining: Urgent / Critical (Red) -> Panicked / Tense Mascot
     return {
       daysLeft,
-      mascotImage: require('../../../assets/sedih.png'),
+      mascotImage: require('../../../assets/aiko-droplet.png'),
       tagColor: '#DC2626',
       badgeBg: '#DC2626',
       badgeText: '#FFFFFF',
@@ -35,7 +35,7 @@ export const getExamUrgencyConfig = (daysLeft: number): ExamUrgencyConfig => {
     // 2 - 3 days remaining: Warning / Approaching (Amber) -> Focused Serious Mascot
     return {
       daysLeft,
-      mascotImage: require('../../../assets/fokus.png'),
+      mascotImage: require('../../../assets/aiko-droplet.png'),
       tagColor: '#D97706',
       badgeBg: '#F59E0B',
       badgeText: '#FFFFFF',
@@ -51,7 +51,7 @@ export const getExamUrgencyConfig = (daysLeft: number): ExamUrgencyConfig => {
     // 4 - 7 days remaining: Notice / 1 Week (Blue) -> Enthusiastic Semangat Mascot
     return {
       daysLeft,
-      mascotImage: require('../../../assets/semangat.png'),
+      mascotImage: require('../../../assets/aiko-droplet.png'),
       tagColor: '#2563EB',
       badgeBg: '#2563EB',
       badgeText: '#FFFFFF',
@@ -66,7 +66,7 @@ export const getExamUrgencyConfig = (daysLeft: number): ExamUrgencyConfig => {
   // > 7 days remaining: Safe / Early prep (Emerald Green) -> Calm / Cheerful Senang Mascot
   return {
     daysLeft,
-    mascotImage: require('../../../assets/senang.png'),
+    mascotImage: require('../../../assets/aiko-droplet.png'),
     tagColor: '#059669',
     badgeBg: '#10B981',
     badgeText: '#FFFFFF',

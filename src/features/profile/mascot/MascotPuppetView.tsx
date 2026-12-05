@@ -12,7 +12,7 @@ import { Heart, Star } from 'lucide-react-native';
 import { useAppSelector, RootState } from '../../../store/store';
 import { triggerHaptic } from '../../../shared/utils/haptics';
 import { AikoMood, buildAikoProactiveBriefs } from '../../mascot/services/aikoBrain';
-import { AikoVectorRig } from '../../mascot/components/AikoVectorRig';
+import { AikoRiveAvatar } from '../../mascot/components/AikoRiveAvatar';
 
 export type MascotMood = AikoMood;
 
@@ -411,7 +411,7 @@ export const MascotPuppetView: React.FC<MascotPuppetViewProps> = ({ onExpReward 
         onAccessibilityTap={() => handleTap(PUPPET_W / 2, PUPPET_H * 0.25)}
       >
         <View pointerEvents="none" style={styles.puppetWrapper}>
-          <AikoVectorRig
+          <AikoRiveAvatar
             size={PUPPET_SIZE}
             pose={idlePose}
             mood={currentMood}

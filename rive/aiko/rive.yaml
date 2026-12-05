@@ -1,0 +1,7 @@
+name: aiko
+logs:
+  file: build/rive.log
+  problems: build/problems.log
+push:
+  projectId: 2086839
+  fileId: 2775698

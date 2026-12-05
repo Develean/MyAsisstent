@@ -9,7 +9,7 @@ import {
 import Svg, { Defs, LinearGradient, Stop, Rect, Circle } from 'react-native-svg';
 import { ArrowRight } from 'lucide-react-native';
 import { AikoProactiveBrief, AikoAction } from '../services/aikoBrain';
-import { AikoVectorRig } from './AikoVectorRig';
+import { AikoRiveAvatar } from './AikoRiveAvatar';
 import { useAppTheme } from '../../../shared/theme/appTheme';
 import { triggerHaptic } from '../../../shared/utils/haptics';
 
@@ -132,7 +132,7 @@ export const AikoProactiveCard: React.FC<AikoProactiveCardProps> = ({
 
       {/* Right: 60fps Translucent Water-Droplet Aiko with 4-Layer Liquid Splash */}
       <View style={styles.rightCol}>
-        <AikoVectorRig
+        <AikoRiveAvatar
           size={94}
           onDark
           pose={activeBrief.pose}
