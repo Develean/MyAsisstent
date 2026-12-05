@@ -30,6 +30,7 @@ import { CalendarWeekStrip, CalendarDayItem } from './components/CalendarWeekStr
 import { ScheduleTimetableList } from './components/ScheduleTimetableList';
 import { WaterWaveHeader } from '../../shared/components/WaterWaveHeader';
 import { AikoLiveAvatar } from '../mascot/components/AikoLiveAvatar';
+import { computeDeadlineAnnoyance } from '../mascot/services/aikoBrain';
 import { useAppTheme } from '../../shared/theme/appTheme';
 import {
   ChevronDown,
@@ -301,13 +302,13 @@ export const ScheduleScreen: React.FC<ScheduleScreenProps> = ({
                   </Text>
                 </View>
 
-                <View
-                  style={[
-                    styles.examAikoBox,
-                    { backgroundColor: theme.dark ? '#1C2E4A' : '#EDF6FF' },
-                  ]}
-                >
-                  <AikoLiveAvatar size={46} pose="fokus" onDark={theme.dark} />
+                <View style={styles.examAikoBox}>
+                  <AikoLiveAvatar
+                    size={92}
+                    pose={nearestExam.daysLeft <= 7 ? 'fokus' : 'senang'}
+                    annoyanceLevel={computeDeadlineAnnoyance(nearestExam.daysLeft)}
+                    onDark={theme.dark}
+                  />
                 </View>
               </View>
 
@@ -615,12 +616,10 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   examAikoBox: {
-    width: 52,
-    height: 52,
-    borderRadius: 15,
+    width: 96,
+    height: 100,
     alignItems: 'center',
     justifyContent: 'center',
-    overflow: 'hidden',
   },
   examMetricsRow: {
     flexDirection: 'row',

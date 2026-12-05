@@ -1,10 +1,11 @@
 import React, { Component, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, Pressable, View } from 'react-native';
+import { Animated, AppState, Easing, Image, Pressable, View } from 'react-native';
 import { AikoVectorRig, AikoVectorRigProps } from './AikoVectorRig';
 import {
   AIKO_RIVE_ARTBOARD,
   AIKO_RIVE_STATE_MACHINE,
   AIKO_RIVE_VIEW_MODEL,
+  AikoMomentTriggerName,
   AikoRiveTriggerName,
   resolveAikoRiveInputs,
   resolveAutoStateTrigger,
@@ -13,10 +14,12 @@ import {
 } from '../services/aikoRiveMapper';
 import { AikoRigStateId } from '../assets/aikoParametricRig';
 import { triggerHaptic } from '../../../shared/utils/haptics';
+import { AikoGreetIntroAnimator } from '../moments/AikoGreetIntroAnimator';
 
 export type AikoRiveAvatarProps = AikoVectorRigProps;
 
 const AIKO_RIV_ASSET = require('../../../../assets/aiko.riv');
+const AIKO_STATIC_DROPLET_ASSET = require('../../../../assets/aiko-droplet.png');
 
 type RiveModuleShape = typeof import('@rive-app/react-native');
 
@@ -68,6 +71,7 @@ const NativeRiveDropletView: React.FC<{
     useViewModelInstance,
     useRiveNumber,
     useRiveBoolean,
+    useRiveString,
     useRiveTrigger,
   } = riveMod;
 
@@ -103,6 +107,40 @@ const NativeRiveDropletView: React.FC<{
   const { trigger: trigPoke } = useRiveTrigger('trigPoke', vmi);
   const { trigger: trigPet } = useRiveTrigger('trigPet', vmi);
   const { trigger: trigGiggle } = useRiveTrigger('trigGiggle', vmi);
+
+  // Bind Bab 14 moment extensions (single aiko.riv contract + welcome greet)
+  const { setValue: setIsReading } = useRiveBoolean('isReading', vmi);
+  const { trigger: trigGreet } = useRiveTrigger('greet', vmi);
+  const { trigger: trigWelcomeEntrance } = useRiveTrigger('welcomeEntrance', vmi);
+  const { trigger: trigClaimCelebration } = useRiveTrigger('claimCelebration', vmi);
+  const { trigger: trigStreakBirth } = useRiveTrigger('streakBirth', vmi);
+  const { setValue: setStreakDays } = useRiveNumber('streakDays', vmi);
+  const { setValue: setStreakPrev } = useRiveNumber('streakPrev', vmi);
+  const { setValue: setTotalExp } = useRiveNumber('totalExp', vmi);
+  const { setValue: setBonusExp } = useRiveNumber('bonusExp', vmi);
+  const { setValue: setTierLabel } = useRiveString('tierLabel', vmi);
+  const { setValue: setDurationMinutes } = useRiveNumber('durationMinutes', vmi);
+
+  const fireMomentTrigger = useMemo(
+    () => (name: AikoMomentTriggerName) => {
+      switch (name) {
+        case 'greet':
+          trigGreet();
+          break;
+        case 'welcomeEntrance':
+          trigWelcomeEntrance();
+          break;
+        case 'claimCelebration':
+          trigClaimCelebration();
+          break;
+        case 'streakBirth':
+          trigStreakBirth();
+          break;
+      }
+      riveViewRef?.play();
+    },
+    [trigGreet, trigWelcomeEntrance, trigClaimCelebration, trigStreakBirth, riveViewRef]
+  );
 
   const fireTrigger = useMemo(
     () => (name: AikoRiveTriggerName) => {
@@ -151,10 +189,17 @@ const NativeRiveDropletView: React.FC<{
         isListening: props.isListening,
         isThinking: props.isThinking,
         isSpeaking: props.isSpeaking,
+        isReading: props.isReading,
         onDark: props.onDark,
         externalGaze: props.externalGaze,
         externalTilt: props.externalTilt,
         externalSquish: props.externalSquish,
+        streakDays: props.streakDays,
+        streakPrev: props.streakPrev,
+        totalExp: props.totalExp,
+        bonusExp: props.bonusExp,
+        tierLabel: props.tierLabel,
+        durationMinutes: props.durationMinutes,
       }),
     [
       props.pose,
@@ -163,10 +208,17 @@ const NativeRiveDropletView: React.FC<{
       props.isListening,
       props.isThinking,
       props.isSpeaking,
+      props.isReading,
       props.onDark,
       props.externalGaze,
       props.externalTilt,
       props.externalSquish,
+      props.streakDays,
+      props.streakPrev,
+      props.totalExp,
+      props.bonusExp,
+      props.tierLabel,
+      props.durationMinutes,
     ]
   );
 
@@ -178,11 +230,18 @@ const NativeRiveDropletView: React.FC<{
     setIsListening(inputs.isListening);
     setIsThinking(inputs.isThinking);
     setIsSpeaking(inputs.isSpeaking);
+    setIsReading(inputs.isReading);
     setOnDark(inputs.onDark);
     setGazeX(inputs.gazeX);
     setGazeY(inputs.gazeY);
     setTilt(inputs.tilt);
     setSquish(inputs.squish);
+    setStreakDays(inputs.streakDays);
+    setStreakPrev(inputs.streakPrev);
+    setTotalExp(inputs.totalExp);
+    setBonusExp(inputs.bonusExp);
+    setTierLabel(inputs.tierLabel);
+    setDurationMinutes(inputs.durationMinutes);
 
     const autoTrig = resolveAutoStateTrigger(prevStateKeyRef.current, inputs.stateKey);
     prevStateKeyRef.current = inputs.stateKey;
@@ -196,13 +255,34 @@ const NativeRiveDropletView: React.FC<{
     setIsListening,
     setIsThinking,
     setIsSpeaking,
+    setIsReading,
     setOnDark,
     setGazeX,
     setGazeY,
     setTilt,
     setSquish,
+    setStreakDays,
+    setStreakPrev,
+    setTotalExp,
+    setBonusExp,
+    setTierLabel,
+    setDurationMinutes,
     fireTrigger,
   ]);
+
+  // Fire moment entrance trigger ONLY AFTER both vmi AND riveViewRef are attached
+  // so native Rive never drops the initial 'greet' trigger on mount!
+  const firedMomentKeyRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!vmi || !riveViewRef || !props.momentTrigger) return;
+    const key = `${props.momentTrigger}:${props.momentNonce ?? 0}`;
+    if (firedMomentKeyRef.current === key) return;
+    firedMomentKeyRef.current = key;
+    const timer = setTimeout(() => {
+      fireMomentTrigger(props.momentTrigger!);
+    }, 40);
+    return () => clearTimeout(timer);
+  }, [vmi, riveViewRef, props.momentTrigger, props.momentNonce, fireMomentTrigger]);
 
   // Fire one-shot action clips when impulseNonce increments
   const lastImpulseRef = useRef(props.impulseNonce ?? 0);
@@ -231,8 +311,18 @@ const NativeRiveDropletView: React.FC<{
     };
   }, [vmi, inputs.isSpeaking, isPaused, setMouthOpen]);
 
-  if (fileError || vmError || renderFailed || !riveFile || !vmi) {
+  if (fileError || vmError || renderFailed) {
     return <>{fallback}</>;
+  }
+
+  // While native Rive file/ViewModel loads (~40-100ms):
+  // - If momentTrigger is 'greet', hold a clean transparent stage so Aiko never flashes before TetesPolos fades in.
+  // - Otherwise hold the pixel-matched droplet silhouette so tab transitions are seamless.
+  if (!riveFile || !vmi) {
+    if (props.momentTrigger === 'greet') {
+      return <View style={{ width, height }} />;
+    }
+    return <StaticDropletFallback props={props} />;
   }
 
   const handlePress = () => {
@@ -284,12 +374,161 @@ const NativeRiveDropletView: React.FC<{
 };
 
 /**
+ * Safe zero-SVG, zero-rAF native-driver animated fallback for Expo Go / Rive load failures (Bab 4.7).
+ * Uses hardware-composited RN Animated transforms so Aiko still breathes, floats, and squishes on tap
+ * without any SVG per-frame loop!
+ */
+const StaticDropletFallback: React.FC<{ props: AikoRiveAvatarProps }> = ({ props }) => {
+  const size = props.size ?? 110;
+  const height = Math.round(size * (256 / 240));
+
+  const floatY = useRef(new Animated.Value(0)).current;
+  const breathX = useRef(new Animated.Value(1)).current;
+  const breathY = useRef(new Animated.Value(1)).current;
+  const tapSquish = useRef(new Animated.Value(1)).current;
+
+  useEffect(() => {
+    const loop = Animated.loop(
+      Animated.parallel([
+        Animated.sequence([
+          Animated.timing(floatY, {
+            toValue: -7,
+            duration: 1400,
+            easing: Easing.inOut(Easing.sin),
+            useNativeDriver: true,
+          }),
+          Animated.timing(floatY, {
+            toValue: 0,
+            duration: 1400,
+            easing: Easing.inOut(Easing.sin),
+            useNativeDriver: true,
+          }),
+        ]),
+        Animated.sequence([
+          Animated.timing(breathX, {
+            toValue: 0.94,
+            duration: 1400,
+            easing: Easing.inOut(Easing.sin),
+            useNativeDriver: true,
+          }),
+          Animated.timing(breathX, {
+            toValue: 1.04,
+            duration: 1400,
+            easing: Easing.inOut(Easing.sin),
+            useNativeDriver: true,
+          }),
+        ]),
+        Animated.sequence([
+          Animated.timing(breathY, {
+            toValue: 1.05,
+            duration: 1400,
+            easing: Easing.inOut(Easing.sin),
+            useNativeDriver: true,
+          }),
+          Animated.timing(breathY, {
+            toValue: 0.95,
+            duration: 1400,
+            easing: Easing.inOut(Easing.sin),
+            useNativeDriver: true,
+          }),
+        ]),
+      ])
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [floatY, breathX, breathY]);
+
+  const handleTap = () => {
+    Animated.sequence([
+      Animated.timing(tapSquish, {
+        toValue: 0.86,
+        duration: 90,
+        easing: Easing.out(Easing.quad),
+        useNativeDriver: true,
+      }),
+      Animated.timing(tapSquish, {
+        toValue: 1.08,
+        duration: 140,
+        easing: Easing.out(Easing.back(1.5)),
+        useNativeDriver: true,
+      }),
+      Animated.timing(tapSquish, {
+        toValue: 1,
+        duration: 160,
+        easing: Easing.inOut(Easing.quad),
+        useNativeDriver: true,
+      }),
+    ]).start();
+    props.onPress?.();
+  };
+
+  const img = (
+    <Animated.View
+      style={{
+        transform: [
+          { translateY: floatY },
+          { scaleX: Animated.multiply(breathX, tapSquish) },
+          { scaleY: breathY },
+        ],
+      }}
+    >
+      <Image
+        source={AIKO_STATIC_DROPLET_ASSET}
+        style={{ width: size, height }}
+        resizeMode="contain"
+      />
+    </Animated.View>
+  );
+
+  const wrapped =
+    props.momentTrigger === 'greet' ? (
+      <AikoGreetIntroAnimator size={size} height={height} active={true}>
+        {img}
+      </AikoGreetIntroAnimator>
+    ) : (
+      img
+    );
+
+  if (props.onPress) {
+    return (
+      <Pressable
+        onPress={handleTap}
+        accessibilityRole="button"
+        accessibilityLabel={props.accessibilityLabel || 'Maskot Aiko tetesan air'}
+        style={{ width: size, height, alignItems: 'center', justifyContent: 'center' }}
+      >
+        {wrapped}
+      </Pressable>
+    );
+  }
+
+  return (
+    <View
+      accessible
+      accessibilityLabel={props.accessibilityLabel || 'Maskot Aiko tetesan air'}
+      style={{ width: size, height, alignItems: 'center', justifyContent: 'center' }}
+    >
+      {wrapped}
+    </View>
+  );
+};
+
+/**
  * Native GPU-accelerated Water-Droplet Aiko powered by @rive-app/react-native (assets/aiko.riv)
- * with zero-crash fallback to AikoVectorRig in Expo Go or if the .riv fails to load.
+ * with zero-crash fallback (static droplet PNG when staticFallback=true per Bab 4.7,
+ * or AikoVectorRig in Expo Go).
  */
 export const AikoRiveAvatar: React.FC<AikoRiveAvatarProps> = (props) => {
   const riveMod = useMemo(() => loadNativeRiveModule(), []);
-  const fallback = <AikoVectorRig {...props} />;
+  // For the welcome `greet` liquid morph, always use AikoVectorRig's true 6-segment cubic-Bézier
+  // raindrop -> impact splash crown -> Aiko morph when native Rive isn't linked (e.g. Expo Go)
+  // rather than a 2-image PNG swap!
+  const fallback =
+    props.staticFallback && props.momentTrigger !== 'greet' ? (
+      <StaticDropletFallback props={props} />
+    ) : (
+      <AikoVectorRig {...props} />
+    );
 
   if (!riveMod) {
     return fallback;

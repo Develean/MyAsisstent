@@ -1,6 +1,13 @@
 import { createSlice, PayloadAction } from '@reduxjs/toolkit';
 import { getDateOnlyString } from '../../shared/utils/dateUtils';
 
+export interface PendingStreakCelebration {
+  streakDays: number;
+  streakPrev: number;
+  dateISO: string;
+  readyToShow: boolean;
+}
+
 export interface UserState {
   name: string;
   username?: string;
@@ -13,6 +20,8 @@ export interface UserState {
   streakDays: number;
   lastActiveDate: string;
   hasCompletedOnboarding: boolean;
+  /** Transient M7/M8 trigger populated ONLY when recordDailyActivity genuinely changes streakDays (Bab 11.1) */
+  pendingStreakCelebration?: PendingStreakCelebration | null;
 }
 
 const initialState: UserState = {
@@ -27,6 +36,7 @@ const initialState: UserState = {
   streakDays: 0,
   lastActiveDate: '',
   hasCompletedOnboarding: false,
+  pendingStreakCelebration: null,
 };
 
 export const userSlice = createSlice({
@@ -75,13 +85,25 @@ export const userSlice = createSlice({
     incrementStreak: (state) => {
       state.streakDays += 1;
     },
-    recordDailyActivity: (state) => {
+    recordDailyActivity: (
+      state,
+      action: PayloadAction<{ deferReveal?: boolean } | undefined>
+    ) => {
       const today = getDateOnlyString();
-      if (!state.lastActiveDate) {
+      const deferReveal = Boolean(action.payload?.deferReveal);
+
+      if (!state.lastActiveDate || (state.lastActiveDate === today && state.streakDays < 1)) {
+        const prevStreak = state.streakDays;
         state.streakDays = 1;
         state.lastActiveDate = today;
+        state.pendingStreakCelebration = {
+          streakDays: 1,
+          streakPrev: prevStreak,
+          dateISO: today,
+          readyToShow: !deferReveal,
+        };
       } else if (state.lastActiveDate === today) {
-        // Already active today, streak intact
+        // Already active today with active streak — never triggers M7 again (Bab 11.1)
         return;
       } else {
         const [y1, m1, d1] = state.lastActiveDate.split('-').map(Number);
@@ -91,12 +113,33 @@ export const userSlice = createSlice({
         const diffDays = Math.round((todayUTC - prevUTC) / (1000 * 60 * 60 * 24));
 
         if (diffDays === 1) {
+          const prevStreak = state.streakDays;
           state.streakDays += 1;
+          state.pendingStreakCelebration = {
+            streakDays: state.streakDays,
+            streakPrev: prevStreak,
+            dateISO: today,
+            readyToShow: !deferReveal,
+          };
         } else if (diffDays > 1) {
           state.streakDays = 1;
+          state.pendingStreakCelebration = {
+            streakDays: 1,
+            streakPrev: 0,
+            dateISO: today,
+            readyToShow: !deferReveal,
+          };
         }
         state.lastActiveDate = today;
       }
+    },
+    revealPendingStreakCelebration: (state) => {
+      if (state.pendingStreakCelebration) {
+        state.pendingStreakCelebration.readyToShow = true;
+      }
+    },
+    dismissPendingStreakCelebration: (state) => {
+      state.pendingStreakCelebration = null;
     },
     resetOnboarding: (state) => {
       state.hasCompletedOnboarding = false;
@@ -111,6 +154,8 @@ export const {
   addExp,
   incrementStreak,
   recordDailyActivity,
+  revealPendingStreakCelebration,
+  dismissPendingStreakCelebration,
   resetOnboarding,
 } = userSlice.actions;
 export default userSlice.reducer;

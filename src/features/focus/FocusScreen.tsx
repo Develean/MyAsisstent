@@ -32,7 +32,7 @@ import { LocalDataRepository } from '../../db/repository';
 import { LocalNotificationService } from '../../shared/notifications/notificationService';
 import { generateId } from '../../shared/utils/idGenerator';
 import { triggerHaptic } from '../../shared/utils/haptics';
-import { Play, Pause, RotateCcw, ChevronDown, SlidersHorizontal, CheckCircle2 } from 'lucide-react-native';
+import { Play, Pause, RotateCcw, ChevronDown, SlidersHorizontal } from 'lucide-react-native';
 import { ActionFeedbackToast, ToastType } from '../../shared/components/ActionFeedbackToast';
 import { WaterWaveHeader } from '../../shared/components/WaterWaveHeader';
 import { useAppTheme } from '../../shared/theme/appTheme';
@@ -43,7 +43,9 @@ import { TaskPickerModal } from './components/TaskPickerModal';
 import { CustomDurationModal } from './components/CustomDurationModal';
 import { AikoLiveAvatar } from '../mascot/components/AikoLiveAvatar';
 import { getAikoFocusBrief } from '../mascot/services/aikoBrain';
-import { calculateFocusExp } from './focusExp';
+import { calculateFocusExp, FocusExpBreakdown } from './focusExp';
+import { FocusCelebrationOverlay } from '../mascot/moments/FocusCelebrationOverlay';
+import { revealPendingStreakCelebration } from '../user/userSlice';
 
 export const FocusScreen: React.FC = () => {
   const dispatch = useAppDispatch();
@@ -59,7 +61,7 @@ export const FocusScreen: React.FC = () => {
   const [customInputText, setCustomInputText] = useState('');
   const [isTaskPickerOpen, setIsTaskPickerOpen] = useState(false);
   const [sessionCompletedCelebration, setSessionCompletedCelebration] = useState(false);
-  const [lastEarnedExp, setLastEarnedExp] = useState<number>(20);
+  const [celebrationReward, setCelebrationReward] = useState<FocusExpBreakdown | null>(null);
 
   const focusNotificationIdRef = useRef<string | null>(null);
   const prevCompletedSessionsRef = useRef(focus.completedSessions);
@@ -99,11 +101,17 @@ export const FocusScreen: React.FC = () => {
   }, [focus.isRunning, dispatch]);
 
   // Celebrate when a session finishes (EXP & weekly minutes are claimed once globally in App.tsx)
+  // M6 stays open until user taps KLAIM EXP (Bab 10.1 — never auto-dismisses after 4.5s)
   useEffect(() => {
     if (focus.completedSessions > prevCompletedSessionsRef.current) {
       prevCompletedSessionsRef.current = focus.completedSessions;
-      const reward = calculateFocusExp(focus.durationMinutes || 25);
-      setLastEarnedExp(reward.totalExp);
+      const completedMins =
+        focus.completedDurationMinutes ??
+        focus.lastCompletedDurationMinutes ??
+        focus.durationMinutes ??
+        25;
+      const reward = calculateFocusExp(completedMins);
+      setCelebrationReward(reward);
       setSessionCompletedCelebration(true);
       const bonusNote = reward.bonusExp > 0 ? ` (+${reward.bonusExp} bonus fokus)` : '';
       showToast(
@@ -111,11 +119,17 @@ export const FocusScreen: React.FC = () => {
         `+${reward.totalExp} EXP diklaim${bonusNote} & streak diperbarui`,
         'exp'
       );
-      const timer = setTimeout(() => setSessionCompletedCelebration(false), 4500);
-      return () => clearTimeout(timer);
+      return;
     }
     prevCompletedSessionsRef.current = focus.completedSessions;
-  }, [focus.completedSessions, focus.durationMinutes]);
+  }, [focus.completedSessions, focus.completedDurationMinutes, focus.lastCompletedDurationMinutes, focus.durationMinutes]);
+
+  const handleCloseCelebration = () => {
+    setSessionCompletedCelebration(false);
+    setCelebrationReward(null);
+    // If this completed session changed streakDays, reveal M7 immediately after M6 KLAIM EXP (Bab 10.3 & 11.1)
+    dispatch(revealPendingStreakCelebration());
+  };
 
   const activeTask = focus.activeTaskId
     ? tasks.find((t) => t.id === focus.activeTaskId) || null
@@ -256,7 +270,7 @@ export const FocusScreen: React.FC = () => {
         >
           <View style={styles.waveCenter}>
             <AikoLiveAvatar
-              size={72}
+              size={92}
               onDark
               pose={aikoPose}
               mood={aikoFocus.mood}
@@ -279,21 +293,6 @@ export const FocusScreen: React.FC = () => {
 
         {/* BODY CONTENT */}
         <View style={styles.bodyWrap}>
-          {/* Session Celebration Banner */}
-          {sessionCompletedCelebration ? (
-            <View
-              style={[
-                styles.celebrationBanner,
-                { backgroundColor: theme.doneBg, borderColor: theme.border },
-              ]}
-            >
-              <CheckCircle2 size={16} color={theme.doneText} />
-              <Text style={[styles.celebrationText, { color: theme.doneText }]}>
-                Sesi fokus tuntas! +{lastEarnedExp} XP ditambahkan
-              </Text>
-            </View>
-          ) : null}
-
           {/* 2. SPLIT TIMER & PROGRESSIVE DURATION-SCALED EXP CARD */}
           <View
             style={[
@@ -444,6 +443,12 @@ export const FocusScreen: React.FC = () => {
         customInputText={customInputText}
         onChangeCustomInputText={setCustomInputText}
         onApplyCustomMinutes={handleApplyCustomMinutes}
+      />
+
+      <FocusCelebrationOverlay
+        visible={sessionCompletedCelebration}
+        reward={celebrationReward}
+        onComplete={handleCloseCelebration}
       />
 
       <ActionFeedbackToast

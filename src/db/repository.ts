@@ -2183,11 +2183,11 @@ export class LocalDataRepository {
           },
           'user'
         );
-      } else if (!existingProfile.name) {
+      } else if (!existingProfile.name || (!isNewAccount && !existingProfile.hasCompletedOnboarding)) {
         this.saveUserProfile(
           {
             ...existingProfile,
-            name: cleanName,
+            name: existingProfile.name || cleanName,
             hasCompletedOnboarding: existingProfile.hasCompletedOnboarding || !isNewAccount,
           },
           'user'

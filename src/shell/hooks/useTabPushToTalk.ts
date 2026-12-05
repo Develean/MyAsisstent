@@ -153,20 +153,28 @@ export function useTabPushToTalk(
   }, []);
 
   const speakAikoReply = useCallback((replyText: string) => {
-    if (!replyText || !isSupabaseConfigured || selectIsEffectiveOffline(store.getState())) return;
-    const voicePreset = store.getState().settings.voicePreset || 'Leda';
+    const state = store.getState();
+    if (
+      !replyText ||
+      !state.settings.voiceEnabled ||
+      !isSupabaseConfigured ||
+      selectIsEffectiveOffline(state)
+    ) {
+      return;
+    }
+    const voicePreset = state.settings.voicePreset || 'Leda';
     supabase.auth
       .getSession()
       .then(async ({ data }) => {
         const token = data?.session?.access_token;
-        if (!token) return;
+        if (!token || !store.getState().settings.voiceEnabled) return;
         const tts = await synthesizeGeminiVoiceReply(replyText, {
           supabaseUrl: SUPABASE_URL,
           supabaseAnonKey: SUPABASE_ANON_KEY,
           accessToken: token,
           voiceName: voicePreset,
         });
-        if (tts.ok && tts.audioBase64) {
+        if (tts.ok && tts.audioBase64 && store.getState().settings.voiceEnabled) {
           await SpeechRecognitionService.playAudioBase64(tts.audioBase64, tts.mimeType);
         }
       })

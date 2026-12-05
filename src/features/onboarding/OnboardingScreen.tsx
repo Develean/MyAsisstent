@@ -1,15 +1,15 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  Animated,
+  Easing,
   View,
   Text,
   TextInput,
-  TouchableOpacity,
   ScrollView,
   StyleSheet,
   Platform,
   StatusBar,
 } from 'react-native';
-import Svg, { Defs, LinearGradient, Stop, Rect, Circle } from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppDispatch, useAppSelector } from '../../store/store';
 import { completeOnboarding } from '../user/userSlice';
@@ -19,6 +19,12 @@ import { getDateOnlyString } from '../../shared/utils/dateUtils';
 import { ArrowRight } from 'lucide-react-native';
 import { AikoLiveAvatar } from '../mascot/components/AikoLiveAvatar';
 import { AikoMood, AikoPose } from '../mascot/services/aikoBrain';
+import { AikoRigStateId } from '../mascot/assets/aikoParametricRig';
+import { AIKO_MOMENT_TEXTS } from '../mascot/services/aikoRiveMapper';
+import { AikoSpeechBubble } from '../mascot/moments/AikoSpeechBubble';
+import { AikoMomentPrimaryButton } from '../mascot/moments/AikoMomentButton';
+import { AikoOnboardingProgressBar } from '../mascot/moments/AikoOnboardingProgressBar';
+import { useReducedMotion } from '../mascot/moments/useReducedMotion';
 
 const slides: Array<{
   id: number;
@@ -26,42 +32,209 @@ const slides: Array<{
   desc: string;
   pose: AikoPose;
   mood: AikoMood;
+  bubbleText: string;
 }> = [
-  {
-    id: 1,
-    title: 'Kenalan dengan Aiko, pendamping belajarmu',
-    desc: 'Tahan tombol mikrofon untuk atur jadwal kelas, hitung mundur ujian, dan cicil tugas dengan tenang.',
-    pose: 'senang',
-    mood: 'normal',
-  },
-  {
-    id: 2,
-    title: 'Ritme belajar jernih setiap hari',
-    desc: 'Aiko hadir duluan saat ujian semakin dekat dan menemani sesi fokusmu sampai tuntas.',
-    pose: 'semangat',
-    mood: 'sparkle',
-  },
-];
+    {
+      id: 1,
+      title: 'Kenalan dengan Aiko, pendamping belajarmu',
+      desc: 'Tahan tombol mikrofon untuk atur jadwal kelas, hitung mundur ujian, dan cicil tugas dengan tenang.',
+      pose: 'senang',
+      mood: 'normal',
+      bubbleText: AIKO_MOMENT_TEXTS.m2Bubble,
+    },
+    {
+      id: 2,
+      title: 'Ritme belajar jernih setiap hari',
+      desc: 'Aiko hadir duluan saat ujian semakin dekat dan menemani sesi fokusmu sampai tuntas.',
+      pose: 'semangat',
+      mood: 'sparkle',
+      bubbleText: AIKO_MOMENT_TEXTS.m3Bubble,
+    },
+  ];
 
 export const OnboardingScreen: React.FC = () => {
   const dispatch = useAppDispatch();
+  const reducedMotion = useReducedMotion();
   const existingName = useAppSelector((s) => s.user.name || s.auth.user?.name || '');
   const authEmail = useAppSelector((s) => s.auth.user?.email || '');
+
   const [activeSlide, setActiveSlide] = useState(0);
+  const [navDirection, setNavDirection] = useState<'forward' | 'back'>('forward');
+  const [bubbleReplayKey, setBubbleReplayKey] = useState(0);
+  const [waveNonce, setWaveNonce] = useState(0);
+  const [m3StateId, setM3StateId] = useState<AikoRigStateId>('surprised');
+  const [isTransitioning, setIsTransitioning] = useState(false);
+
   const [name, setName] = useState(existingName);
   const [grade, setGrade] = useState('');
   const [school, setSchool] = useState('');
+
+  // Slide entrance/exit animated values (RN Animated native driver — zero JS rAF SVG loops)
+  const stageOpacity = useRef(new Animated.Value(reducedMotion ? 1 : 0)).current;
+  const stageY = useRef(new Animated.Value(reducedMotion ? 0 : 14)).current;
+  const copyOpacity = useRef(new Animated.Value(reducedMotion ? 1 : 0)).current;
+  const copyY = useRef(new Animated.Value(reducedMotion ? 0 : 10)).current;
 
   const isFormSlide = activeSlide >= slides.length;
   const isNameValid = name.trim().length > 0;
   const isButtonDisabled = isFormSlide && !isNameValid;
 
+  // Orchestrate M2 (slide 0) and M3 (slide 1) beats per Bab 6.3 & Bab 7.3
+  useEffect(() => {
+    if (isFormSlide) return;
+
+    const timers: Array<ReturnType<typeof setTimeout>> = [];
+    setBubbleReplayKey((k) => k + 1);
+
+    if (reducedMotion || navDirection === 'back') {
+      // Returning from next slide: Aiko already in place, replay bubblePop only (Bab 6.1 & 7.1)
+      stageOpacity.setValue(1);
+      stageY.setValue(0);
+      copyOpacity.setValue(1);
+      copyY.setValue(0);
+      if (activeSlide === 1) {
+        setM3StateId('semangat');
+      }
+      return;
+    }
+
+    // Forward entrance choreography
+    stageOpacity.setValue(0);
+    stageY.setValue(14);
+    copyOpacity.setValue(0);
+    copyY.setValue(10);
+
+    if (activeSlide === 0) {
+      // M2 Beat 1 (0.00-0.40s): Aiko fade + rise 14u
+      Animated.parallel([
+        Animated.timing(stageOpacity, {
+          toValue: 1,
+          duration: 400,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }),
+        Animated.timing(stageY, {
+          toValue: 0,
+          duration: 400,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }),
+      ]).start();
+
+      // M2 Beat 2 (0.30s): fire waveHello clip
+      timers.push(setTimeout(() => setWaveNonce((n) => n + 1), 300));
+
+      // M2 Beat 4 (1.10-1.45s): title & desc fade + rise 10u
+      Animated.sequence([
+        Animated.delay(1100),
+        Animated.parallel([
+          Animated.timing(copyOpacity, {
+            toValue: 1,
+            duration: 350,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true,
+          }),
+          Animated.timing(copyY, {
+            toValue: 0,
+            duration: 350,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true,
+          }),
+        ]),
+      ]).start();
+    } else if (activeSlide === 1) {
+      // M3 Beat 1 (0.00-0.35s): enter as surprised
+      setM3StateId('surprised');
+      Animated.parallel([
+        Animated.timing(stageOpacity, {
+          toValue: 1,
+          duration: 300,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }),
+        Animated.timing(stageY, {
+          toValue: 0,
+          duration: 300,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }),
+      ]).start();
+
+      // M3 Beat 3 (0.55s): blend surprised -> semangat (0.30s smooth blend in Rive)
+      timers.push(setTimeout(() => setM3StateId('semangat'), 550));
+
+      // M3 Beat 4 (0.90-1.35s): title & desc enter
+      Animated.sequence([
+        Animated.delay(900),
+        Animated.parallel([
+          Animated.timing(copyOpacity, {
+            toValue: 1,
+            duration: 400,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true,
+          }),
+          Animated.timing(copyY, {
+            toValue: 0,
+            duration: 400,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true,
+          }),
+        ]),
+      ]).start();
+    }
+
+    return () => {
+      timers.forEach(clearTimeout);
+    };
+  }, [activeSlide, isFormSlide, navDirection, reducedMotion, stageOpacity, stageY, copyOpacity, copyY]);
+
+  const navigateSlide = (targetSlide: number, direction: 'forward' | 'back') => {
+    if (isTransitioning) return;
+    if (reducedMotion || direction === 'back') {
+      setNavDirection(direction);
+      setActiveSlide(targetSlide);
+      return;
+    }
+    // Bab 4.6 quick exit (<= 0.18s) before switching slide
+    setIsTransitioning(true);
+    Animated.parallel([
+      Animated.timing(stageOpacity, {
+        toValue: 0,
+        duration: 160,
+        easing: Easing.in(Easing.quad),
+        useNativeDriver: true,
+      }),
+      Animated.timing(copyOpacity, {
+        toValue: 0,
+        duration: 120,
+        easing: Easing.in(Easing.quad),
+        useNativeDriver: true,
+      }),
+    ]).start(() => {
+      setIsTransitioning(false);
+      setNavDirection(direction);
+      setActiveSlide(targetSlide);
+    });
+  };
+
   const handleNext = () => {
     if (!isFormSlide) {
-      setActiveSlide(activeSlide + 1);
+      navigateSlide(activeSlide + 1, 'forward');
     } else {
       handleFinish();
     }
+  };
+
+  const handleBack = () => {
+    if (activeSlide > 0) {
+      navigateSlide(activeSlide - 1, 'back');
+    }
+  };
+
+  const handleSkip = () => {
+    // Bab 7.4: Skip goes straight to form without playing M3
+    setNavDirection('forward');
+    setActiveSlide(slides.length);
   };
 
   const handleFinish = () => {
@@ -100,74 +273,83 @@ export const OnboardingScreen: React.FC = () => {
   const topPadding =
     Math.max(insets.top, Platform.OS === 'android' ? StatusBar.currentHeight || 0 : 0, 20) + 10;
 
+  const progressStep = Math.min(3, activeSlide + 1) as 1 | 2 | 3;
+  const activeSlideConfig = !isFormSlide ? slides[activeSlide] : null;
+  const activeAikoStateId: AikoRigStateId = activeSlide === 0 ? 'menyapa' : m3StateId;
+  const bubbleDelayMs =
+    navDirection === 'back' || reducedMotion ? 0 : activeSlide === 0 ? 850 : 250;
+  const ctaDelayMs =
+    navDirection === 'back' || reducedMotion || isFormSlide
+      ? 0
+      : activeSlide === 0
+        ? 1450
+        : 1250;
+
   return (
     <View style={[styles.root, { paddingTop: topPadding }]}>
-      {/* Deep Clear Ocean Background Gradient */}
-      <Svg
-        style={StyleSheet.absoluteFill}
-        width="100%"
-        height="100%"
-        preserveAspectRatio="none"
-        viewBox="0 0 100 100"
-        pointerEvents="none"
-      >
-        <Defs>
-          <LinearGradient id="oceanOnboardGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-            <Stop offset="0%" stopColor="#0F234A" />
-            <Stop offset="100%" stopColor="#0B162C" />
-          </LinearGradient>
-        </Defs>
-        <Rect x={0} y={0} width={100} height={100} fill="url(#oceanOnboardGrad)" />
-      </Svg>
-
       <View style={[styles.container, { paddingBottom: Math.max(insets.bottom + 18, 28) }]}>
-        {/* Top Row: Quiet Skip */}
-        <View style={styles.headerRow}>
-          <View style={styles.dotsRow}>
-            {[0, 1, 2].map((idx) => (
-              <View
-                key={idx}
-                style={[
-                  styles.dot,
-                  activeSlide === idx ? styles.dotActive : styles.dotInactive,
-                ]}
-              />
-            ))}
-          </View>
-          {!isFormSlide ? (
-            <TouchableOpacity
-              onPress={() => setActiveSlide(slides.length)}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-            >
-              <Text style={styles.skipText}>Lewati</Text>
-            </TouchableOpacity>
-          ) : null}
-        </View>
+        {/* Top Row: Thin Progress Bar (1/3, 2/3, 3/3) + Back arrow from slide 2 + Quiet Skip (Bab 4.3) */}
+        <AikoOnboardingProgressBar
+          step={progressStep}
+          totalSteps={3}
+          showBack={activeSlide > 0}
+          onBack={handleBack}
+          showSkip={!isFormSlide}
+          onSkip={handleSkip}
+          accentColor="#56C4FF"
+          reducedMotion={reducedMotion}
+        />
 
-        {!isFormSlide ? (
+        {!isFormSlide && activeSlideConfig ? (
           <View style={styles.carouselContainer}>
-            {/* Centered Translucent Water-Droplet Aiko with Concentric Ripple Rings */}
-            <View style={styles.rippleStage}>
-              <Svg
-                style={StyleSheet.absoluteFill}
-                width="100%"
-                height="100%"
-                viewBox="0 0 220 220"
-                pointerEvents="none"
-              >
-                <Circle cx={110} cy={110} r={66} fill="none" stroke="rgba(125,211,252,0.18)" strokeWidth={1.1} />
-                <Circle cx={110} cy={110} r={96} fill="none" stroke="rgba(125,211,252,0.10)" strokeWidth={1.0} />
-              </Svg>
+            {/* Speech Bubble above Aiko (Bab 4.1, M2: 0.85s, M3: 0.25s) */}
+            <AikoSpeechBubble
+              text={activeSlideConfig.bubbleText}
+              popKey={`${activeSlide}-${bubbleReplayKey}`}
+              delayMs={bubbleDelayMs}
+              tailPosition="bottom"
+              onDark
+              reducedMotion={reducedMotion}
+              style={styles.bubbleWrap}
+            />
+
+            {/* Centered Translucent Water-Droplet Aiko with Static Safe View Ripple Rings (Bab 6.1) */}
+            <Animated.View
+              style={[
+                styles.rippleStage,
+                {
+                  opacity: stageOpacity,
+                  transform: [{ translateY: stageY }],
+                },
+              ]}
+            >
+              <View pointerEvents="none" style={styles.rippleRingOuter} />
+              <View pointerEvents="none" style={styles.rippleRingInner} />
               <AikoLiveAvatar
                 size={156}
                 onDark
-                pose={slides[activeSlide].pose}
-                mood={slides[activeSlide].mood}
+                pose={activeSlideConfig.pose}
+                mood={activeSlideConfig.mood}
+                stateId={activeAikoStateId}
+                actionClip={activeSlide === 0 ? 'waveHello' : undefined}
+                impulseNonce={activeSlide === 0 ? waveNonce : 0}
+                onPress={
+                  activeSlide === 0 ? () => setWaveNonce((n) => n + 1) : undefined
+                }
+                accessibilityLabel="Aiko, pendamping belajarmu"
               />
-            </View>
+            </Animated.View>
 
-            <Text style={styles.slideTitle}>{slides[activeSlide].title}</Text>
-            <Text style={styles.slideDesc}>{slides[activeSlide].desc}</Text>
+            <Animated.View
+              style={{
+                opacity: copyOpacity,
+                transform: [{ translateY: copyY }],
+                alignItems: 'center',
+              }}
+            >
+              <Text style={styles.slideTitle}>{activeSlideConfig.title}</Text>
+              <Text style={styles.slideDesc}>{activeSlideConfig.desc}</Text>
+            </Animated.View>
           </View>
         ) : (
           <ScrollView
@@ -176,7 +358,7 @@ export const OnboardingScreen: React.FC = () => {
             keyboardShouldPersistTaps="handled"
           >
             <View style={styles.formHero}>
-              <AikoLiveAvatar size={112} onDark pose="merayakan" mood="sparkle" />
+              <AikoLiveAvatar size={116} onDark pose="merayakan" mood="sparkle" />
               <Text style={styles.formTitle}>Kenalan dulu yuk</Text>
               <Text style={styles.formSubtitle}>
                 Tulis nama panggilanmu supaya Aiko bisa menyapamu setiap hari.
@@ -219,25 +401,29 @@ export const OnboardingScreen: React.FC = () => {
           </ScrollView>
         )}
 
-        {/* Quiet Off-White Primary Button (Unslop Dark-Theme Standard — Zero Neon) */}
+        {/* Shared Primary CTA Button (Bab 4.2) */}
         <View style={styles.bottomBar}>
-          <TouchableOpacity
-            onPress={handleNext}
-            disabled={isButtonDisabled}
-            style={[styles.ctaButton, isButtonDisabled && styles.ctaButtonDisabled]}
-            activeOpacity={0.86}
-          >
-            <Text style={styles.ctaButtonText}>
-              {!isFormSlide
-                ? 'Lanjut'
+          <AikoMomentPrimaryButton
+            key={`cta-${activeSlide}`}
+            label={
+              !isFormSlide
+                ? AIKO_MOMENT_TEXTS.m2m3NextCta
                 : isNameValid
                   ? 'Mulai belajar'
-                  : 'Isi nama panggilan dahulu'}
-            </Text>
-            {(!isFormSlide || isNameValid) ? (
-              <ArrowRight size={17} color="#0E1B33" strokeWidth={2.2} />
-            ) : null}
-          </TouchableOpacity>
+                  : 'Isi nama panggilan dahulu'
+            }
+            onPress={handleNext}
+            disabled={isButtonDisabled}
+            delayMs={ctaDelayMs}
+            backgroundColor="#FFFFFF"
+            textColor="#0E1B33"
+            rightIcon={
+              !isFormSlide || isNameValid ? (
+                <ArrowRight size={17} color="#0E1B33" strokeWidth={2.2} />
+              ) : undefined
+            }
+            reducedMotion={reducedMotion}
+          />
         </View>
       </View>
     </View>
@@ -255,44 +441,35 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     zIndex: 2,
   },
-  headerRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginTop: 6,
-  },
-  dotsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  dot: {
-    height: 6,
-    borderRadius: 3,
-  },
-  dotActive: {
-    width: 24,
-    backgroundColor: '#56C4FF',
-  },
-  dotInactive: {
-    width: 6,
-    backgroundColor: 'rgba(226, 242, 255, 0.24)',
-  },
-  skipText: {
-    color: '#9EB2D0',
-    fontWeight: '600',
-    fontSize: 13.5,
-  },
   carouselContainer: {
     alignItems: 'center',
     marginVertical: 'auto',
+  },
+  bubbleWrap: {
+    marginBottom: 8,
   },
   rippleStage: {
     width: 216,
     height: 216,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 24,
+    marginBottom: 20,
+  },
+  rippleRingOuter: {
+    position: 'absolute',
+    width: 196,
+    height: 196,
+    borderRadius: 98,
+    borderWidth: 1,
+    borderColor: 'rgba(125, 211, 252, 0.12)',
+  },
+  rippleRingInner: {
+    position: 'absolute',
+    width: 136,
+    height: 136,
+    borderRadius: 68,
+    borderWidth: 1.1,
+    borderColor: 'rgba(125, 211, 252, 0.20)',
   },
   slideTitle: {
     fontSize: 24,
@@ -360,23 +537,6 @@ const styles = StyleSheet.create({
   },
   bottomBar: {
     marginTop: 12,
-  },
-  ctaButton: {
-    borderRadius: 14,
-    paddingVertical: 15,
-    backgroundColor: '#FFFFFF',
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-  },
-  ctaButtonDisabled: {
-    opacity: 0.45,
-  },
-  ctaButtonText: {
-    color: '#0E1B33',
-    fontWeight: '700',
-    fontSize: 14.5,
   },
 });
 

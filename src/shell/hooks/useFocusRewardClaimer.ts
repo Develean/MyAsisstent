@@ -27,7 +27,7 @@ export function useFocusRewardClaimer(): void {
       const reward = calculateFocusExp(mins);
       dispatch(claimSessionReward());
       dispatch(addExp(reward.totalExp));
-      dispatch(recordDailyActivity());
+      dispatch(recordDailyActivity({ deferReveal: true }));
       dispatch(recordFocusMinutesForDate({ dateISO: getDateOnlyString(), minutes: mins }));
       LocalDataRepository.recordExpAndActivity(reward.totalExp);
     }

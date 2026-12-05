@@ -40,6 +40,7 @@ import {
   selectIsEffectiveOffline,
   selectOfflineReason,
 } from '../../network/networkSlice';
+import { toggleVoiceEnabled } from '../../settings/settingsSlice';
 import { AikoLiveAvatar } from '../../mascot/components/AikoLiveAvatar';
 import { AikoMood } from '../../mascot/services/aikoBrain';
 import {
@@ -117,6 +118,7 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
   const isEffectiveOffline = useAppSelector(selectIsEffectiveOffline);
   const offlineReason = useAppSelector(selectOfflineReason);
   const voicePreset = useAppSelector((state) => state.settings.voicePreset);
+  const voiceReplyEnabled = useAppSelector((state) => state.settings.voiceEnabled);
 
   const [messages, setMessages] = useState<ChatItem[]>([]);
   const [chatText, setChatText] = useState('');
@@ -127,7 +129,6 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
   const [isProcessing, setIsProcessing] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [aikoMood, setAikoMood] = useState<AikoMood>('happy');
-  const [voiceReplyEnabled, setVoiceReplyEnabled] = useState(true);
   const [micHint, setMicHint] = useState<string | null>(null);
 
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
@@ -613,9 +614,9 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
           {/* Header with Living Water-Droplet Aiko Avatar */}
           <View style={[styles.header, { borderBottomColor: theme.border }]}>
             <View style={styles.headerLeft}>
-              <View style={[styles.aikoStageMini, { backgroundColor: theme.accentSoft }]}>
+              <View style={styles.aikoStageMini}>
                 <AikoLiveAvatar
-                  size={52}
+                  size={60}
                   onDark={theme.dark}
                   mood={isEffectiveOffline ? 'sleep' : aikoMood}
                   isListening={isListening}
@@ -661,7 +662,8 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
                 <TouchableOpacity
                   style={[styles.iconBtn, { backgroundColor: theme.surfaceAlt, borderColor: theme.border }]}
                   onPress={() => {
-                    setVoiceReplyEnabled((prev) => !prev);
+                    triggerHaptic('selection');
+                    dispatch(toggleVoiceEnabled());
                     SpeechRecognitionService.stopSpeaking();
                     setIsSpeaking(false);
                   }}
@@ -1049,12 +1051,10 @@ const styles = StyleSheet.create({
     marginRight: 8,
   },
   aikoStageMini: {
-    width: 52,
-    height: 52,
-    borderRadius: 14,
+    width: 64,
+    height: 68,
     alignItems: 'center',
     justifyContent: 'center',
-    overflow: 'hidden',
   },
   modeSwitchBtn: {
     flexDirection: 'row',

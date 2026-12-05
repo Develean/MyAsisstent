@@ -5,10 +5,10 @@ export type AikoRiveAvatarProps = AikoVectorRigProps;
 
 /**
  * Web implementation of AikoRiveAvatar:
- * Renders the 60fps fluid translucent water-droplet AikoVectorRig with 100% offline reliability
- * (native Android/iOS builds render assets/aiko.riv via @rive-app/react-native GPU runtime).
+ * Renders the live 60fps fluid water-droplet AikoVectorRig on Web,
+ * including native real-time 6-segment cubic-Bézier raindrop -> splash -> Aiko morphing
+ * whenever momentTrigger="greet" is set (zero 2-image crossfade!).
  */
 export const AikoRiveAvatar: React.FC<AikoRiveAvatarProps> = (props) => {
   return <AikoVectorRig {...props} />;
 };
-

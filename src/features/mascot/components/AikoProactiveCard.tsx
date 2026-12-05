@@ -101,8 +101,14 @@ export const AikoProactiveCard: React.FC<AikoProactiveCardProps> = ({
           <View style={styles.metaDot} />
           <Text style={styles.metaTagText} numberOfLines={1}>
             {activeBrief.categoryTag}
-            {activeBrief.badge ? ` · ${activeBrief.badge}` : ''}
           </Text>
+          {activeBrief.badge ? (
+            <View style={styles.metaBadgePill}>
+              <Text style={styles.metaBadgeText} numberOfLines={1}>
+                {activeBrief.badge}
+              </Text>
+            </View>
+          ) : null}
         </View>
 
         <Text style={styles.headline} numberOfLines={2}>
@@ -133,10 +139,11 @@ export const AikoProactiveCard: React.FC<AikoProactiveCardProps> = ({
       {/* Right: 60fps Translucent Water-Droplet Aiko with 4-Layer Liquid Splash */}
       <View style={styles.rightCol}>
         <AikoRiveAvatar
-          size={94}
+          size={92}
           onDark
           pose={activeBrief.pose}
           mood={activeBrief.mood}
+          annoyanceLevel={activeBrief.annoyanceLevel}
           onPress={handleCycleBrief}
           accessibilityLabel="Ketuk Aiko untuk info berikutnya"
         />
@@ -188,6 +195,7 @@ const styles = StyleSheet.create({
   metaTagRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexWrap: 'wrap',
     gap: 6,
   },
   metaDot: {
@@ -197,14 +205,25 @@ const styles = StyleSheet.create({
     backgroundColor: '#7DD3FC',
   },
   metaTagText: {
-    fontSize: 11.5,
-    fontWeight: '600',
-    color: '#CBE7FF',
-    letterSpacing: 0.2,
-    flexShrink: 1,
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#D6EEFF',
+    letterSpacing: 0.3,
+  },
+  metaBadgePill: {
+    backgroundColor: 'rgba(255, 255, 255, 0.16)',
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  metaBadgeText: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    letterSpacing: 0.1,
   },
   headline: {
-    marginTop: 5,
+    marginTop: 6,
     fontSize: 19,
     fontWeight: '700',
     lineHeight: 24,

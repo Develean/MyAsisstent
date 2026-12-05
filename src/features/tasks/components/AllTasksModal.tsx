@@ -30,6 +30,7 @@ interface AllTasksModalProps {
   subjects: Subject[];
   isManualInputEnabled?: boolean;
   onSelectTask: (task: TaskWithSubtasks) => void;
+  onToggleTask?: (task: TaskWithSubtasks) => void;
   onOpenQuickAdd: () => void;
 }
 
@@ -40,6 +41,7 @@ export const AllTasksModal: React.FC<AllTasksModalProps> = ({
   subjects,
   isManualInputEnabled = false,
   onSelectTask,
+  onToggleTask,
   onOpenQuickAdd,
 }) => {
   const theme = useAppTheme();
@@ -176,6 +178,17 @@ export const AllTasksModal: React.FC<AllTasksModalProps> = ({
 
                         {t.isCompleted ? (
                           <CheckCircle2 size={20} color={theme.doneText} />
+                        ) : onToggleTask ? (
+                          <TouchableOpacity
+                            style={[styles.completeBtn, { backgroundColor: theme.doneBg }]}
+                            onPress={() => onToggleTask(t)}
+                            activeOpacity={0.8}
+                            accessibilityLabel={`Selesaikan ${t.title}`}
+                          >
+                            <Text style={[styles.completeBtnText, { color: theme.doneText }]}>
+                              Selesai
+                            </Text>
+                          </TouchableOpacity>
                         ) : (
                           <View style={[styles.uncompletedCircle, { borderColor: theme.borderStrong }]} />
                         )}
@@ -377,6 +390,15 @@ const styles = StyleSheet.create({
     borderRadius: 9,
     borderWidth: 1.8,
     borderColor: '#CBD5E1',
+  },
+  completeBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 9,
+  },
+  completeBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
   },
   emptyContainer: {
     paddingVertical: 32,

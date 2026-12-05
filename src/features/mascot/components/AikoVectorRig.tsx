@@ -15,9 +15,17 @@ import Svg, {
 } from 'react-native-svg';
 import { AikoMood, AikoPose } from '../services/aikoBrain';
 import { triggerHaptic } from '../../../shared/utils/haptics';
-import { getWaterOpticsPalette, WATER_OPTICAL_PATHS } from '../assets/waterBodyMorphs';
+import {
+  getWaterOpticsPalette,
+  IMPACT_PANCAKE_MORPH_POINTS,
+  lerpDropletControlPoints,
+  RAINDROP_MORPH_POINTS,
+  WATER_BODY_MORPHS,
+  WATER_OPTICAL_PATHS,
+} from '../assets/waterBodyMorphs';
 import {
   AikoRigStateId,
+  applyDeadlineAnnoyance,
   approachParametricValues,
   buildParametricBrows,
   buildParametricDropletPath,
@@ -31,6 +39,7 @@ import { AikoActionClipId, sampleActionClip } from '../assets/aikoActionClips';
 import { computeWaterFxParticles } from '../assets/aikoFxAssets';
 import {
   computeWaterSplashFrame,
+  sampleMoodMotion,
   sampleRhythmicHopCycle,
   SPLASH_CENTER_X,
   SPLASH_FLOOR_Y,
@@ -58,12 +67,26 @@ export interface AikoVectorRigProps {
   externalGaze?: { x: number; y: number } | null;
   /** Optional external lean angle in degrees */
   externalTilt?: number;
-  /** Optional external squish factor (-0.3 stretch .. +0.45 squash) */
+  /** Optional external squish factor (0..0.45 plump squash; never stretches vertically) */
   externalSquish?: number;
+  /** Progressive deadline annoyance intensity (0 = calm .. 1 = furious/H-0 or overdue) */
+  annoyanceLevel?: number;
   /** Increment to trigger a choreographed jump/splash or custom actionClip */
   impulseNonce?: number;
   /** Optional choreographed action clip triggered when impulseNonce increments */
   actionClip?: AikoActionClipId;
+  /** Moment extensions (Bab 14 — single aiko.riv contract + welcome greet trigger) */
+  isReading?: boolean;
+  momentTrigger?: 'greet' | 'welcomeEntrance' | 'claimCelebration' | 'streakBirth';
+  momentNonce?: number;
+  streakDays?: number;
+  streakPrev?: number;
+  totalExp?: number;
+  bonusExp?: number;
+  tierLabel?: string | null;
+  durationMinutes?: number;
+  /** Bab 4.7 safety: use static droplet PNG fallback (zero SVG/rAF) if Rive runtime unavailable */
+  staticFallback?: boolean;
   onPress?: () => void;
   accessibilityLabel?: string;
 }
@@ -90,8 +113,11 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
   externalGaze = null,
   externalTilt = 0,
   externalSquish = 0,
+  annoyanceLevel = 0,
   impulseNonce = 0,
   actionClip,
+  momentTrigger,
+  momentNonce = 0,
   onPress,
   accessibilityLabel = 'Maskot Aiko tetesan air hidup',
 }) => {
@@ -100,7 +126,7 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
 
   const resolvedId: AikoRigStateId =
     stateId ?? resolveParametricStateId({ pose, mood, isListening, isThinking, isSpeaking });
-  const initialTarget = PARAMETRIC_POSES[resolvedId];
+  const initialTarget = applyDeadlineAnnoyance(PARAMETRIC_POSES[resolvedId], annoyanceLevel);
 
   // Live prop snapshot read inside the long-lived rAF loop (zero effect restarts!)
   const propsRef = useRef({
@@ -109,6 +135,7 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
     externalGaze,
     externalTilt,
     externalSquish,
+    annoyanceLevel,
     onDark,
   });
   propsRef.current = {
@@ -117,6 +144,7 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
     externalGaze,
     externalTilt,
     externalSquish,
+    annoyanceLevel,
     onDark,
   };
 
@@ -145,6 +173,9 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
     activeClip: null as AikoActionClipId | null,
     clipElapsed: 0,
     prevClipU: 0,
+    greetActive: momentTrigger === 'greet',
+    greetElapsed: 0,
+    greetSplashFired: false,
     manualSplashAge: -1,
     manualSplashStrength: 1.0,
     manualSplashX: SPLASH_CENTER_X,
@@ -232,6 +263,11 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
     useRef<any>(null),
   ];
 
+  // Sky-high falling droplet FX refs (liquid wake ribbon + hanging condensation halo + 3 trailing beads)
+  const fallWakeRef = useRef<any>(null);
+  const fallHaloRef = useRef<any>(null);
+  const fallBeadRefs = [useRef<any>(null), useRef<any>(null), useRef<any>(null)];
+
   const triggerManualSplash = (strength = 1.0, x = SPLASH_CENTER_X) => {
     simRef.current.manualSplashAge = 0;
     simRef.current.manualSplashStrength = strength;
@@ -255,6 +291,17 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
       playClip(actionClip || 'jumpSplash');
     }
   }, [impulseNonce, actionClip]);
+
+  // Restart 2.00s real-time liquid morph greet intro whenever momentTrigger="greet" fires
+  const lastGreetNonceRef = useRef(momentNonce);
+  useEffect(() => {
+    if (momentTrigger === 'greet' && momentNonce !== lastGreetNonceRef.current) {
+      lastGreetNonceRef.current = momentNonce;
+      simRef.current.greetActive = true;
+      simRef.current.greetElapsed = 0;
+      simRef.current.greetSplashFired = false;
+    }
+  }, [momentTrigger, momentNonce]);
 
   // Subtle choreographed transition reaction when switching between expressive states
   const lastStateIdRef = useRef(resolvedId);
@@ -291,7 +338,7 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
       const t = s.elapsed;
 
       const pr = propsRef.current;
-      const target = PARAMETRIC_POSES[pr.resolvedId];
+      const target = applyDeadlineAnnoyance(PARAMETRIC_POSES[pr.resolvedId], pr.annoyanceLevel);
 
       // 1. Continuously spring-blend all 28 facial & body parameters toward active target pose
       approachParametricValues(s.live, target, dt, 10.5);
@@ -357,46 +404,43 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
         }
       }
 
-      // Rhythmic energetic hop-and-splash cycle for `semangat` & `merayakan` when no manual clip overrides
+      // Continuous mood-appropriate choreography: full parabolic hop for `semangat`/`merayakan`,
+      // and expressive per-emotion motion (`fokus` angry shiver+stomp, `sedih` sigh, `tidur` snore, etc.)
       let rhythmicSplashAge = -1;
       let rhythmicSplashStrength = 1.0;
       let rhythmicActive = false;
+      let isFullHopState = false;
       if (!s.activeClip) {
-        const bounce = sampleRhythmicHopCycle(pr.resolvedId, t);
-        if (bounce) {
+        const hopBounce = sampleRhythmicHopCycle(pr.resolvedId, t);
+        const motion = hopBounce ?? sampleMoodMotion(pr.resolvedId, t, pr.annoyanceLevel);
+        if (motion) {
           rhythmicActive = true;
-          clipX += bounce.x;
-          clipY += bounce.y;
-          clipTilt += bounce.tiltDeg;
-          clipSquish += bounce.squish;
-          clipCrownX += bounce.crownWhipX;
-          clipCrownY += bounce.crownWhipY;
-          clipFaceLagY += bounce.faceLagY;
-          clipMouthBoost = Math.max(clipMouthBoost, bounce.mouthBoost);
-          rhythmicSplashAge = bounce.splashAgeSec;
-          rhythmicSplashStrength = bounce.splashStrength;
+          isFullHopState = hopBounce !== null;
+          clipX += motion.x;
+          clipY += motion.y;
+          clipTilt += motion.tiltDeg;
+          clipSquish += motion.squish;
+          clipCrownX += motion.crownWhipX;
+          clipCrownY += motion.crownWhipY;
+          clipFaceLagY += motion.faceLagY;
+          clipMouthBoost = Math.max(clipMouthBoost, motion.mouthBoost);
+          rhythmicSplashAge = motion.splashAgeSec;
+          rhythmicSplashStrength = motion.splashStrength;
         }
       }
 
-      // Autonomous lively idle micro-behaviors so Aiko always feels like a living droplet
+      // Autonomous lively idle micro-behaviors spaced calmly every ~5–6s (avoid overlapping mood choreography)
       if (!s.activeClip && !rhythmicActive && t >= s.nextIdleEmoteAt) {
-        s.nextIdleEmoteAt = t + 4.2 + ((Math.sin(t * 6.7) + 1) * 0.5) * 2.6;
-        if (pr.resolvedId === 'senang' || pr.resolvedId === 'menyapa' || pr.resolvedId === 'mengingatkan') {
+        s.nextIdleEmoteAt = t + 5.2 + ((Math.sin(t * 6.7) + 1) * 0.5) * 1.0;
+        if (pr.resolvedId === 'senang' || pr.resolvedId === 'menyapa') {
           const roll = (Math.sin(t * 11.3) + 1) * 0.5;
-          if (roll < 0.42) {
-            // Playful mini-hop with subtle floor splash
-            playClip('jumpSplash');
-          } else if (roll < 0.76) {
-            // Cute liquid wobble + wink
-            s.squishVel = 2.6;
+          if (roll < 0.45) {
+            s.squishVel = 2.4;
             s.idleWinkUntil = t + 0.42;
-            triggerManualSplash(0.45, SPLASH_CENTER_X);
+            triggerManualSplash(0.42, SPLASH_CENTER_X);
           } else {
-            // Soft cheerful jelly jiggle
             playClip('pokeJelly');
           }
-        } else if (pr.resolvedId === 'fokus' || pr.resolvedId === 'catatan') {
-          s.squishVel = 1.4;
         }
       }
 
@@ -415,14 +459,14 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
       s.squishVel += ((sqTarget - s.squishPos) * 145 - s.squishVel * 12) * dt;
       s.squishPos += s.squishVel * dt;
 
-      // 4. Buoyant float & pendulum sway (suppressed slightly during grounded rhythmic hop so floor contact is crisp!)
-      const floatMult = rhythmicActive ? 0.22 : 1.0;
+      // 4. Buoyant float & pendulum sway (dialed back when dedicated mood choreography is active so motion reads crisply!)
+      const floatMult = isFullHopState ? 0.22 : rhythmicActive ? 0.34 : 1.0;
       const floatY = Math.sin(t * target.floatSpeed) * target.floatAmp * floatMult + live.bodyBaseY + clipY;
-      const bodyX = clipX + Math.sin(t * (target.floatSpeed * 0.55) + 0.4) * 2.8;
+      const bodyX = clipX + Math.sin(t * (target.floatSpeed * 0.55) + 0.4) * (rhythmicActive ? 1.1 : 2.8);
       const tiltDeg = clamp(
         (pr.externalTilt || 0) +
           clipTilt +
-          Math.sin(t * (target.floatSpeed * 0.62) + 0.6) * 4.0,
+          Math.sin(t * (target.floatSpeed * 0.62) + 0.6) * (rhythmicActive ? 1.4 : 4.0),
         -18,
         18
       );
@@ -476,18 +520,201 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
       s.gazeY += (gyT - s.gazeY) * gazeAlpha;
 
       // 8. Build continuous liquid droplet contour with secondary crown-tip whip & surface ripple
-      const breathWave = Math.sin(t * target.floatSpeed + 0.5) * 0.044;
+      //    When `greetActive` is running (0.00-2.00s), perform a TRUE 6-segment cubic-Bézier
+      //    liquid morph: sculpted concave-neck raindrop -> wide impact pancake (+ 4-layer splash)
+      //    -> continuous vertex morph into Aiko (crown sprout + staggered eyes/mouth/blush) -> 2x waveHello!
+      let greetMorphPoints: readonly number[] | undefined;
+      let greetBodyOpacity = 1;
+      let greetScaleX = 1;
+      let greetScaleY = 1;
+      let greetOffsetY = 0;
+      let greetTiltDeg = 0;
+      let greetFaceOpacity = 1;
+      let greetEyeScaleL = 1;
+      let greetEyeScaleR = 1;
+      let greetMouthMult = 1;
+      let greetBlushMult = 1;
+      let greetBubblesMult = 1;
+      let greetWinkL = 0;
+      let greetShadowOpMult = 1;
+      let greetShadowScaleX: number | null = null;
+      let greetSuppressAmbient = false;
+
+      // Sky-high falling water trail FX state (active during Beat 1-2 only)
+      let wakeOp = 0;
+      let wakeY = -200;
+      let wakeScaleY = 0.2;
+      let haloOp = 0;
+      let haloScale = 0.3;
+      const beadStates = [
+        { x: 112, y: -200, op: 0, sc: 0.7 },
+        { x: 128, y: -210, op: 0, sc: 0.6 },
+        { x: 116, y: -220, op: 0, sc: 0.5 },
+      ];
+
+      if (s.greetActive) {
+        s.greetElapsed += dt;
+        const gt = s.greetElapsed;
+        const easeOutCubic = (u: number) => 1 - Math.pow(1 - clamp(u, 0, 1), 3);
+        const easeInCubic = (u: number) => {
+          const c = clamp(u, 0, 1);
+          return c * c * c;
+        };
+        const easeOutBack = (u: number, sBack = 1.65) => {
+          const c = clamp(u, 0, 1) - 1;
+          return 1 + (sBack + 1) * c * c * c + sBack * c * c;
+        };
+
+        if (gt < 0.27) {
+          // Beat 1a (0.00-0.27s): Pure concave-neck dewdrop condenses WAY UP HIGH in the sky (~14% from top)
+          const u = easeOutCubic(gt / 0.27);
+          greetMorphPoints = RAINDROP_MORPH_POINTS;
+          greetBodyOpacity = u;
+          greetScaleX = 0.01 + u * 0.57;
+          greetScaleY = 0.01 + u * 0.57;
+          greetOffsetY = -268 + u * 30;
+          greetFaceOpacity = 0;
+          greetBubblesMult = 0;
+          greetShadowOpMult = 0;
+          greetSuppressAmbient = true;
+          haloOp = Math.sin(u * Math.PI) * 0.52;
+          haloScale = 0.35 + u * 0.85;
+        } else if (gt < 0.43) {
+          // Beat 1b (0.27-0.43s): Hanging surface-tension swell before detaching!
+          const u = (gt - 0.27) / 0.16;
+          const swell = easeInCubic(u);
+          greetMorphPoints = RAINDROP_MORPH_POINTS;
+          greetBodyOpacity = 1;
+          greetScaleX = 0.58 - swell * 0.06;
+          greetScaleY = 0.58 + swell * 0.16;
+          greetOffsetY = -238 + swell * 12;
+          greetTiltDeg = Math.sin(u * Math.PI) * 2.2;
+          greetFaceOpacity = 0;
+          greetBubblesMult = 0;
+          greetShadowOpMult = u * 0.15;
+          greetShadowScaleX = 0.2;
+          greetSuppressAmbient = true;
+          haloOp = (1 - u) * 0.3;
+          haloScale = 1.2 + u * 0.25;
+        } else if (gt < 1.15) {
+          // Beat 2 (0.43-1.15s, 0.72s long sky-high fall!): Accelerating gravity plunge + wake + 3 trailing beads
+          const u = (gt - 0.43) / 0.72;
+          const fall = easeInCubic(u);
+          greetMorphPoints = RAINDROP_MORPH_POINTS;
+          greetBodyOpacity = 1;
+          greetScaleX = 0.52 + u * 0.06;
+          greetScaleY = 0.74 + u * 0.24;
+          greetOffsetY = -226 + fall * 230;
+          greetTiltDeg = Math.sin(u * Math.PI * 2) * 3.5;
+          greetFaceOpacity = 0;
+          greetBubblesMult = 0;
+          greetShadowOpMult = clamp(0.15 + u * 0.95, 0, 1);
+          greetShadowScaleX = 0.2 + fall * 0.72;
+          greetSuppressAmbient = true;
+
+          // Liquid slipstream wake trailing cleanly ABOVE the accelerating raindrop
+          const wakeU = clamp((u - 0.08) / 0.88, 0, 1);
+          wakeOp = Math.sin(wakeU * Math.PI) * 0.68;
+          wakeY = greetOffsetY + 115 - wakeU * 14;
+          wakeScaleY = 0.25 + Math.pow(wakeU, 0.8) * 1.15;
+
+          // 3 glossy satellite micro-droplets peeling off the raindrop's narrow neck mid-fall
+          const b1u = clamp((u - 0.10) / 0.85, 0, 1);
+          beadStates[0] = {
+            x: 112 - b1u * 12,
+            y: -155 + easeInCubic(b1u) * 245,
+            op: Math.sin(b1u * Math.PI) * 0.92,
+            sc: 0.88 - b1u * 0.18,
+          };
+          const b2u = clamp((u - 0.22) / 0.75, 0, 1);
+          beadStates[1] = {
+            x: 127 + b2u * 13,
+            y: -168 + easeInCubic(b2u) * 230,
+            op: Math.sin(b2u * Math.PI) * 0.88,
+            sc: 0.76 - b2u * 0.16,
+          };
+          const b3u = clamp((u - 0.34) / 0.64, 0, 1);
+          beadStates[2] = {
+            x: 116 - b3u * 6,
+            y: -182 + easeInCubic(b3u) * 205,
+            op: Math.sin(b3u * Math.PI) * 0.82,
+            sc: 0.64 - b3u * 0.14,
+          };
+        } else if (gt < 1.33) {
+          // Beat 3 (1.15-1.33s): Hard floor impact -> raindrop pancakes into wide splash dome + 4-layer cinema splash!
+          if (!s.greetSplashFired) {
+            s.greetSplashFired = true;
+            triggerManualSplash(1.38, SPLASH_CENTER_X);
+          }
+          const u = easeInCubic((gt - 1.15) / 0.18);
+          greetMorphPoints = lerpDropletControlPoints(RAINDROP_MORPH_POINTS, IMPACT_PANCAKE_MORPH_POINTS, u);
+          greetScaleX = 0.58 + u * 0.62;
+          greetScaleY = 0.98 - u * 0.32;
+          greetOffsetY = 4 + u * 10;
+          greetFaceOpacity = 0;
+          greetBubblesMult = 0;
+          greetShadowScaleX = 0.92 + u * 0.44;
+          greetSuppressAmbient = true;
+        } else if (gt < 1.90) {
+          // Beat 4 (1.33-1.90s, 0.57s lush morph!): TRUE continuous cubic-Bézier morph from puddle into Aiko!
+          const u = (gt - 1.33) / 0.57;
+          const morphT = clamp(easeOutBack(clamp(u / 0.78, 0, 1), 0.52), 0, 1.10);
+          greetMorphPoints = lerpDropletControlPoints(
+            IMPACT_PANCAKE_MORPH_POINTS,
+            WATER_BODY_MORPHS.neutral,
+            u > 0.78 ? 1 : morphT
+          );
+          const damp = Math.exp(-u * 4.6);
+          const osc = Math.cos(u * Math.PI * 3.5);
+          greetScaleX = 1 + 0.22 * damp * osc;
+          greetScaleY = 1 - 0.32 * damp * osc;
+          greetOffsetY = 12 * damp * osc;
+          greetShadowScaleX = 1 + 0.32 * damp * osc;
+          greetBubblesMult = clamp((gt - 1.38) / 0.30, 0, 1);
+          greetFaceOpacity = clamp((gt - 1.41) / 0.10, 0, 1);
+          greetEyeScaleL = gt < 1.44 ? 0.01 : Math.max(0.01, easeOutBack((gt - 1.44) / 0.19, 1.8));
+          greetEyeScaleR = gt < 1.48 ? 0.01 : Math.max(0.01, easeOutBack((gt - 1.48) / 0.19, 1.8));
+          greetMouthMult = clamp((gt - 1.53) / 0.18, 0, 1);
+          greetBlushMult = clamp((gt - 1.56) / 0.20, 0, 1);
+          greetSuppressAmbient = gt < 1.66;
+        } else if (gt < 2.67) {
+          // Beat 5 (1.90-2.67s): 2x cheerful waveHello (+8deg / -6deg) + playful left eye wink!
+          const u = (gt - 1.90) / 0.77;
+          greetTiltDeg = Math.sin(u * Math.PI * 4) * (1 - u * 0.25) * 8.2;
+          greetOffsetY = -Math.abs(Math.sin(u * Math.PI * 2)) * 6.5;
+          greetWinkL = gt >= 2.02 && gt <= 2.44 ? 1 : 0;
+        } else {
+          s.greetActive = false;
+        }
+      }
+
+      // Patch sky-high falling water trail FX refs (zero DOM allocation!)
+      patchSvgTransform(fallWakeRef.current, 120, wakeY, 0, 1, wakeScaleY, 0, 0, {
+        opacity: Number(wakeOp.toFixed(2)),
+      });
+      patchSvgTransform(fallHaloRef.current, 120, -142, 0, haloScale, haloScale, 0, 0, {
+        opacity: Number(haloOp.toFixed(2)),
+      });
+      for (let i = 0; i < fallBeadRefs.length; i++) {
+        const bd = beadStates[i];
+        patchSvgTransform(fallBeadRefs[i].current, bd.x, bd.y, 0, bd.sc, bd.sc * 1.25, 0, 0, {
+          opacity: Number(bd.op.toFixed(2)),
+        });
+      }
+
+      const breathWave = s.greetActive ? 0 : (Math.sin(t * target.floatSpeed + 0.5) + 1) * 0.014;
       const dPath = buildParametricDropletPath({
-        bodyScaleX: live.bodyScaleX - breathWave * 0.7,
-        bodyScaleY: live.bodyScaleY + breathWave,
-        bottomSpread: live.bottomSpread,
-        crownShiftX: live.crownShiftX,
-        crownLiftY: live.crownLiftY,
-        crownLagX: s.crownLagX,
-        crownLagY: s.crownLagY,
+        bodyScaleX: (s.greetActive ? 1 : live.bodyScaleX) + breathWave,
+        bodyScaleY: (s.greetActive ? 1 : live.bodyScaleY) - breathWave * 0.4,
+        bottomSpread: s.greetActive ? 0 : live.bottomSpread,
+        crownShiftX: s.greetActive ? 0 : live.crownShiftX,
+        crownLiftY: s.greetActive ? 0 : live.crownLiftY,
+        crownLagX: s.greetActive ? greetTiltDeg * -0.8 : s.crownLagX,
+        crownLagY: s.greetActive ? 0 : s.crownLagY,
         ripplePhase: t * 2.4,
-        rippleAmp: target.rippleAmp + totalBurst * 1.8,
-        squish: s.squishPos,
+        rippleAmp: s.greetActive ? 0.4 : target.rippleAmp + totalBurst * 1.8,
+        squish: s.greetActive ? 0 : s.squishPos,
+        basePoints: greetMorphPoints,
       });
 
       patchSvgNode(clipPathRef.current, { d: dPath });
@@ -495,26 +722,46 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
       patchSvgNode(bodyRimWhiteRef.current, { d: dPath });
       patchSvgNode(bodyRimAquaRef.current, { d: dPath });
 
-      // Apply body levitation + pendulum tilt
-      patchSvgTransform(bodyGroupRef.current, bodyX, floatY, tiltDeg, 1, 1, 120, 126);
+      // Apply body levitation + pendulum tilt (+ greet morph transforms when active)
+      const finalBodyX = s.greetActive ? 0 : bodyX;
+      const finalBodyY = s.greetActive ? greetOffsetY : floatY;
+      const finalTiltDeg = s.greetActive ? greetTiltDeg : tiltDeg;
+      patchSvgTransform(
+        bodyGroupRef.current,
+        finalBodyX,
+        finalBodyY,
+        finalTiltDeg,
+        greetScaleX,
+        greetScaleY,
+        120,
+        190,
+        { opacity: Number(greetBodyOpacity.toFixed(2)) }
+      );
 
       // Detached levitating shadow reacts smoothly to jump height & squish width
-      const shScaleX = clamp(1 - (floatY - live.bodyBaseY) * 0.012 + s.squishPos * 0.28, 0.65, 1.32);
-      const shOp = Number(clamp(0.88 - Math.max(0, -floatY) * 0.016, 0.34, 0.94).toFixed(2));
-      patchSvgTransform(shadowGroupRef.current, 119 + bodyX * 0.6, 232, 0, shScaleX, 1, 0, 0, {
+      const shScaleX =
+        greetShadowScaleX !== null
+          ? clamp(greetShadowScaleX, 0.2, 1.38)
+          : clamp(1 - (floatY - live.bodyBaseY) * 0.012 + s.squishPos * 0.28, 0.65, 1.32);
+      const shOp = Number(
+        (clamp(0.88 - Math.max(0, -finalBodyY) * 0.016, 0.34, 0.94) * greetShadowOpMult).toFixed(2)
+      );
+      patchSvgTransform(shadowGroupRef.current, 119 + finalBodyX * 0.6, 232, 0, shScaleX, 1, 0, 0, {
         opacity: shOp,
       });
 
       // Optical specular highlight & bottom caustic parallax
-      const specX = -tiltDeg * 0.58 - s.gazeX * 2.6 + s.crownLagX * 0.35;
-      const specY = floatY * 0.12 - s.gazeY * 1.8 + s.crownLagY * 0.3;
+      const specX = -finalTiltDeg * 0.58 - s.gazeX * 2.6 + s.crownLagX * 0.35;
+      const specY = finalBodyY * 0.12 - s.gazeY * 1.8 + s.crownLagY * 0.3;
       patchSvgTransform(specGroupRef.current, specX, specY);
       patchSvgTransform(causticGroupRef.current, -specX * 0.42, -specY * 0.32);
 
-      // Face 2.5D head-turn parallax + secondary inertia lag
-      const faceTx = s.gazeX * 4.4;
-      const faceTy = s.gazeY * 3.2 + s.squishPos * 7.5 + s.faceLagY;
-      patchSvgTransform(faceGroupRef.current, faceTx, faceTy);
+      // Face 2.5D head-turn parallax + secondary inertia lag + greet reveal opacity
+      const faceTx = s.greetActive ? greetTiltDeg * 0.55 : s.gazeX * 4.4;
+      const faceTy = s.greetActive ? 0 : s.gazeY * 3.2 + s.squishPos * 7.5 + s.faceLagY;
+      patchSvgTransform(faceGroupRef.current, faceTx, faceTy, 0, 1, 1, 0, 0, {
+        opacity: Number(greetFaceOpacity.toFixed(2)),
+      });
 
       // Continuous parametric eyebrows
       const brows = buildParametricBrows({
@@ -529,7 +776,7 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
 
       // Continuous eyelid + wink + crossfade eye rig (LEFT & RIGHT)
       const idleWink = t < s.idleWinkUntil ? 1 : 0;
-      const winkL = clamp(Math.max(live.winkLeft, clipWinkL, idleWink), 0, 1);
+      const winkL = clamp(Math.max(live.winkLeft, clipWinkL, idleWink, greetWinkL), 0, 1);
       const smileArcL = clamp(Math.max(live.lowerLidSmile, winkL), 0, 1);
       const smileArcR = clamp(live.lowerLidSmile, 0, 1);
       const sleepArc = clamp((live.upperLid - 0.55) / 0.45, 0, 1);
@@ -537,29 +784,35 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
 
       const openScaleYL = clamp(
         live.eyeScaleY *
+          greetEyeScaleL *
           (1 - live.upperLid * 0.22) *
           (1 - blinkClosure * 0.92) *
           (1 - smileArcL * 0.92) *
           (1 - sleepArc * 0.94),
-        0.04,
-        1.3
+        0.01,
+        1.35
       );
       const openScaleYR = clamp(
         live.eyeScaleY *
+          greetEyeScaleR *
           (1 - live.upperLid * 0.22) *
           (1 - blinkClosure * 0.92) *
           (1 - smileArcR * 0.92) *
           (1 - sleepArc * 0.94),
-        0.04,
-        1.3
+        0.01,
+        1.35
       );
-      const openOpL = Number(clamp(1 - Math.max(smileArcL, sleepArc, dizzyOp) * 1.15, 0, 1).toFixed(2));
-      const openOpR = Number(clamp(1 - Math.max(smileArcR, sleepArc, dizzyOp) * 1.15, 0, 1).toFixed(2));
+      const openOpL = Number(
+        (clamp(1 - Math.max(smileArcL, sleepArc, dizzyOp) * 1.15, 0, 1) * (greetEyeScaleL > 0.02 ? 1 : 0)).toFixed(2)
+      );
+      const openOpR = Number(
+        (clamp(1 - Math.max(smileArcR, sleepArc, dizzyOp) * 1.15, 0, 1) * (greetEyeScaleR > 0.02 ? 1 : 0)).toFixed(2)
+      );
 
-      patchSvgTransform(eyeOpenLRef.current, 0, 0, 0, live.eyeScaleX, openScaleYL, 85, 120, {
+      patchSvgTransform(eyeOpenLRef.current, 0, 0, 0, live.eyeScaleX * greetEyeScaleL, openScaleYL, 85, 120, {
         opacity: openOpL,
       });
-      patchSvgTransform(eyeOpenRRef.current, 0, 0, 0, live.eyeScaleX, openScaleYR, 155, 120, {
+      patchSvgTransform(eyeOpenRRef.current, 0, 0, 0, live.eyeScaleX * greetEyeScaleR, openScaleYR, 155, 120, {
         opacity: openOpR,
       });
 
@@ -617,20 +870,20 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
       });
       patchSvgNode(mouthStrokeRef.current, {
         d: mouth.strokePath,
-        opacity: Number(mouth.strokeOpacity.toFixed(2)),
+        opacity: Number((mouth.strokeOpacity * greetMouthMult).toFixed(2)),
       });
       patchSvgNode(mouthFillRef.current, {
         d: mouth.fillPath,
-        opacity: Number(mouth.fillOpacity.toFixed(2)),
+        opacity: Number((mouth.fillOpacity * greetMouthMult).toFixed(2)),
       });
       patchSvgNode(mouthTongueRef.current, {
         d: mouth.tonguePath,
-        opacity: Number((mouth.fillOpacity * 0.8).toFixed(2)),
+        opacity: Number((mouth.fillOpacity * 0.8 * greetMouthMult).toFixed(2)),
       });
 
       // Cheeks, tear bead & rising internal micro-bubbles
-      patchSvgNode(aquaCheekRef.current, { opacity: Number(live.aquaBlushOp.toFixed(2)) });
-      patchSvgNode(roseCheekRef.current, { opacity: Number(live.roseBlushOp.toFixed(2)) });
+      patchSvgNode(aquaCheekRef.current, { opacity: Number((live.aquaBlushOp * greetBlushMult).toFixed(2)) });
+      patchSvgNode(roseCheekRef.current, { opacity: Number((live.roseBlushOp * greetBlushMult).toFixed(2)) });
       const tearY = Number((136 + ((t * 15) % 20)).toFixed(1));
       patchSvgNode(tearDropRef.current, {
         cy: tearY,
@@ -641,7 +894,7 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
         const prog = (t * (0.34 + i * 0.11) + i * 0.37) % 1;
         const bx = Number((76 + i * 42 + Math.sin(prog * Math.PI * 2 + i) * 6.5).toFixed(1));
         const by = Number((186 - prog * 118).toFixed(1));
-        const op = Number((live.innerBubblesOp * Math.sin(prog * Math.PI) * 0.68).toFixed(2));
+        const op = Number((live.innerBubblesOp * Math.sin(prog * Math.PI) * 0.68 * greetBubblesMult).toFixed(2));
         patchSvgNode(innerBubbleRefs[i].current, {
           cx: bx,
           cy: by,
@@ -650,7 +903,7 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
       }
 
       // Reusable FX particle pools (rings, drops/bubbles, glints, hearts, sleep Zs)
-      const fx = computeWaterFxParticles(target.fx, t, totalBurst);
+      const fx = greetSuppressAmbient ? [] : computeWaterFxParticles(target.fx, t, totalBurst);
       const rings = fx.filter((p) => p.kind === 'ring');
       const drops = fx.filter((p) => p.kind === 'drop' || p.kind === 'bubble');
       const glints = fx.filter((p) => p.kind === 'glint');
@@ -839,6 +1092,9 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
 
   const optics = getWaterOpticsPalette(onDark);
   const renderedHeight = Math.round(size * (VB_H / VB_W));
+  const isGreetStage = momentTrigger === 'greet';
+  const skyExtraVb = isGreetStage ? 260 : 0;
+  const skyExtraPx = isGreetStage ? Math.round(size * (skyExtraVb / VB_W)) : 0;
 
   const handlePress = () => {
     triggerHaptic('light');
@@ -847,9 +1103,20 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
   };
 
   const content = (
-    <View style={[styles.wrap, { width: size, height: renderedHeight }]}>
-      <Svg width={size} height={renderedHeight} viewBox={`0 0 ${VB_W} ${VB_H}`}>
+    <View style={[styles.wrap, { width: size, height: renderedHeight, overflow: 'visible' }]}>
+      <Svg
+        width={size}
+        height={renderedHeight + skyExtraPx}
+        viewBox={`0 ${-skyExtraVb} ${VB_W} ${VB_H + skyExtraVb}`}
+        style={isGreetStage ? { position: 'absolute', bottom: 0, left: 0 } : undefined}
+        pointerEvents={isGreetStage ? 'none' : 'auto'}
+      >
         <Defs>
+          <LinearGradient id={`fwake_${uid}`} x1="50%" y1="0%" x2="50%" y2="100%">
+            <Stop offset="0%" stopColor="#E0F7FF" stopOpacity={0} />
+            <Stop offset="55%" stopColor="#7DD3FC" stopOpacity={0.55} />
+            <Stop offset="100%" stopColor="#BAE6FD" stopOpacity={0} />
+          </LinearGradient>
           <ClipPath id={`dc_${uid}`}>
             <Path ref={clipPathRef} d={initialPaths.bodyD} />
           </ClipPath>
@@ -907,7 +1174,7 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
         ))}
 
         {/* Levitating Detached Shadow */}
-        <G ref={shadowGroupRef} transform="translate(119, 232)">
+        <G ref={shadowGroupRef} transform="translate(119, 232)" opacity={momentTrigger === 'greet' ? 0 : 1}>
           <Ellipse cx={0} cy={0} rx={47} ry={9.5} fill={`url(#sh_${uid})`} />
         </G>
 
@@ -955,8 +1222,33 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
           />
         ))}
 
+        {/* Sky-High Falling Raindrop FX: Condensation Halo + Tapered Liquid Wake + 3 Trailing Micro-Droplets */}
+        {isGreetStage ? (
+          <>
+            <G ref={fallHaloRef} opacity={0}>
+              <Circle cx={0} cy={0} r={22} fill="none" stroke="#7DD3FC" strokeWidth={1.6} />
+            </G>
+            <G ref={fallWakeRef} opacity={0}>
+              <Path
+                d="M0,-92 C5,-46 10,-12 9,2 C6,10 -6,10 -9,2 C-10,-12 -5,-46 0,-92 Z"
+                fill={`url(#fwake_${uid})`}
+              />
+            </G>
+            {fallBeadRefs.map((ref, idx) => (
+              <G key={`fb-${idx}`} ref={ref} opacity={0}>
+                <Path
+                  d={TEARDROP_SPLASH_PATH}
+                  fill={idx === 0 ? '#BAE6FD' : '#E0F7FF'}
+                  stroke="#FFFFFF"
+                  strokeWidth={0.8}
+                />
+              </G>
+            ))}
+          </>
+        ) : null}
+
         {/* Main Articulated Translucent Water-Droplet Body */}
-        <G ref={bodyGroupRef}>
+        <G ref={bodyGroupRef} opacity={momentTrigger === 'greet' ? 0 : 1}>
           <Path ref={bodyFillRef} d={initialPaths.bodyD} fill={`url(#wb_${uid})`} />
 
           {/* Clipped Internal Refraction, Caustic, Specular Parallax & Micro-Bubbles */}
@@ -1198,6 +1490,7 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
         onPress={handlePress}
         accessibilityRole="button"
         accessibilityLabel={accessibilityLabel}
+        style={{ overflow: 'visible' }}
       >
         {content}
       </Pressable>
@@ -1205,7 +1498,7 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
   }
 
   return (
-    <View accessible accessibilityLabel={accessibilityLabel}>
+    <View accessible accessibilityLabel={accessibilityLabel} style={{ overflow: 'visible' }}>
       {content}
     </View>
   );

@@ -16,6 +16,7 @@
       "**/*"
     ],
     "ios": {
+      "bundleIdentifier": "com.develean.myasisten",
       "supportsTablet": true,
       "infoPlist": {
         "NSMicrophoneUsageDescription": "MyAsisten memerlukan akses mikrofon agar kamu dapat mengatur jadwal, tugas, dan perintah belajar dengan suara.",
@@ -44,7 +45,30 @@
       "expo-status-bar",
       "expo-secure-store",
       "expo-splash-screen",
-      "expo-web-browser"
+      "expo-web-browser",
+      [
+        "expo-widgets",
+        {
+          "bundleIdentifier": "com.develean.myasisten.ExpoWidgetsTarget",
+          "groupIdentifier": "group.com.develean.myasisten",
+          "enableAndroid": true,
+          "widgets": [
+            {
+              "name": "AikoStreakWidget",
+              "displayName": "Streak Aiko",
+              "description": "Pantau streak belajarmu setiap hari bersama Aiko di layar utama.",
+              "supportedFamilies": ["systemSmall", "systemMedium"],
+              "android": {
+                "minWidth": 110,
+                "minHeight": 110,
+                "targetCellWidth": 2,
+                "targetCellHeight": 2,
+                "resizeMode": "horizontal"
+              }
+            }
+          ]
+        }
+      ]
     ]
   }
 }

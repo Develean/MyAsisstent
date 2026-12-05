@@ -8,7 +8,7 @@ import { GoogleDriveSyncOrchestrator } from '../../features/storage/services/goo
 import { setTasks } from '../../features/tasks/taskSlice';
 import { setSubjects, setSchedules, setExams } from '../../features/schedule/scheduleSlice';
 import { setNotes } from '../../features/notes/noteSlice';
-import { setUserProfile } from '../../features/user/userSlice';
+import { recordDailyActivity, setUserProfile } from '../../features/user/userSlice';
 import { setAuthenticatedUser, clearSession } from '../../features/auth/authSlice';
 import { setDeviceOnline, setManualOfflineMode } from '../../features/network/networkSlice';
 import { hydrateSettings } from '../../features/settings/settingsSlice';
@@ -120,6 +120,17 @@ export function useAppBootstrap(): { isInitializing: boolean } {
             } else {
               dispatch(setUserProfile(normalizedProfile));
             }
+
+            // Record daily presence streak immediately for active logged-in sessions
+            if (normalizedProfile.hasCompletedOnboarding) {
+              const prevStreak = store.getState().user.streakDays;
+              const prevDate = store.getState().user.lastActiveDate;
+              dispatch(recordDailyActivity());
+              const nextUser = store.getState().user;
+              if (nextUser.streakDays !== prevStreak || nextUser.lastActiveDate !== prevDate) {
+                LocalDataRepository.saveUserProfile(nextUser, 'user');
+              }
+            }
           }
 
           dispatch(setSubjects(LocalDataRepository.loadSubjects()));
@@ -135,7 +146,16 @@ export function useAppBootstrap(): { isInitializing: boolean } {
                 const syncRes = await GoogleDriveSyncOrchestrator.syncNow();
                 if (syncRes.ok) {
                   const freshProfile = LocalDataRepository.loadUserProfile();
-                  if (freshProfile) dispatch(setUserProfile(freshProfile));
+                  if (freshProfile) {
+                    dispatch(
+                      setUserProfile({
+                        ...freshProfile,
+                        hasCompletedOnboarding:
+                          freshProfile.hasCompletedOnboarding ||
+                          store.getState().user.hasCompletedOnboarding,
+                      })
+                    );
+                  }
                   dispatch(setSubjects(LocalDataRepository.loadSubjects()));
                   dispatch(setSchedules(LocalDataRepository.loadSchedules()));
                   dispatch(setTasks(LocalDataRepository.loadTasks()));

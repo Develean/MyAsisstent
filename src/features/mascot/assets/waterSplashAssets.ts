@@ -331,19 +331,15 @@ export function sampleRhythmicHopCycle(
   if (stateId !== 'semangat' && stateId !== 'merayakan') return null;
 
   const isCelebrate = stateId === 'merayakan';
-  const period = isCelebrate ? 1.24 : 1.56;
-  const cycleIndex = Math.floor(t / period);
-  const localT = t - cycleIndex * period;
-  const u = localT / period;
+  // Perform one expressive hop-and-splash every ~5.5s (calm breathing in between; faster on celebration overlay)
+  const cyclePeriod = isCelebrate ? 2.4 : 5.5;
+  const activeDuration = isCelebrate ? 1.24 : 1.56;
+  const cycleIndex = Math.floor(t / cyclePeriod);
+  const localT = t - cycleIndex * cyclePeriod;
   const sideDir = cycleIndex % 2 === 0 ? -1 : 1;
 
-  // Timeline within each cycle:
-  // 0.00..0.15: Anticipation crouch & squash
-  // 0.15..0.52: Energetic parabolic jump arc + hang time
-  // 0.52..0.92: IMPACT LANDING (t_impact = 0.52 * period) -> juicy squash + jelly wobble + CIPRATAN!
-  // 0.92..1.00: Brief poised rest before next joyful leap
   const impactU = 0.52;
-  const impactSec = impactU * period;
+  const impactSec = impactU * activeDuration;
   const hopHeight = isCelebrate ? 38 : 31;
 
   let y = 0;
@@ -355,48 +351,57 @@ export function sampleRhythmicHopCycle(
   let faceLagY = 0;
   let mouthBoost = 0;
 
-  if (u < 0.15) {
-    const p = smoothstep(0, 0.15, u);
-    y = p * 11;
-    squish = p * 0.32;
-    crownWhipY = p * 6.5;
-    faceLagY = -p * 3.2;
-  } else if (u < impactU) {
-    const p = (u - 0.15) / (impactU - 0.15);
-    const arc = Math.sin(p * Math.PI);
-    const stretch =
-      p < 0.45
-        ? -0.26 * Math.sin((p / 0.45) * Math.PI)
-        : -0.14 * Math.sin(((p - 0.45) / 0.55) * Math.PI);
-    y = 11 * (1 - p) - arc * hopHeight;
-    x = sideDir * arc * (isCelebrate ? 8 : 5);
-    tiltDeg = sideDir * arc * (isCelebrate ? 10 : 7);
-    squish = stretch;
-    crownWhipX = -tiltDeg * 0.85;
-    crownWhipY = -arc * 9;
-    faceLagY = (0.5 - p) * -8.5;
-    mouthBoost = arc * (isCelebrate ? 0.55 : 0.42);
+  if (localT < activeDuration) {
+    const u = localT / activeDuration;
+    if (u < 0.15) {
+      const p = smoothstep(0, 0.15, u);
+      y = p * 11;
+      squish = p * 0.32;
+      crownWhipY = p * 6.5;
+      faceLagY = -p * 3.2;
+    } else if (u < impactU) {
+      const p = (u - 0.15) / (impactU - 0.15);
+      const arc = Math.sin(p * Math.PI);
+      y = 11 * (1 - p) - arc * hopHeight;
+      x = sideDir * arc * (isCelebrate ? 8 : 5);
+      tiltDeg = sideDir * arc * (isCelebrate ? 10 : 7);
+      squish = 0;
+      crownWhipX = -tiltDeg * 0.85;
+      crownWhipY = 0;
+      faceLagY = (0.5 - p) * -6.5;
+      mouthBoost = arc * (isCelebrate ? 0.55 : 0.42);
+    } else {
+      const p = (u - impactU) / (1 - impactU);
+      const damp = Math.exp(-p * 5.0);
+      const jelly = Math.sin(p * Math.PI * 3.4) * damp;
+      y = Math.max(0, jelly) * 9.5;
+      tiltDeg = sideDir * Math.sin(p * Math.PI * 2) * damp * 5.5;
+      squish = jelly * (isCelebrate ? 0.42 : 0.36);
+      crownWhipX = -Math.cos(p * Math.PI * 2.5) * damp * 8 * sideDir;
+      crownWhipY = jelly * 9;
+      faceLagY = -jelly * 5.5;
+    }
   } else {
-    // Landing impact squash + damped 3-wave jelly wobble
-    const p = (u - impactU) / (1 - impactU);
-    const damp = Math.exp(-p * 5.0);
-    const jelly = Math.sin(p * Math.PI * 3.4) * damp;
-    y = Math.max(0, jelly) * 9.5;
-    tiltDeg = sideDir * Math.sin(p * Math.PI * 2) * damp * 5.5;
-    squish = jelly * (isCelebrate ? 0.42 : 0.36);
-    crownWhipX = -Math.cos(p * Math.PI * 2.5) * damp * 8 * sideDir;
-    crownWhipY = jelly * 9;
-    faceLagY = -jelly * 5.5;
+    // Calm resting window between hops (allow splash to finish cleanly if just landed)
+    const restSplashAge = localT - impactSec;
+    if (restSplashAge < 0.78) {
+      return {
+        x: 0,
+        y: 0,
+        tiltDeg: 0,
+        squish: 0,
+        crownWhipX: 0,
+        crownWhipY: 0,
+        faceLagY: 0,
+        mouthBoost: 0,
+        splashAgeSec: restSplashAge,
+        splashStrength: isCelebrate ? 1.15 : 0.96,
+      };
+    }
+    return null;
   }
 
-  // Splash age wraps cleanly across cycle boundary so impact lingers smoothly into the next crouch!
-  let splashAgeSec = -1;
-  if (localT >= impactSec) {
-    splashAgeSec = localT - impactSec;
-  } else if (cycleIndex > 0) {
-    const carriedAge = period - impactSec + localT;
-    if (carriedAge < 0.78) splashAgeSec = carriedAge;
-  }
+  const splashAgeSec = localT >= impactSec ? localT - impactSec : -1;
 
   return {
     x,
@@ -409,5 +414,341 @@ export function sampleRhythmicHopCycle(
     mouthBoost,
     splashAgeSec,
     splashStrength: isCelebrate ? 1.15 : 0.96,
+  };
+}
+
+/**
+ * Expressive, state-specific character choreography paced calmly every 5–6 seconds:
+ * During the active beat (~1.4–2.0s), Aiko plays its distinct emotion motion, then smoothly
+ * returns to calm gentle breathing for the remaining ~3.8–4.2s before repeating.
+ * - `fokus` (angry/determined exam mode): puff-up inhale -> fiery vibrating tremble -> stomp hop + splash -> stern head shake
+ * - `mengingatkan` (urgent warning): energetic double-tap attention hop + wave tilt
+ * - `surprised` (schedule conflict shock): startled vertical jump + mid-air shiver + splash landing
+ * - `sedih` (sad/overdue): slow heavy sigh deflate + melancholic drooping sway
+ * - `tidur` (sleepy/late night): deep rhythmic snore breathing + drowsy nod-drop & catch
+ * - `catatan` / `mengetik` (thinking/studying): curious side-to-side head tilts + micro-nods
+ * - `dizzy`: orbital wobbly sway + jelly slosh
+ * - `listening` / `speaking`: live voice response pulse
+ * - `love`: dreamy figure-8 floating sway + warm squish pulse
+ * - `giggle`: bubbly laugh hops + mini-splashes
+ * - `senang` / `menyapa`: cheerful playful double-bob + happy sway
+ */
+export function sampleMoodMotion(
+  stateId: string,
+  t: number,
+  annoyanceLevel = 0
+): RhythmicBounceSample | null {
+  if (stateId === 'semangat' || stateId === 'merayakan') return null;
+
+  // Real-time voice interaction states stay subtly reactive while mic/TTS is active
+  if (stateId === 'listening') {
+    const pulse = Math.abs(Math.sin(t * 2.8));
+    return {
+      x: 0,
+      y: -pulse * 8.5,
+      tiltDeg: Math.sin(t * 1.8) * 5.5,
+      squish: (1 - pulse) * 0.12,
+      crownWhipX: 0,
+      crownWhipY: 0,
+      faceLagY: 0,
+      mouthBoost: pulse * 0.2,
+      splashAgeSec: -1,
+      splashStrength: 0.6,
+    };
+  }
+  if (stateId === 'speaking') {
+    const nod = Math.abs(Math.sin(t * 3.4));
+    const sway = Math.sin(t * 1.7);
+    return {
+      x: sway * 3.4,
+      y: -nod * 7.5,
+      tiltDeg: sway * 6.5,
+      squish: (1 - nod) * 0.1,
+      crownWhipX: -sway * 5,
+      crownWhipY: 0,
+      faceLagY: 0,
+      mouthBoost: 0,
+      splashAgeSec: -1,
+      splashStrength: 0.6,
+    };
+  }
+
+  // All ambient mood states perform once every 5.5–6.0 seconds, with calm breathing in between
+  const cyclePeriod = stateId === 'tidur' ? 6.0 : stateId === 'sedih' ? 5.8 : 5.6;
+  const cycleIdx = Math.floor(t / cyclePeriod);
+  const localT = t - cycleIdx * cyclePeriod;
+  const angerIntensity = 0.55 + Math.max(0, Math.min(1, annoyanceLevel)) * 0.65;
+
+  let x = 0;
+  let y = 0;
+  let tiltDeg = 0;
+  let squish = 0;
+  let crownWhipX = 0;
+  let crownWhipY = 0;
+  let faceLagY = 0;
+  let mouthBoost = 0;
+  let splashAgeSec = -1;
+  let splashStrength = 0.72;
+
+  if (stateId === 'fokus') {
+    // Active angry/fierce beat: 0..1.85s inside a 5.6s cycle (~3.75s calm glare/breath between beats)
+    const activeDur = 1.85;
+    const impactSec = 0.73 * activeDur;
+    if (localT >= activeDur) {
+      const restSplash = localT - impactSec;
+      if (restSplash < 0.75) {
+        return {
+          x: 0,
+          y: 0,
+          tiltDeg: 0,
+          squish: 0,
+          crownWhipX: 0,
+          crownWhipY: 0,
+          faceLagY: 0,
+          mouthBoost: 0,
+          splashAgeSec: restSplash,
+          splashStrength: 0.76,
+        };
+      }
+      return null;
+    }
+
+    const u = localT / activeDur;
+    if (u < 0.22) {
+      const p = smoothstep(0, 0.22, u);
+      y = p * 6.5 * angerIntensity;
+      squish = p * 0.24 * angerIntensity;
+      tiltDeg = -p * 3.5 * angerIntensity;
+      crownWhipY = p * 5;
+      faceLagY = -p * 2.5;
+    } else if (u < 0.54) {
+      const p = (u - 0.22) / 0.32;
+      const env = Math.sin(p * Math.PI);
+      const buzz = Math.sin(localT * (38 + annoyanceLevel * 12));
+      x = buzz * 5.2 * angerIntensity * (0.45 + 0.55 * env);
+      y = 6 * (1 - p * 0.4) - env * 2.5;
+      tiltDeg = buzz * 6.5 * angerIntensity * (0.45 + 0.55 * env);
+      squish = 0.2 * (1 - p * 0.3) + Math.abs(buzz) * 0.08 * angerIntensity;
+      crownWhipX = -buzz * 8 * angerIntensity;
+      crownWhipY = 3;
+      faceLagY = -2;
+      mouthBoost = 0.14 * env * angerIntensity;
+    } else if (u < 0.73) {
+      const p = (u - 0.54) / 0.19;
+      const arc = Math.sin(p * Math.PI);
+      y = 4 * (1 - p) - arc * (13 + annoyanceLevel * 5);
+      squish = 0;
+      tiltDeg = (cycleIdx % 2 === 0 ? 1 : -1) * arc * 6 * angerIntensity;
+      crownWhipY = 0;
+      faceLagY = (0.5 - p) * -5;
+    } else {
+      const p = (u - 0.73) / 0.27;
+      const damp = Math.exp(-p * 4.5);
+      const jelly = Math.max(0, Math.sin(p * Math.PI * 2.8)) * damp;
+      const settle = 1 - smoothstep(0.72, 1.0, p);
+      y = jelly * 7 * settle;
+      squish = jelly * 0.3 * settle;
+      tiltDeg = Math.sin(p * Math.PI * 3) * settle * 8.2 * angerIntensity;
+      crownWhipX = -tiltDeg * 0.85;
+      crownWhipY = jelly * 6 * settle;
+      faceLagY = -jelly * 3.5 * settle;
+    }
+
+    if (localT >= impactSec) {
+      splashAgeSec = localT - impactSec;
+    }
+    splashStrength = 0.76;
+  } else if (stateId === 'mengingatkan') {
+    const activeDur = 1.55;
+    const impactSec = 0.68 * activeDur;
+    if (localT >= activeDur) {
+      const restSplash = localT - impactSec;
+      if (restSplash < 0.72) {
+        return {
+          x: 0,
+          y: 0,
+          tiltDeg: 0,
+          squish: 0,
+          crownWhipX: 0,
+          crownWhipY: 0,
+          faceLagY: 0,
+          mouthBoost: 0,
+          splashAgeSec: restSplash,
+          splashStrength: 0.66,
+        };
+      }
+      return null;
+    }
+    const u = localT / activeDur;
+    if (u < 0.34) {
+      const p = u / 0.34;
+      const arc = Math.sin(p * Math.PI);
+      y = -arc * 15;
+      tiltDeg = arc * 8.5;
+      squish = 0;
+      crownWhipX = -arc * 7;
+      mouthBoost = arc * 0.25;
+    } else if (u < 0.68) {
+      const p = (u - 0.34) / 0.34;
+      const arc = Math.sin(p * Math.PI);
+      y = -arc * 11;
+      tiltDeg = -arc * 8.5;
+      squish = 0;
+      crownWhipX = arc * 7;
+    } else {
+      const p = (u - 0.68) / 0.32;
+      const damp = Math.exp(-p * 5);
+      const jelly = Math.sin(p * Math.PI * 2.5) * damp;
+      y = Math.max(0, jelly) * 6;
+      squish = jelly * 0.26;
+      tiltDeg = Math.sin(p * Math.PI * 2) * damp * 4;
+    }
+    if (localT >= impactSec) splashAgeSec = localT - impactSec;
+    splashStrength = 0.66;
+  } else if (stateId === 'surprised') {
+    const activeDur = 1.65;
+    const impactSec = 0.52 * activeDur;
+    if (localT >= activeDur) {
+      const restSplash = localT - impactSec;
+      if (restSplash < 0.72) {
+        return {
+          x: 0,
+          y: 0,
+          tiltDeg: 0,
+          squish: 0,
+          crownWhipX: 0,
+          crownWhipY: 0,
+          faceLagY: 0,
+          mouthBoost: 0,
+          splashAgeSec: restSplash,
+          splashStrength: 0.8,
+        };
+      }
+      return null;
+    }
+    const u = localT / activeDur;
+    if (u < 0.52) {
+      const p = u / 0.52;
+      const arc = Math.sin(p * Math.PI);
+      const shudder = Math.sin(localT * 36) * 4.2 * arc;
+      x = shudder;
+      y = -arc * 19;
+      squish = 0;
+      tiltDeg = shudder * 1.1;
+      crownWhipY = 0;
+      mouthBoost = arc * 0.35;
+    } else {
+      const p = (u - 0.52) / 0.48;
+      const damp = Math.exp(-p * 4.6);
+      const jelly = Math.sin(p * Math.PI * 3) * damp;
+      y = Math.max(0, jelly) * 8;
+      squish = jelly * 0.32;
+      tiltDeg = Math.sin(p * Math.PI * 2) * damp * 5;
+    }
+    if (localT >= impactSec) splashAgeSec = localT - impactSec;
+    splashStrength = 0.8;
+  } else if (stateId === 'sedih') {
+    const activeDur = 2.1;
+    if (localT >= activeDur) return null;
+    const u = localT / activeDur;
+    const env = Math.sin(u * Math.PI);
+    const sigh = Math.sin(u * Math.PI * 2);
+    const slump = smoothstep(0.32, 0.68, u) * (1 - smoothstep(0.74, 1.0, u));
+    y = (slump * 8.5 - Math.max(0, sigh) * 3) * env;
+    x = Math.sin(u * Math.PI * 2) * 4.2 * env;
+    tiltDeg = Math.sin(u * Math.PI * 2) * 8.0 * env;
+    squish = (slump * 0.22 - Math.max(0, sigh) * 0.06) * env;
+    crownWhipX = -tiltDeg * 0.75;
+    crownWhipY = slump * 6 * env;
+    faceLagY = slump * 3.2 * env;
+  } else if (stateId === 'tidur') {
+    const activeDur = 2.3;
+    if (localT >= activeDur) return null;
+    const u = localT / activeDur;
+    const env = Math.sin(u * Math.PI);
+    const breath = Math.sin(u * Math.PI * 2);
+    const nod = smoothstep(0.38, 0.72, u) * (1 - smoothstep(0.75, 1.0, u));
+    y = (breath * 3.2 + nod * 6.0) * env;
+    tiltDeg = (Math.sin(u * Math.PI * 2) * 4.0 + nod * 7.5) * env;
+    squish = (0.08 + breath * 0.13 + nod * 0.08) * env;
+    crownWhipX = -tiltDeg * 0.45;
+    crownWhipY = breath * 3.5 * env;
+    mouthBoost = Math.max(0, breath) * 0.18 * env;
+  } else if (stateId === 'catatan' || stateId === 'mengetik') {
+    const activeDur = 1.75;
+    if (localT >= activeDur) return null;
+    const u = localT / activeDur;
+    const env = Math.sin(u * Math.PI);
+    const sway = Math.sin(u * Math.PI * 2);
+    const nod = Math.sin(u * Math.PI * 4);
+    x = sway * 4.5 * env;
+    y = -Math.abs(nod) * 5.5 * env;
+    tiltDeg = sway * 9.5 * env;
+    squish = nod * 0.09 * env;
+    crownWhipX = -sway * 7 * env;
+    crownWhipY = -Math.abs(nod) * 3.5 * env;
+  } else if (stateId === 'dizzy') {
+    const activeDur = 1.75;
+    if (localT >= activeDur) return null;
+    const u = localT / activeDur;
+    const env = Math.sin(u * Math.PI);
+    const w = u * Math.PI * 4;
+    x = Math.sin(w) * 8.5 * env;
+    y = Math.cos(w) * 4.5 * env;
+    tiltDeg = Math.sin(w + 0.5) * 13.5 * env;
+    squish = Math.sin(w * 2) * 0.14 * env;
+    crownWhipX = -Math.cos(w) * 10 * env;
+    crownWhipY = Math.sin(w) * 5 * env;
+  } else if (stateId === 'love') {
+    const activeDur = 1.8;
+    if (localT >= activeDur) return null;
+    const u = localT / activeDur;
+    const env = Math.sin(u * Math.PI);
+    x = Math.sin(u * Math.PI * 2) * 7.5 * env;
+    y = (Math.sin(u * Math.PI * 4) * 5.0 - 3) * env;
+    tiltDeg = Math.sin(u * Math.PI * 2) * 10.5 * env;
+    squish = Math.sin(u * Math.PI * 4 + 0.6) * 0.12 * env;
+    crownWhipX = -tiltDeg * 0.7;
+  } else if (stateId === 'giggle') {
+    const activeDur = 1.25;
+    if (localT >= activeDur) return null;
+    const u = localT / activeDur;
+    const env = Math.sin(u * Math.PI);
+    const bounce = Math.abs(Math.sin(u * Math.PI * 3));
+    x = Math.sin(u * Math.PI * 6) * 3.5 * env;
+    y = -bounce * 12 * env;
+    tiltDeg = Math.sin(u * Math.PI * 5) * 7.5 * env;
+    squish = (0.35 - bounce) * 0.24 * env;
+    crownWhipX = -tiltDeg * 0.8;
+    mouthBoost = bounce * 0.35 * env;
+    if (u >= 0.45) splashAgeSec = (u - 0.45) * activeDur;
+    splashStrength = 0.56;
+  } else {
+    // `senang` / `menyapa`: cheerful playful sway & double-bob once every 5.6s
+    const activeDur = 1.65;
+    if (localT >= activeDur) return null;
+    const u = localT / activeDur;
+    const env = Math.sin(u * Math.PI);
+    const sway = Math.sin(u * Math.PI * 2);
+    const bob = Math.abs(Math.sin(u * Math.PI * 2));
+    x = sway * 4.5 * env;
+    y = -bob * 8.5 * env;
+    tiltDeg = sway * 7.5 * env;
+    squish = (0.42 - bob) * 0.14 * env;
+    crownWhipX = -sway * 5.8 * env;
+    crownWhipY = -bob * 4.2 * env;
+  }
+
+  return {
+    x,
+    y,
+    tiltDeg,
+    squish,
+    crownWhipX,
+    crownWhipY,
+    faceLagY,
+    mouthBoost,
+    splashAgeSec,
+    splashStrength,
   };
 }

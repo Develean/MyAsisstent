@@ -52,6 +52,8 @@ export interface AikoProactiveBrief {
   message: string;
   mood: AikoMood;
   pose: AikoPose;
+  /** Progressive deadline annoyance intensity (0 = calm .. 1 = furious/H-0 or overdue) */
+  annoyanceLevel?: number;
   cardBg: string;
   cardBorder: string;
   tagColor: string;
@@ -101,6 +103,39 @@ export const doesScheduleMatchDate = (
     return sch.specificDate === dateYYYYMMDD;
   }
   return sch.dayOfWeek === dayName;
+};
+
+/**
+ * Computes progressive deadline annoyance intensity (0 = calm .. 1 = very annoyed)
+ * as an exam deadline approaches:
+ * - <= 0 days (today/overdue): 1.00
+ * - 1 day (H-1 tomorrow):      0.86
+ * - 2 days (H-2):              0.68
+ * - 3 days (H-3):              0.52
+ * - 4..5 days:                 0.32
+ * - 6..7 days:                 0.18
+ * - > 7 days:                  0.00
+ */
+export const computeDeadlineAnnoyance = (daysLeft: number): number => {
+  if (!Number.isFinite(daysLeft)) return 0;
+  if (daysLeft <= 0) return 1.0;
+  if (daysLeft === 1) return 0.86;
+  if (daysLeft === 2) return 0.68;
+  if (daysLeft === 3) return 0.52;
+  if (daysLeft <= 5) return 0.32;
+  if (daysLeft <= 7) return 0.18;
+  return 0;
+};
+
+export const computeTaskDeadlineAnnoyance = (diffHours: number): number => {
+  if (!Number.isFinite(diffHours)) return 0;
+  if (diffHours <= 0) return 1.0;
+  if (diffHours <= 12) return 0.9;
+  if (diffHours <= 24) return 0.78;
+  if (diffHours <= 48) return 0.58;
+  if (diffHours <= 72) return 0.42;
+  if (diffHours <= 120) return 0.25;
+  return 0.1;
 };
 
 /**
@@ -265,6 +300,8 @@ export const buildAikoProactiveBriefs = (input: AikoBrainInput): AikoProactiveBr
       ? `${nearestExam.subject.name} - ${nearestExam.title}`
       : nearestExam.title;
 
+    const examAnnoyance = computeDeadlineAnnoyance(nearestExam.daysLeft);
+
     briefs.push({
       id: `exam_${nearestExam.id}`,
       priority: isCritical ? 90 : isWarning ? 86 : 75,
@@ -277,7 +314,8 @@ export const buildAikoProactiveBriefs = (input: AikoBrainInput): AikoProactiveBr
           ? `Hari ini ada ${displayTitle}! Tarik napas santai, kamu pasti bisa ${name}!`
           : `${nearestExam.daysLeft} hari lagi ada ${displayTitle}. Yuk review materi tipis-tipis bareng Aiko biar makin pede!`,
       mood: isCritical ? 'surprised' : isWarning ? 'sparkle' : 'happy',
-      pose: isCritical ? 'sedih' : isWarning ? 'fokus' : isNotice ? 'semangat' : 'senang',
+      pose: examAnnoyance > 0 ? 'fokus' : 'senang',
+      annoyanceLevel: examAnnoyance,
       cardBg: isCritical ? '#FEF2F2' : isWarning ? '#FFFBEB' : isNotice ? '#EFF6FF' : '#ECFDF5',
       cardBorder: isCritical ? '#FECACA' : isWarning ? '#FDE68A' : isNotice ? '#BFDBFE' : '#A7F3D0',
       tagColor: isCritical ? '#DC2626' : isWarning ? '#D97706' : isNotice ? '#2563EB' : '#059669',
@@ -314,6 +352,8 @@ export const buildAikoProactiveBriefs = (input: AikoBrainInput): AikoProactiveBr
             ? 'kurang dari sehari lagi'
             : 'udah siap dicicil';
 
+    const taskAnnoyance = computeTaskDeadlineAnnoyance(diffHours);
+
     briefs.push({
       id: `task_${nearestTask.id}`,
       priority: isUrgent ? 88 : 72,
@@ -323,7 +363,8 @@ export const buildAikoProactiveBriefs = (input: AikoBrainInput): AikoProactiveBr
       metaText: `Tenggat ${duePhrase}`,
       message: `Tugas "${nearestTask.title}" ${duePhrase} lho, ${name}! Mau langsung kita cicil 25 menit bareng Aiko?`,
       mood: diffHours < 0 ? 'sad' : isUrgent ? 'surprised' : 'normal',
-      pose: diffHours < 0 ? 'sedih' : 'fokus',
+      pose: 'fokus',
+      annoyanceLevel: taskAnnoyance,
       cardBg: isUrgent ? '#FFF1F2' : '#EFF6FF',
       cardBorder: isUrgent ? '#FECDD3' : '#BFDBFE',
       tagColor: isUrgent ? '#E11D48' : '#1D4ED8',

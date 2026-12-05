@@ -11,6 +11,7 @@ import {
 import { Heart, Star } from 'lucide-react-native';
 import { useAppSelector, RootState } from '../../../store/store';
 import { triggerHaptic } from '../../../shared/utils/haptics';
+import { useAppTheme } from '../../../shared/theme/appTheme';
 import { AikoMood, buildAikoProactiveBriefs } from '../../mascot/services/aikoBrain';
 import { AikoRiveAvatar } from '../../mascot/components/AikoRiveAvatar';
 
@@ -58,6 +59,7 @@ interface MascotPuppetViewProps {
 }
 
 export const MascotPuppetView: React.FC<MascotPuppetViewProps> = ({ onExpReward }) => {
+  const theme = useAppTheme();
   const user = useAppSelector((state: RootState) => state.user);
   const schedules = useAppSelector((state: RootState) => state.schedule.schedules);
   const exams = useAppSelector((state: RootState) => state.schedule.exams);
@@ -413,6 +415,7 @@ export const MascotPuppetView: React.FC<MascotPuppetViewProps> = ({ onExpReward 
         <View pointerEvents="none" style={styles.puppetWrapper}>
           <AikoRiveAvatar
             size={PUPPET_SIZE}
+            onDark={theme.dark}
             pose={idlePose}
             mood={currentMood}
             isSpeaking={isSpeaking}

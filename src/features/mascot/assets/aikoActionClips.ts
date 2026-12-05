@@ -91,36 +91,35 @@ export const AIKO_ACTION_CLIPS: Record<AikoActionClipId, ActionClipDef> = {
           faceLagY: -p * 3.5,
         };
       }
-      // Beat 2 (0.18..0.60): Parabolic stretch jump arc + apex hang + splash burst
+      // Beat 2 (0.18..0.60): Parabolic bounce arc + apex hang + splash burst (no vertical elongation)
       if (u < 0.60) {
         const p = (u - 0.18) / 0.42;
         const arc = Math.sin(p * Math.PI); // 0 -> 1 -> 0 smooth gravity arc
-        const stretch = p < 0.5 ? -0.26 * Math.sin(p * 2 * Math.PI) : -0.14 * Math.sin((p - 0.5) * 2 * Math.PI);
         const splash = Math.max(0, 1 - p * 1.35);
         return {
           ...ZERO_SAMPLE,
-          y: 12 * (1 - p) - arc * 38,
+          y: 12 * (1 - p) - arc * 34,
           tiltDeg: Math.sin(p * Math.PI) * -9,
-          squish: stretch,
+          squish: 0,
           crownWhipX: Math.sin(p * Math.PI) * 10,
-          crownWhipY: -arc * 10,
-          faceLagY: (0.5 - p) * -9, // face lags downward going up, upward coming down!
+          crownWhipY: 0,
+          faceLagY: (0.5 - p) * -7, // face lags gently behind arc
           mouthBoost: arc * 0.65,
           splashBurst: splash,
         };
       }
-      // Beat 3 (0.60..1.0): Juicy landing squash + 2.5-cycle damped jelly wobble!
+      // Beat 3 (0.60..1.0): Juicy landing plump squash + damped jelly wobble!
       const p = (u - 0.60) / 0.40;
       const damp = Math.exp(-p * 4.4);
-      const jelly = Math.sin(p * Math.PI * 3.2) * damp;
+      const jelly = Math.max(0, Math.sin(p * Math.PI * 3.2)) * damp;
       return {
         ...ZERO_SAMPLE,
-        y: Math.max(0, jelly) * 9,
+        y: jelly * 9,
         tiltDeg: Math.sin(p * Math.PI * 2) * damp * 5,
-        squish: jelly * 0.36,
+        squish: jelly * 0.32,
         crownWhipX: -Math.cos(p * Math.PI * 2.5) * damp * 7,
-        crownWhipY: jelly * 8,
-        faceLagY: -jelly * 5,
+        crownWhipY: jelly * 7,
+        faceLagY: -jelly * 4.5,
         splashBurst: Math.max(0, (0.28 - p) * 2.2),
       };
     },
@@ -140,9 +139,9 @@ export const AIKO_ACTION_CLIPS: Record<AikoActionClipId, ActionClipDef> = {
       const anti = bell(0, 0.12, u);
       const settle = u > 0.80 ? Math.sin(((u - 0.80) / 0.20) * Math.PI * 2.5) * Math.exp(-((u - 0.80) / 0.20) * 3.5) : 0;
 
-      const y = anti * 10 - bounce1 * 32 - bounce2 * 36 + settle * 6;
+      const y = anti * 10 - bounce1 * 30 - bounce2 * 34 + settle * 6;
       const tilt = bounce1 * -11 + bounce2 * 11 + settle * 4;
-      const squish = anti * 0.28 - bounce1 * 0.18 - bounce2 * 0.2 + bell(0.42, 0.52, u) * 0.34 + settle * 0.24;
+      const squish = Math.max(0, anti * 0.26 + bell(0.42, 0.52, u) * 0.3 + Math.max(0, settle) * 0.22);
 
       return {
         ...ZERO_SAMPLE,
@@ -151,8 +150,8 @@ export const AIKO_ACTION_CLIPS: Record<AikoActionClipId, ActionClipDef> = {
         tiltDeg: tilt,
         squish,
         crownWhipX: -tilt * 0.85,
-        crownWhipY: squish * 14,
-        faceLagY: -squish * 8,
+        crownWhipY: squish * 10,
+        faceLagY: -squish * 7,
         mouthBoost: Math.max(bounce1, bounce2) * 0.85,
         splashBurst: Math.max(bell(0.12, 0.48, u), bell(0.48, 0.88, u)),
       };
@@ -176,9 +175,9 @@ export const AIKO_ACTION_CLIPS: Record<AikoActionClipId, ActionClipDef> = {
         x: lean * 9,
         y: -lift * 11,
         tiltDeg: lean * 12,
-        squish: -lift * 0.08 + bell(0.75, 0.98, u) * 0.12,
+        squish: bell(0.75, 0.98, u) * 0.12,
         crownWhipX: -lean * 11,
-        crownWhipY: -lift * 4,
+        crownWhipY: 0,
         faceLagY: lift * 2.5,
         winkLeft: wink,
         mouthBoost: lift * 0.35,
@@ -203,9 +202,9 @@ export const AIKO_ACTION_CLIPS: Record<AikoActionClipId, ActionClipDef> = {
         ...ZERO_SAMPLE,
         y: Math.max(0, osc) * 9,
         tiltDeg: tiltOsc * 9,
-        squish: osc * 0.42,
+        squish: Math.max(0, osc) * 0.34,
         crownWhipX: -tiltOsc * 12,
-        crownWhipY: osc * 11,
+        crownWhipY: Math.max(0, osc) * 9,
         faceLagY: -osc * 6.5,
         mouthBoost: Math.abs(osc) * 0.42,
         splashBurst: Math.max(0, 1 - u * 2.2) * 0.9,

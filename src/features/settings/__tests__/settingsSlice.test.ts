@@ -7,8 +7,10 @@ import settingsReducer, {
   recordFocusMinutesForDate,
   setDarkMode,
   setUsername,
+  setVoiceEnabled,
   toggleDarkMode,
   toggleNotificationPref,
+  toggleVoiceEnabled,
 } from '../settingsSlice';
 import { getAppTheme, LIGHT_THEME, DARK_THEME } from '../../../shared/theme/themeTokens';
 import { resolveSubjectIconKey } from '../../../shared/utils/subjectIconKey';
@@ -29,8 +31,9 @@ describe('Aiko Dewdrop Settings, Theme & Subject Semantic Icons', () => {
     expect(LIGHT_THEME.statusBarStyle).toBe('dark');
   });
 
-  it('cycles Aiko voice presets Leda -> Aoede -> Puck -> Leda', () => {
+  it('cycles Aiko voice presets Leda -> Aoede -> Puck -> Leda and toggles voiceEnabled', () => {
     let s = initialSettingsState;
+    expect(s.voiceEnabled).toBe(true);
     expect(s.voicePreset).toBe('Leda');
     s = settingsReducer(s, cycleVoicePreset());
     expect(s.voicePreset).toBe('Aoede');
@@ -38,6 +41,11 @@ describe('Aiko Dewdrop Settings, Theme & Subject Semantic Icons', () => {
     expect(s.voicePreset).toBe('Puck');
     s = settingsReducer(s, cycleVoicePreset());
     expect(s.voicePreset).toBe('Leda');
+
+    s = settingsReducer(s, toggleVoiceEnabled());
+    expect(s.voiceEnabled).toBe(false);
+    s = settingsReducer(s, setVoiceEnabled(true));
+    expect(s.voiceEnabled).toBe(true);
   });
 
   it('sanitizes usernames, toggles notifications, and accumulates daily focus minutes', () => {
@@ -57,9 +65,15 @@ describe('Aiko Dewdrop Settings, Theme & Subject Semantic Icons', () => {
 
     const hydrated = settingsReducer(
       initialSettingsState,
-      hydrateSettings({ darkMode: true, voicePreset: 'Puck', username: 'develean' })
+      hydrateSettings({
+        darkMode: true,
+        voiceEnabled: false,
+        voicePreset: 'Puck',
+        username: 'develean',
+      })
     );
     expect(hydrated.darkMode).toBe(true);
+    expect(hydrated.voiceEnabled).toBe(false);
     expect(hydrated.voicePreset).toBe('Puck');
     expect(hydrated.username).toBe('develean');
   });

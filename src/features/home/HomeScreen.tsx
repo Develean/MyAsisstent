@@ -580,15 +580,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       </View>
 
                       <TouchableOpacity
-                        style={[styles.focusMiniPill, { backgroundColor: theme.accentSoft }]}
-                        onPress={() => {
-                          triggerHaptic('light');
-                          dispatch(setActiveTask({ taskId: t.id }));
-                          onNavigateTab && onNavigateTab('Fokus');
-                        }}
+                        style={[styles.focusMiniPill, { backgroundColor: theme.doneBg }]}
+                        onPress={() => handleToggleTask(t)}
                         activeOpacity={0.8}
+                        accessibilityLabel={`Selesaikan ${t.title} untuk mendapatkan 20 EXP`}
                       >
-                        <Text style={[styles.focusMiniText, { color: theme.accent }]}>Fokus</Text>
+                        <Check size={12} color={theme.doneText} strokeWidth={2.4} />
+                        <Text style={[styles.focusMiniText, { color: theme.doneText }]}>
+                          Selesai
+                        </Text>
                       </TouchableOpacity>
                     </TouchableOpacity>
                   );
@@ -685,6 +685,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         subjects={subjects.length > 0 ? subjects : schedules.map((s) => s.subject)}
         isManualInputEnabled
         onSelectTask={(task) => setSelectedTask(task)}
+        onToggleTask={(task) => handleToggleTask(task)}
         onOpenQuickAdd={() => onOpenAddModal && onOpenAddModal('task')}
       />
 
@@ -896,13 +897,16 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   focusMiniPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
     paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 8,
+    paddingVertical: 6,
+    borderRadius: 9,
   },
   focusMiniText: {
     fontSize: 11.5,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   emptyCard: {
     borderRadius: 16,

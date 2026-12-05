@@ -23,6 +23,19 @@
         <ViewModelPropertyTrigger name="trigPet" id="0:56"/>
         <ViewModelPropertyTrigger name="trigGiggle" id="0:57"/>
 
+        <!-- Moment extensions (Bab 14 — exact 4 additions + greet welcome trigger) -->
+        <ViewModelPropertyBoolean name="isReading" id="0:5001"/>
+        <ViewModelPropertyTrigger name="welcomeEntrance" id="0:5002"/>
+        <ViewModelPropertyTrigger name="claimCelebration" id="0:5003"/>
+        <ViewModelPropertyTrigger name="streakBirth" id="0:5004"/>
+        <ViewModelPropertyNumber name="streakDays" id="0:5005"/>
+        <ViewModelPropertyNumber name="streakPrev" id="0:5006"/>
+        <ViewModelPropertyNumber name="totalExp" id="0:5007"/>
+        <ViewModelPropertyNumber name="bonusExp" id="0:5008"/>
+        <ViewModelPropertyString name="tierLabel" id="0:5009"/>
+        <ViewModelPropertyNumber name="durationMinutes" id="0:5010"/>
+        <ViewModelPropertyTrigger name="greet" id="0:5021"/>
+
         <ViewModelInstance exports="true" name="Default" id="0:41">
             <ViewModelInstanceNumber propertyValue="0" viewModelPropertyId="0:42" id="0:4369"/>
             <ViewModelInstanceBoolean propertyValue="false" viewModelPropertyId="0:43" id="0:4370"/>
@@ -40,6 +53,17 @@
             <ViewModelInstanceTrigger viewModelPropertyId="0:55" id="0:4382"/>
             <ViewModelInstanceTrigger viewModelPropertyId="0:56" id="0:4383"/>
             <ViewModelInstanceTrigger viewModelPropertyId="0:57" id="0:4384"/>
+            <ViewModelInstanceBoolean propertyValue="false" viewModelPropertyId="0:5001" id="0:5011"/>
+            <ViewModelInstanceTrigger viewModelPropertyId="0:5002" id="0:5012"/>
+            <ViewModelInstanceTrigger viewModelPropertyId="0:5003" id="0:5013"/>
+            <ViewModelInstanceTrigger viewModelPropertyId="0:5004" id="0:5014"/>
+            <ViewModelInstanceNumber propertyValue="0" viewModelPropertyId="0:5005" id="0:5015"/>
+            <ViewModelInstanceNumber propertyValue="0" viewModelPropertyId="0:5006" id="0:5016"/>
+            <ViewModelInstanceNumber propertyValue="0" viewModelPropertyId="0:5007" id="0:5017"/>
+            <ViewModelInstanceNumber propertyValue="0" viewModelPropertyId="0:5008" id="0:5018"/>
+            <ViewModelInstanceString propertyValue="" viewModelPropertyId="0:5009" id="0:5019"/>
+            <ViewModelInstanceNumber propertyValue="25" viewModelPropertyId="0:5010" id="0:5020"/>
+            <ViewModelInstanceTrigger viewModelPropertyId="0:5021" id="0:5022"/>
         </ViewModelInstance>
     </ViewModel>
 

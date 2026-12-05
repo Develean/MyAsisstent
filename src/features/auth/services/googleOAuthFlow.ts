@@ -190,12 +190,34 @@ export class GoogleOAuthFlow {
     };
   }
 
+  private static pendingWebRedirectPromise: Promise<GoogleOAuthResult | null> | null = null;
+
+  /**
+   * Synchronous check for whether the current Web URL carries a Google OAuth callback
+   * (?code=, #access_token=, or ?error=). Used by AuthScreen to avoid replaying the
+   * welcome gate while finishing a redirect login.
+   */
+  static hasPendingWebRedirect(): boolean {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') {
+      return false;
+    }
+    if (this.pendingWebRedirectPromise) return true;
+    const parsed = parseOAuthCallbackUrl(window.location.href);
+    return Boolean(parsed.code || parsed.accessToken || parsed.error);
+  }
+
   /**
    * On Web, completes the Google OAuth flow automatically when returning from Supabase redirect.
+   * Deduplicates concurrent calls (e.g. React StrictMode double-effect) so stripping `?code=`
+   * from the URL never drops an in-flight token exchange.
    */
   static async completeWebRedirectIfPresent(): Promise<GoogleOAuthResult | null> {
     if (Platform.OS !== 'web' || typeof window === 'undefined') {
       return null;
+    }
+
+    if (this.pendingWebRedirectPromise) {
+      return this.pendingWebRedirectPromise;
     }
 
     const currentUrl = window.location.href;
@@ -209,7 +231,14 @@ export class GoogleOAuthFlow {
       window.history.replaceState({}, document.title, window.location.pathname);
     } catch {}
 
-    return this.exchangeCallbackUrl(currentUrl);
+    const promise = this.exchangeCallbackUrl(currentUrl).finally(() => {
+      // Clear once resolved so future OAuth logins in the same tab work cleanly
+      if (this.pendingWebRedirectPromise === promise) {
+        this.pendingWebRedirectPromise = null;
+      }
+    });
+    this.pendingWebRedirectPromise = promise;
+    return promise;
   }
 
   /**

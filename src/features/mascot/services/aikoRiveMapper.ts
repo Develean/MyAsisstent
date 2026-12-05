@@ -12,6 +12,120 @@ export const AIKO_RIVE_ARTBOARD = 'Aiko';
 export const AIKO_RIVE_STATE_MACHINE = 'AikoStateMachine';
 export const AIKO_RIVE_VIEW_MODEL = 'AikoViewModel';
 
+export type AikoMomentTriggerName =
+  | 'greet'
+  | 'welcomeEntrance'
+  | 'claimCelebration'
+  | 'streakBirth';
+
+export type AikoLoadingContext =
+  | 'app_init'
+  | 'post_onboarding'
+  | 'post_login'
+  | 'focus_prepare';
+
+export const AIKO_LOADING_THRESHOLD_MS = 600;
+
+/**
+ * Closed list of 4 loading subtitles (Bab 8.4 — no 5th copy allowed).
+ */
+export const AIKO_LOADING_SUBTITLES: Record<AikoLoadingContext, string> = {
+  app_init: 'Menyiapkan jadwal, tugas, dan sesi fokusmu...',
+  post_onboarding: 'Sebentar, Aiko menyiapkan ruang belajarmu...',
+  post_login: 'Mengambil data belajarmu...',
+  focus_prepare: 'Menyiapkan timer dan tugasmu...',
+};
+
+export function getAikoLoadingSubtitle(context?: AikoLoadingContext): string {
+  return (context && AIKO_LOADING_SUBTITLES[context]) || AIKO_LOADING_SUBTITLES.app_init;
+}
+
+/**
+ * Exact screen copy table (Lampiran B — single source of truth).
+ */
+export const AIKO_MOMENT_TEXTS = {
+  m1Tagline: 'Asisten Belajar & Jadwal Pintar bersama Aiko',
+  m1PrimaryCta: 'MULAI',
+  m1SecondaryCta: 'SAYA SUDAH PUNYA AKUN',
+  m2Bubble: 'Halo! Aku Aiko!',
+  m2m3NextCta: 'Lanjut',
+  m3Bubble: 'Cuma 2 langkah cepat, terus kita mulai belajar!',
+  m4Label: 'MEMUAT',
+  m5Bubble: 'Dan aku akan menyemangatimu dari layar utamamu!',
+  m5PrimaryCta: 'SILAKAN, AIKO',
+  m5SecondaryCta: 'JANGAN SEKARANG',
+  m6Title: 'Sesi fokus selesai!',
+  m6CardTotalExp: 'TOTAL EXP',
+  m6CardBonus: 'BONUS',
+  m6CardDuration: 'DURASI SESI',
+  m6BonusFallback: 'Bonus mulai 30 mnt',
+  m6PrimaryCta: 'KLAIM EXP',
+  m7m8Bubble: 'Streak baru terlahir! Belajar tiap hari untuk memupuk kebiasaan.',
+  m7m8NumberLabel: 'hari beruntun',
+  m7m8PrimaryCta: 'AKU BERKOMITMEN',
+} as const;
+
+export interface StreakDayCell {
+  dateISO: string;
+  label: string;
+  status: 'today' | 'active_past' | 'empty';
+}
+
+const WEEK_MON_TO_SUN_LABELS = ['Sn', 'Sl', 'Rb', 'Km', 'Jm', 'Sb', 'Mn'] as const;
+
+function formatLocalISO(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+    d.getDate()
+  ).padStart(2, '0')}`;
+}
+
+/**
+ * Honest 7-day calendar strip (Monday -> Sunday) for M7/M8 (Bab 11.5).
+ * - Today is checked ('today').
+ * - Earlier days in the same Mon-Sun week are marked 'active_past' ONLY if verified by
+ *   actual app activity data (dailyFocusMinutes[iso] > 0 or lastActiveDate === iso).
+ * - Never guesses past days from streakDays alone.
+ * - Future days are always 'empty'.
+ */
+export function buildStreakWeekStrip(params: {
+  todayISO: string;
+  lastActiveDate?: string | null;
+  dailyFocusMinutes?: Record<string, number> | null;
+}): StreakDayCell[] {
+  const parts = params.todayISO.split('-').map(Number);
+  const anchor =
+    parts.length === 3 && parts.every((n) => Number.isFinite(n))
+      ? new Date(parts[0], parts[1] - 1, parts[2])
+      : new Date();
+  const normalizedTodayISO = formatLocalISO(anchor);
+
+  // Convert JS getDay() (0=Sun..6=Sat) to Monday-based index (0=Mon..6=Sun)
+  const monIndex = (anchor.getDay() + 6) % 7;
+  const monday = new Date(anchor.getFullYear(), anchor.getMonth(), anchor.getDate() - monIndex);
+
+  const focusMap = params.dailyFocusMinutes ?? {};
+  const lastActive = params.lastActiveDate ?? '';
+
+  return WEEK_MON_TO_SUN_LABELS.map((label, idx) => {
+    const cellDate = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + idx);
+    const iso = formatLocalISO(cellDate);
+
+    if (iso === normalizedTodayISO) {
+      return { dateISO: iso, label, status: 'today' };
+    }
+    if (idx < monIndex) {
+      const hasRecordedFocus = (focusMap[iso] ?? 0) > 0;
+      const matchesLastActive = lastActive === iso;
+      return {
+        dateISO: iso,
+        label,
+        status: hasRecordedFocus || matchesLastActive ? 'active_past' : 'empty',
+      };
+    }
+    return { dateISO: iso, label, status: 'empty' };
+  });
+}
+
 /**
  * Exact 0..15 stateId numeric table (Bab 5 — Katalog state 16 ekspresi).
  */
@@ -60,11 +174,18 @@ export interface AikoRiveInputSnapshot {
   isListening: boolean;
   isThinking: boolean;
   isSpeaking: boolean;
+  isReading: boolean;
   onDark: boolean;
   gazeX: number;
   gazeY: number;
   tilt: number;
   squish: number;
+  streakDays: number;
+  streakPrev: number;
+  totalExp: number;
+  bonusExp: number;
+  tierLabel: string;
+  durationMinutes: number;
 }
 
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
@@ -85,14 +206,22 @@ export function resolveAikoRiveInputs(params: {
   isListening?: boolean;
   isThinking?: boolean;
   isSpeaking?: boolean;
+  isReading?: boolean;
   onDark?: boolean;
   externalGaze?: { x: number; y: number } | null;
   externalTilt?: number;
   externalSquish?: number;
+  streakDays?: number;
+  streakPrev?: number;
+  totalExp?: number;
+  bonusExp?: number;
+  tierLabel?: string | null;
+  durationMinutes?: number;
 }): AikoRiveInputSnapshot {
   const isListening = Boolean(params.isListening);
   const isThinking = Boolean(params.isThinking);
   const isSpeaking = Boolean(params.isSpeaking);
+  const isReading = Boolean(params.isReading);
 
   const stateKey: AikoRigStateId = isListening
     ? 'listening'
@@ -100,14 +229,16 @@ export function resolveAikoRiveInputs(params: {
       ? 'catatan'
       : isSpeaking
         ? 'speaking'
-        : params.stateId ??
-          resolveParametricStateId({
-            pose: params.pose,
-            mood: params.mood,
-            isListening: false,
-            isThinking: false,
-            isSpeaking: false,
-          });
+        : isReading
+          ? 'catatan'
+          : params.stateId ??
+            resolveParametricStateId({
+              pose: params.pose,
+              mood: params.mood,
+              isListening: false,
+              isThinking: false,
+              isSpeaking: false,
+            });
 
   return {
     stateKey,
@@ -115,11 +246,18 @@ export function resolveAikoRiveInputs(params: {
     isListening,
     isThinking,
     isSpeaking,
+    isReading,
     onDark: Boolean(params.onDark),
     gazeX: clamp(params.externalGaze?.x ?? 0, -1, 1),
     gazeY: clamp(params.externalGaze?.y ?? 0, -1, 1),
     tilt: clamp(params.externalTilt ?? 0, -18, 18),
     squish: clamp(params.externalSquish ?? 0, -0.3, 0.45),
+    streakDays: Math.max(0, Math.round(params.streakDays ?? 0)),
+    streakPrev: Math.max(0, Math.round(params.streakPrev ?? 0)),
+    totalExp: Math.max(0, Math.round(params.totalExp ?? 0)),
+    bonusExp: Math.max(0, Math.round(params.bonusExp ?? 0)),
+    tierLabel: params.tierLabel ?? '',
+    durationMinutes: Math.max(0, Math.round(params.durationMinutes ?? 25)),
   };
 }
 

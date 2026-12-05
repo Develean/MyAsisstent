@@ -206,6 +206,30 @@ describe('LocalDataRepository - Google Registration & Login', () => {
     expect(loginAttempt.error).toContain('Google');
   });
 
+  it('marks hasCompletedOnboarding true on returning Google login even if existing named profile was false', async () => {
+    await LocalDataRepository.registerOrLoginWithGoogle({
+      name: 'Akmal Zeg',
+      email: 'akmal@gmail.com',
+    });
+
+    // Simulate existing named profile whose onboarding flag was still false
+    LocalDataRepository.saveUserProfile({
+      name: 'Akmal Zeg',
+      hasCompletedOnboarding: false,
+    });
+    await LocalDataRepository.clearActiveSession();
+
+    const relogin = await LocalDataRepository.registerOrLoginWithGoogle({
+      name: 'Akmal Zeg',
+      email: 'akmal@gmail.com',
+    });
+
+    expect(relogin.ok).toBe(true);
+    expect(relogin.isNewAccount).toBe(false);
+    const profile = LocalDataRepository.loadUserProfile();
+    expect(profile?.hasCompletedOnboarding).toBe(true);
+  });
+
   it('seamlessly upgrades a legacy needs_credentials = 1 account when signing in with Google', async () => {
     testDb.exec(`
       INSERT INTO user_accounts (name, email, password_hash, salt, needs_credentials, created_at)

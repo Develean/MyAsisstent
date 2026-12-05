@@ -28,6 +28,7 @@ import {
   setVoicePreset,
   toggleDarkMode,
   toggleNotificationPref,
+  toggleVoiceEnabled,
 } from '../settings/settingsSlice';
 import {
   supabase,
@@ -60,6 +61,7 @@ import {
   WifiOff,
   Cloud,
   Volume2,
+  VolumeX,
   Share2,
   RotateCcw,
   LogOut,
@@ -176,6 +178,9 @@ export const ProfileScreen: React.FC = () => {
   };
 
   const handlePreviewVoice = async (voiceId: AikoVoicePresetId) => {
+    if (!settings.voiceEnabled) {
+      return;
+    }
     if (isEffectiveOffline) {
       Alert.alert('Mode Offline', 'Matikan Mode Offline untuk mencoba pratinjau suara Aiko.');
       return;
@@ -356,8 +361,8 @@ export const ProfileScreen: React.FC = () => {
               { backgroundColor: theme.surface, borderColor: theme.border },
             ]}
           >
-            <View style={[styles.accountAikoBox, { backgroundColor: theme.accentSoft }]}>
-              <AikoLiveAvatar size={46} pose="senang" onDark={theme.dark} />
+            <View style={styles.accountAikoBox}>
+              <AikoLiveAvatar size={60} pose="senang" onDark={theme.dark} />
             </View>
             <View style={{ flex: 1 }}>
               <Text style={[styles.accountPreviewName, { color: theme.text }]} numberOfLines={1}>
@@ -692,11 +697,17 @@ export const ProfileScreen: React.FC = () => {
               activeOpacity={0.78}
             >
               <View style={styles.menuRowLeft}>
-                <Volume2 size={19} color={theme.textSub} strokeWidth={1.75} />
+                {settings.voiceEnabled ? (
+                  <Volume2 size={19} color={theme.textSub} strokeWidth={1.75} />
+                ) : (
+                  <VolumeX size={19} color={theme.textMuted} strokeWidth={1.75} />
+                )}
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.menuRowTitle, { color: theme.text }]}>Suara Aiko</Text>
                   <Text style={[styles.menuRowSub, { color: theme.textMuted }]}>
-                    {activeVoiceOption.label} · {activeVoiceOption.subtitle}
+                    {settings.voiceEnabled
+                      ? `${activeVoiceOption.label} · ${activeVoiceOption.subtitle}`
+                      : 'Nonaktif · Balasan suara hening'}
                   </Text>
                 </View>
               </View>
@@ -708,7 +719,7 @@ export const ProfileScreen: React.FC = () => {
             </TouchableOpacity>
           </View>
 
-          {/* Expandable Voice Preset Picker with Preview */}
+          {/* Expandable Voice Controls & Preset Picker with Preview */}
           {voiceExpanded ? (
             <View
               style={[
@@ -716,14 +727,57 @@ export const ProfileScreen: React.FC = () => {
                 { backgroundColor: theme.surface, borderColor: theme.border },
               ]}
             >
+              {/* Toggle Enable / Disable Voice */}
+              <TouchableOpacity
+                style={[styles.menuRow, { borderBottomWidth: 1, borderBottomColor: theme.border }]}
+                onPress={() => {
+                  const willDisable = settings.voiceEnabled;
+                  triggerHaptic('selection');
+                  dispatch(toggleVoiceEnabled());
+                  if (willDisable) {
+                    SpeechRecognitionService.stopSpeaking();
+                    setPreviewingVoice(null);
+                  }
+                }}
+                activeOpacity={0.78}
+              >
+                <View style={{ flex: 1, paddingRight: 12 }}>
+                  <Text style={[styles.menuRowTitle, { color: theme.text }]}>
+                    Aktifkan suara Aiko
+                  </Text>
+                  <Text style={[styles.menuRowSub, { color: theme.textMuted }]}>
+                    {settings.voiceEnabled
+                      ? 'Aiko membacakan balasan dengan suara'
+                      : 'Suara dinonaktifkan, hanya tampilkan teks'}
+                  </Text>
+                </View>
+                <View
+                  style={[
+                    styles.togglePill,
+                    { backgroundColor: settings.voiceEnabled ? '#2474EB' : theme.badgeBg },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.togglePillText,
+                      { color: settings.voiceEnabled ? '#FFFFFF' : theme.badgeText },
+                    ]}
+                  >
+                    {settings.voiceEnabled ? 'Aktif' : 'Mati'}
+                  </Text>
+                </View>
+              </TouchableOpacity>
+
               {AIKO_VOICE_OPTIONS.map((opt, idx) => {
                 const selected = opt.id === settings.voicePreset;
                 const isLast = idx === AIKO_VOICE_OPTIONS.length - 1;
+                const voiceDisabled = !settings.voiceEnabled;
                 return (
                   <View
                     key={opt.id}
                     style={[
                       styles.voiceOptionRow,
+                      voiceDisabled && { opacity: 0.45 },
                       !isLast && { borderBottomWidth: 1, borderBottomColor: theme.border },
                     ]}
                   >
@@ -733,6 +787,7 @@ export const ProfileScreen: React.FC = () => {
                         triggerHaptic('selection');
                         dispatch(setVoicePreset(opt.id));
                       }}
+                      disabled={voiceDisabled}
                       activeOpacity={0.78}
                     >
                       <View
@@ -757,7 +812,7 @@ export const ProfileScreen: React.FC = () => {
                     <TouchableOpacity
                       style={[styles.voicePreviewBtn, { backgroundColor: theme.accentSoft }]}
                       onPress={() => handlePreviewVoice(opt.id)}
-                      disabled={previewingVoice !== null}
+                      disabled={voiceDisabled || previewingVoice !== null}
                       activeOpacity={0.8}
                     >
                       <Play size={11} color={theme.accent} fill={theme.accent} />
@@ -1267,12 +1322,10 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   accountAikoBox: {
-    width: 48,
-    height: 48,
-    borderRadius: 14,
+    width: 64,
+    height: 68,
     alignItems: 'center',
     justifyContent: 'center',
-    overflow: 'hidden',
   },
   accountPreviewName: {
     fontSize: 15,

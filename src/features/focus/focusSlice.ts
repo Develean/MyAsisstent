@@ -11,6 +11,8 @@ export interface FocusState {
   targetEndTime: number | null;
   sessionCompletedPendingReward: boolean;
   completedDurationMinutes: number | null;
+  /** Preserved after claimSessionReward() so FocusScreen M6 reads the exact completed session duration */
+  lastCompletedDurationMinutes: number | null;
 }
 
 const initialState: FocusState = {
@@ -24,6 +26,7 @@ const initialState: FocusState = {
   targetEndTime: null,
   sessionCompletedPendingReward: false,
   completedDurationMinutes: null,
+  lastCompletedDurationMinutes: null,
 };
 
 export const focusSlice = createSlice({
@@ -59,6 +62,7 @@ export const focusSlice = createSlice({
           state.targetEndTime = null;
           state.completedSessions += 1;
           state.completedDurationMinutes = state.durationMinutes;
+          state.lastCompletedDurationMinutes = state.durationMinutes;
           state.sessionCompletedPendingReward = true;
         }
       } else {
@@ -68,6 +72,7 @@ export const focusSlice = createSlice({
           state.isRunning = false;
           state.completedSessions += 1;
           state.completedDurationMinutes = state.durationMinutes;
+          state.lastCompletedDurationMinutes = state.durationMinutes;
           state.sessionCompletedPendingReward = true;
         }
       }
@@ -95,6 +100,7 @@ export const focusSlice = createSlice({
           state.targetEndTime = null;
           state.completedSessions += 1;
           state.completedDurationMinutes = state.durationMinutes;
+          state.lastCompletedDurationMinutes = state.durationMinutes;
           state.sessionCompletedPendingReward = true;
         }
       }

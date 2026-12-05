@@ -140,6 +140,53 @@ export interface LiquidMorphParams {
 }
 
 /**
+ * Pure sculpted concave-neck liquid raindrop sharing the exact 6-segment (38-number)
+ * closed cubic-Bézier topology as BASE_NEUTRAL, enabling seamless zero-swap real-time morphing
+ * from falling raindrop -> impact splash pancake -> Aiko.
+ */
+export const RAINDROP_MORPH_POINTS: DropletControlPoints = [
+  119.3, 39.8,
+  128.9, 61.9, 160.8, 105.9, 163.3, 141.8,
+  163.8, 165.8, 157.9, 175.3, 143.3, 181.8,
+  128.7, 188.4, 109.9, 188.4, 95.3, 181.8,
+  80.7, 175.3, 74.8, 165.8, 75.3, 141.8,
+  77.1, 115.9, 88.2, 111.7, 97.3, 93.8,
+  107.3, 74.2, 111.3, 58.2, 119.3, 39.8,
+];
+
+/**
+ * Wide flattened liquid splash pancake/dome at peak floor impact, sharing the exact same
+ * 6-segment closed cubic-Bézier topology for continuous liquid morphing into Aiko.
+ */
+export const IMPACT_PANCAKE_MORPH_POINTS: DropletControlPoints = [
+  121.3, 93.8,
+  151.3, 93.8, 197.4, 126.1, 201.3, 151.8,
+  202.8, 173.8, 186.8, 185.1, 163.3, 189.8,
+  139.8, 194.7, 100.9, 196.1, 77.3, 191.8,
+  53.7, 187.5, 35.8, 173.8, 37.3, 151.8,
+  41.7, 126.2, 53.4, 121.2, 73.3, 107.8,
+  89.9, 96.7, 97.3, 93.9, 121.3, 93.8,
+];
+
+/**
+ * Linearly interpolates two 38-number 6-segment closed cubic-Bézier contours
+ * (clamped or slight elastic overshoot supported).
+ */
+export function lerpDropletControlPoints(
+  a: DropletControlPoints,
+  b: DropletControlPoints,
+  t: number
+): number[] {
+  const out = new Array<number>(a.length);
+  for (let i = 0; i < a.length; i++) {
+    out[i] = a[i] + (b[i] - a[i]) * t;
+  }
+  out[out.length - 2] = out[0];
+  out[out.length - 1] = out[1];
+  return out;
+}
+
+/**
  * Pure deterministic converter from flat control points to an SVG path string.
  */
 export function controlPointsToPath(pts: readonly number[]): string {
@@ -227,18 +274,18 @@ export function getWaterOpticsPalette(onDark: boolean): WaterOpticsPalette {
   if (onDark) {
     return {
       coreStop: '#F2FCFF',
-      coreOpacity: 0.56,
-      midStop: '#AEE5FF',
-      midOpacity: 0.48,
-      outerStop: '#4EBDFC',
-      outerOpacity: 0.74,
+      coreOpacity: 0.94,
+      midStop: '#B4E7FF',
+      midOpacity: 0.90,
+      outerStop: '#54C2FC',
+      outerOpacity: 0.95,
       rimStop: '#1E82EC',
-      rimOpacity: 0.80,
+      rimOpacity: 0.98,
       poolStart: '#0EA5E9',
-      poolOpacity: 0.72,
-      faceMistOpacity: 0.34,
+      poolOpacity: 0.84,
+      faceMistOpacity: 0.52,
       shadowColor: '#38BDF8',
-      shadowOpacity: 0.28,
+      shadowOpacity: 0.30,
     };
   }
   return {

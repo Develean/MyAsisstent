@@ -1,6 +1,17 @@
-import React from 'react';
-import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
-import { View, Text, StyleSheet, Platform } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  BottomTabBarProps,
+  createBottomTabNavigator,
+} from '@react-navigation/bottom-tabs';
+import {
+  Animated,
+  Easing,
+  LayoutChangeEvent,
+  Platform,
+  Pressable,
+  StyleSheet,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { HomeScreen } from '../../features/home/HomeScreen';
 import { ScheduleScreen } from '../../features/schedule/ScheduleScreen';
@@ -8,6 +19,8 @@ import { FocusScreen } from '../../features/focus/FocusScreen';
 import { ProfileScreen } from '../../features/profile/ProfileScreen';
 import { FloatingAddButton } from '../components/FloatingAddButton';
 import { useAppTheme } from '../theme/appTheme';
+import { useReducedMotion } from '../../features/mascot/moments/useReducedMotion';
+import { triggerHaptic } from '../utils/haptics';
 import { Home, Calendar, Clock, User } from 'lucide-react-native';
 
 export type RootTabParamList = {
@@ -23,6 +36,365 @@ const Tab = createBottomTabNavigator<RootTabParamList>();
 const DummyAddScreen = () => {
   const theme = useAppTheme();
   return <View style={{ flex: 1, backgroundColor: theme.canvas }} />;
+};
+
+const TAB_META: Record<
+  Exclude<keyof RootTabParamList, 'TambahPlaceholder'>,
+  { label: string; Icon: typeof Home }
+> = {
+  Beranda: { label: 'Beranda', Icon: Home },
+  Jadwal: { label: 'Jadwal', Icon: Calendar },
+  Fokus: { label: 'Fokus', Icon: Clock },
+  Profil: { label: 'Profil', Icon: User },
+};
+
+/**
+ * Single animated tab item inside the custom Liquid Bottom Bar:
+ * - Zero vertical layout jump (label stays mounted and interpolates smoothly)
+ * - Tactile press squish + continuous spring lift on active focus
+ */
+const LiquidTabItem: React.FC<{
+  label: string;
+  Icon: typeof Home;
+  focused: boolean;
+  activeColor: string;
+  inactiveColor: string;
+  reducedMotion: boolean;
+  onPress: () => void;
+  onLongPress: () => void;
+}> = ({
+  label,
+  Icon,
+  focused,
+  activeColor,
+  inactiveColor,
+  reducedMotion,
+  onPress,
+  onLongPress,
+}) => {
+  const focusProgress = useRef(new Animated.Value(focused ? 1 : 0)).current;
+  const pressScale = useRef(new Animated.Value(1)).current;
+
+  useEffect(() => {
+    if (reducedMotion) {
+      focusProgress.setValue(focused ? 1 : 0);
+      return;
+    }
+    const anim = Animated.spring(focusProgress, {
+      toValue: focused ? 1 : 0,
+      stiffness: 300,
+      damping: 22,
+      mass: 0.85,
+      useNativeDriver: true,
+    });
+    anim.start();
+    return () => anim.stop();
+  }, [focused, reducedMotion, focusProgress]);
+
+  const handlePressIn = () => {
+    if (reducedMotion) return;
+    Animated.spring(pressScale, {
+      toValue: 0.9,
+      stiffness: 420,
+      damping: 20,
+      useNativeDriver: true,
+    }).start();
+  };
+
+  const handlePressOut = () => {
+    if (reducedMotion) return;
+    Animated.spring(pressScale, {
+      toValue: 1,
+      stiffness: 320,
+      damping: 18,
+      useNativeDriver: true,
+    }).start();
+  };
+
+  const iconTranslateY = focusProgress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [5, -5],
+  });
+  const iconScale = focusProgress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [1, 1.08],
+  });
+  const labelOpacity = focusProgress.interpolate({
+    inputRange: [0, 0.35, 1],
+    outputRange: [0, 0, 1],
+  });
+  const labelTranslateY = focusProgress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [6, 0],
+  });
+  const labelScale = focusProgress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0.86, 1],
+  });
+
+  return (
+    <Pressable
+      onPress={onPress}
+      onLongPress={onLongPress}
+      onPressIn={handlePressIn}
+      onPressOut={handlePressOut}
+      accessibilityRole="tab"
+      accessibilityState={{ selected: focused }}
+      accessibilityLabel={label}
+      style={styles.tabSlot}
+    >
+      <Animated.View
+        style={[
+          styles.tabSlotInner,
+          {
+            transform: [{ scale: pressScale }],
+          },
+        ]}
+      >
+        <Animated.View
+          style={{
+            transform: [{ translateY: iconTranslateY }, { scale: iconScale }],
+          }}
+        >
+          <Icon
+            color={focused ? activeColor : inactiveColor}
+            size={21}
+            strokeWidth={focused ? 2.2 : 1.75}
+          />
+        </Animated.View>
+
+        <Animated.Text
+          numberOfLines={1}
+          style={[
+            styles.activeLabel,
+            {
+              color: activeColor,
+              opacity: labelOpacity,
+              transform: [{ translateY: labelTranslateY }, { scale: labelScale }],
+            },
+          ]}
+        >
+          {label}
+        </Animated.Text>
+      </Animated.View>
+    </Pressable>
+  );
+};
+
+interface LiquidTabBarExtraProps {
+  isOffline: boolean;
+  isPttListening: boolean;
+  centerMode: 'voice' | 'chat';
+  onOfflineMicPress: () => void;
+  onPushToTalkPressIn: () => void;
+  onPushToTalkPressOut: () => void;
+  onChatButtonPress: () => void;
+}
+
+/**
+ * Bespoke Liquid-Sliding Bottom Tab Bar:
+ * - One continuous active indicator (glowing soft pill + top accent bar) that physically
+ *   glides across slots with spring physics and a subtle liquid stretch mid-flight.
+ * - Preserves the elevated center Aiko AI Push-to-Talk / Chat button at slot 2.
+ */
+const LiquidSlidingTabBar: React.FC<BottomTabBarProps & LiquidTabBarExtraProps> = ({
+  state,
+  navigation,
+  isOffline,
+  isPttListening,
+  centerMode,
+  onOfflineMicPress,
+  onPushToTalkPressIn,
+  onPushToTalkPressOut,
+  onChatButtonPress,
+}) => {
+  const theme = useAppTheme();
+  const reducedMotion = useReducedMotion();
+  const insets = useSafeAreaInsets();
+  const bottomInset = Math.max(insets.bottom, Platform.OS === 'ios' ? 18 : 8);
+
+  const [barWidth, setBarWidth] = useState(0);
+  const slotCount = state.routes.length; // 5 slots
+  const slotWidth = barWidth > 0 ? barWidth / slotCount : 0;
+
+  const indicatorX = useRef(new Animated.Value(0)).current;
+  const indicatorScaleX = useRef(new Animated.Value(1)).current;
+  const hasMeasuredRef = useRef(false);
+  const prevIndexRef = useRef(state.index);
+
+  const handleLayout = (e: LayoutChangeEvent) => {
+    const nextWidth = e.nativeEvent.layout.width;
+    if (nextWidth <= 0) return;
+    setBarWidth(nextWidth);
+    const nextSlotWidth = nextWidth / slotCount;
+    if (!hasMeasuredRef.current) {
+      hasMeasuredRef.current = true;
+      indicatorX.setValue(state.index * nextSlotWidth);
+    } else {
+      indicatorX.setValue(state.index * nextSlotWidth);
+    }
+  };
+
+  useEffect(() => {
+    if (slotWidth <= 0) return;
+    const targetX = state.index * slotWidth;
+    const prevIdx = prevIndexRef.current;
+    prevIndexRef.current = state.index;
+
+    if (reducedMotion) {
+      indicatorX.setValue(targetX);
+      indicatorScaleX.setValue(1);
+      return;
+    }
+
+    const distance = Math.abs(state.index - prevIdx);
+    const stretchPeak = distance >= 2 ? 1.38 : 1.22;
+
+    const anim = Animated.parallel([
+      Animated.spring(indicatorX, {
+        toValue: targetX,
+        stiffness: 270,
+        damping: 24,
+        mass: 0.88,
+        useNativeDriver: true,
+      }),
+      distance > 0
+        ? Animated.sequence([
+            Animated.timing(indicatorScaleX, {
+              toValue: stretchPeak,
+              duration: 110,
+              easing: Easing.out(Easing.quad),
+              useNativeDriver: true,
+            }),
+            Animated.spring(indicatorScaleX, {
+              toValue: 1,
+              stiffness: 260,
+              damping: 18,
+              useNativeDriver: true,
+            }),
+          ])
+        : Animated.timing(indicatorScaleX, {
+            toValue: 1,
+            duration: 80,
+            useNativeDriver: true,
+          }),
+    ]);
+
+    anim.start();
+    return () => anim.stop();
+  }, [state.index, slotWidth, reducedMotion, indicatorX, indicatorScaleX]);
+
+  const pillWidth = slotWidth > 0 ? Math.min(54, Math.max(38, slotWidth - 16)) : 46;
+
+  return (
+    <View
+      style={[
+        styles.tabBar,
+        {
+          backgroundColor: theme.tabBarBg,
+          borderTopColor: theme.tabBarBorder,
+          height: 60 + bottomInset,
+          paddingBottom: bottomInset,
+        },
+      ]}
+      onLayout={handleLayout}
+    >
+      {/* Continuous Sliding Liquid Active Indicator (glides smoothly across slots!) */}
+      {slotWidth > 0 ? (
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.slidingTrack,
+            {
+              width: slotWidth,
+              transform: [{ translateX: indicatorX }],
+            },
+          ]}
+        >
+          {/* Crisp gliding top accent bar */}
+          <Animated.View
+            style={[
+              styles.topAccentBar,
+              {
+                backgroundColor: theme.tabActive,
+                transform: [{ scaleX: indicatorScaleX }],
+              },
+            ]}
+          />
+          {/* Soft glowing liquid pill behind active icon */}
+          <Animated.View
+            style={[
+              styles.slidingPill,
+              {
+                width: pillWidth,
+                backgroundColor: theme.accentSoft,
+                transform: [{ scaleX: indicatorScaleX }],
+              },
+            ]}
+          />
+        </Animated.View>
+      ) : null}
+
+      {/* 5 Equal Bottom Bar Slots */}
+      <View style={styles.slotsRow}>
+        {state.routes.map((route, index) => {
+          if (route.name === 'TambahPlaceholder') {
+            return (
+              <View key={route.key} style={styles.centerSlot} pointerEvents="box-none">
+                <FloatingAddButton
+                  isOffline={isOffline}
+                  isListening={isPttListening}
+                  centerMode={centerMode}
+                  haloColor={theme.canvas}
+                  isDark={theme.dark}
+                  onOfflineMicPress={onOfflineMicPress}
+                  onPushToTalkPressIn={onPushToTalkPressIn}
+                  onPushToTalkPressOut={onPushToTalkPressOut}
+                  onChatButtonPress={onChatButtonPress}
+                />
+              </View>
+            );
+          }
+
+          const meta = TAB_META[route.name as Exclude<keyof RootTabParamList, 'TambahPlaceholder'>];
+          const isFocused = state.index === index;
+
+          const handlePress = () => {
+            const event = navigation.emit({
+              type: 'tabPress',
+              target: route.key,
+              canPreventDefault: true,
+            });
+            if (!isFocused && !event.defaultPrevented) {
+              triggerHaptic('selection');
+              navigation.navigate(route.name);
+            }
+          };
+
+          const handleLongPress = () => {
+            navigation.emit({
+              type: 'tabLongPress',
+              target: route.key,
+            });
+          };
+
+          return (
+            <LiquidTabItem
+              key={route.key}
+              label={meta.label}
+              Icon={meta.Icon}
+              focused={isFocused}
+              activeColor={theme.tabActive}
+              inactiveColor={theme.tabInactive}
+              reducedMotion={reducedMotion}
+              onPress={handlePress}
+              onLongPress={handleLongPress}
+            />
+          );
+        })}
+      </View>
+    </View>
+  );
 };
 
 interface BottomTabNavigatorProps {
@@ -49,51 +421,26 @@ export const BottomTabNavigator: React.FC<BottomTabNavigatorProps> = ({
   onChatButtonPress,
 }) => {
   const theme = useAppTheme();
-  const insets = useSafeAreaInsets();
-  const bottomInset = Math.max(insets.bottom, Platform.OS === 'ios' ? 18 : 8);
-
-  const renderActiveOnlyLabel = (label: string) => ({
-    focused,
-    color,
-  }: {
-    focused: boolean;
-    color: string;
-  }) =>
-    focused ? (
-      <Text style={[styles.activeLabel, { color }]} numberOfLines={1}>
-        {label}
-      </Text>
-    ) : null;
 
   return (
     <Tab.Navigator
       initialRouteName="Beranda"
-      screenOptions={{
-        headerShown: false,
-        tabBarShowLabel: true,
-        tabBarActiveTintColor: theme.tabActive,
-        tabBarInactiveTintColor: theme.tabInactive,
-        tabBarStyle: [
-          styles.tabBar,
-          {
-            backgroundColor: theme.tabBarBg,
-            borderTopColor: theme.tabBarBorder,
-            height: 58 + bottomInset,
-            paddingBottom: bottomInset,
-          },
-        ],
-        tabBarItemStyle: styles.tabItem,
-      }}
+      sceneContainerStyle={{ backgroundColor: theme.canvas }}
+      screenOptions={{ headerShown: false }}
+      tabBar={(tabBarProps) => (
+        <LiquidSlidingTabBar
+          {...tabBarProps}
+          isOffline={isOffline}
+          isPttListening={isPttListening}
+          centerMode={centerMode}
+          onOfflineMicPress={onOfflineMicPress}
+          onPushToTalkPressIn={onPushToTalkPressIn}
+          onPushToTalkPressOut={onPushToTalkPressOut}
+          onChatButtonPress={onChatButtonPress}
+        />
+      )}
     >
-      <Tab.Screen
-        name="Beranda"
-        options={{
-          tabBarLabel: renderActiveOnlyLabel('Beranda'),
-          tabBarIcon: ({ color, focused }) => (
-            <Home color={color} size={21} strokeWidth={focused ? 2.0 : 1.75} />
-          ),
-        }}
-      >
+      <Tab.Screen name="Beranda">
         {(props) => (
           <HomeScreen
             {...props}
@@ -104,15 +451,7 @@ export const BottomTabNavigator: React.FC<BottomTabNavigatorProps> = ({
         )}
       </Tab.Screen>
 
-      <Tab.Screen
-        name="Jadwal"
-        options={{
-          tabBarLabel: renderActiveOnlyLabel('Jadwal'),
-          tabBarIcon: ({ color, focused }) => (
-            <Calendar color={color} size={21} strokeWidth={focused ? 2.0 : 1.75} />
-          ),
-        }}
-      >
+      <Tab.Screen name="Jadwal">
         {(props) => (
           <ScheduleScreen
             {...props}
@@ -121,49 +460,11 @@ export const BottomTabNavigator: React.FC<BottomTabNavigatorProps> = ({
         )}
       </Tab.Screen>
 
-      {/* Elevated Center Aiko AI Button (Hold = Push-to-Talk Mic, Double-Tap = Switch Mic ↔ Chat) */}
-      <Tab.Screen
-        name="TambahPlaceholder"
-        component={DummyAddScreen}
-        options={{
-          tabBarLabel: () => null,
-          tabBarButton: () => (
-            <FloatingAddButton
-              isOffline={isOffline}
-              isListening={isPttListening}
-              centerMode={centerMode}
-              haloColor={theme.canvas}
-              isDark={theme.dark}
-              onOfflineMicPress={onOfflineMicPress}
-              onPushToTalkPressIn={onPushToTalkPressIn}
-              onPushToTalkPressOut={onPushToTalkPressOut}
-              onChatButtonPress={onChatButtonPress}
-            />
-          ),
-        }}
-      />
+      <Tab.Screen name="TambahPlaceholder" component={DummyAddScreen} />
 
-      <Tab.Screen
-        name="Fokus"
-        component={FocusScreen}
-        options={{
-          tabBarLabel: renderActiveOnlyLabel('Fokus'),
-          tabBarIcon: ({ color, focused }) => (
-            <Clock color={color} size={21} strokeWidth={focused ? 2.0 : 1.75} />
-          ),
-        }}
-      />
+      <Tab.Screen name="Fokus" component={FocusScreen} />
 
-      <Tab.Screen
-        name="Profil"
-        component={ProfileScreen}
-        options={{
-          tabBarLabel: renderActiveOnlyLabel('Profil'),
-          tabBarIcon: ({ color, focused }) => (
-            <User color={color} size={21} strokeWidth={focused ? 2.0 : 1.75} />
-          ),
-        }}
-      />
+      <Tab.Screen name="Profil" component={ProfileScreen} />
     </Tab.Navigator>
   );
 };
@@ -177,21 +478,58 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: 22,
     borderTopRightRadius: 22,
     borderTopWidth: 1,
-    paddingTop: 6,
     shadowColor: '#0E1B33',
     shadowOffset: { width: 0, height: -3 },
-    shadowOpacity: 0.05,
-    shadowRadius: 10,
+    shadowOpacity: 0.06,
+    shadowRadius: 12,
     elevation: 10,
+    overflow: 'visible',
   },
-  tabItem: {
-    justifyContent: 'center',
+  slidingTrack: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    height: 60,
     alignItems: 'center',
-    paddingVertical: 2,
+  },
+  topAccentBar: {
+    width: 24,
+    height: 3,
+    borderBottomLeftRadius: 3,
+    borderBottomRightRadius: 3,
+  },
+  slidingPill: {
+    marginTop: 5,
+    height: 32,
+    borderRadius: 16,
+  },
+  slotsRow: {
+    flexDirection: 'row',
+    height: 60,
+    alignItems: 'center',
+  },
+  tabSlot: {
+    flex: 1,
+    height: 60,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tabSlotInner: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    height: 50,
+    paddingTop: 4,
+  },
+  centerSlot: {
+    flex: 1,
+    height: 60,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   activeLabel: {
     fontSize: 10.5,
-    fontWeight: '600',
+    fontWeight: '700',
     marginTop: 2,
+    letterSpacing: -0.1,
   },
 });

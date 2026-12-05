@@ -153,8 +153,8 @@ export const PARAMETRIC_POSES: Record<AikoRigStateId, ParametricPoseTarget> = {
 
   semangat: makePose('semangat', 'Semangat', 'splashDrops', {
     bodyScaleX: 1.03,
-    bodyScaleY: 1.05,
-    crownLiftY: -4,
+    bodyScaleY: 1.0,
+    crownLiftY: -1,
     eyeScaleX: 1.08,
     eyeScaleY: 1.08,
     sparkleOp: 1.0,
@@ -172,9 +172,9 @@ export const PARAMETRIC_POSES: Record<AikoRigStateId, ParametricPoseTarget> = {
   }),
 
   fokus: makePose('fokus', 'Mode Fokus', 'focusOrbit', {
-    bodyScaleX: 0.96,
+    bodyScaleX: 1.0,
     bodyScaleY: 0.98,
-    crownShiftX: 4,
+    crownShiftX: 3,
     eyeScaleY: 0.92,
     upperLid: 0.28,
     upperLidAngle: 12,
@@ -194,8 +194,8 @@ export const PARAMETRIC_POSES: Record<AikoRigStateId, ParametricPoseTarget> = {
 
   merayakan: makePose('merayakan', 'Merayakan', 'celebrateFountain', {
     bodyScaleX: 1.05,
-    bodyScaleY: 1.07,
-    crownLiftY: -5,
+    bodyScaleY: 1.0,
+    crownLiftY: -1,
     lowerLidSmile: 1.0,
     browLiftL: -4.5,
     browLiftR: -4.5,
@@ -232,8 +232,8 @@ export const PARAMETRIC_POSES: Record<AikoRigStateId, ParametricPoseTarget> = {
 
   listening: makePose('listening', 'Mendengar (PTT)', 'listeningWaves', {
     bodyScaleX: 1.02,
-    bodyScaleY: 1.05,
-    crownLiftY: -5,
+    bodyScaleY: 1.0,
+    crownLiftY: -1,
     eyeScaleX: 1.1,
     eyeScaleY: 1.12,
     sparkleOp: 0.9,
@@ -350,9 +350,9 @@ export const PARAMETRIC_POSES: Record<AikoRigStateId, ParametricPoseTarget> = {
   }),
 
   surprised: makePose('surprised', 'Terkejut', 'splashDrops', {
-    bodyScaleX: 0.91,
-    bodyScaleY: 1.13,
-    crownLiftY: -8,
+    bodyScaleX: 0.99,
+    bodyScaleY: 1.01,
+    crownLiftY: -2,
     bodyBaseY: -4,
     eyeScaleX: 1.24,
     eyeScaleY: 1.2,
@@ -391,7 +391,7 @@ export const PARAMETRIC_POSES: Record<AikoRigStateId, ParametricPoseTarget> = {
 
   menyapa: makePose('menyapa', 'Menyapa', 'splashDrops', {
     bodyScaleX: 1.02,
-    bodyScaleY: 1.04,
+    bodyScaleY: 1.0,
     crownShiftX: -5,
     winkLeft: 1.0,
     lowerLidSmile: 0.0,
@@ -413,9 +413,9 @@ export const PARAMETRIC_POSES: Record<AikoRigStateId, ParametricPoseTarget> = {
   }),
 
   mengingatkan: makePose('mengingatkan', 'Pengingat Ujian', 'listeningWaves', {
-    bodyScaleX: 0.95,
-    bodyScaleY: 1.09,
-    crownLiftY: -6,
+    bodyScaleX: 1.0,
+    bodyScaleY: 1.0,
+    crownLiftY: -1,
     eyeScaleX: 1.1,
     eyeScaleY: 1.1,
     sparkleOp: 0.85,
@@ -538,6 +538,43 @@ export function cloneParametricValues(target: ParametricPoseTarget): LiveParamet
  * Critically smooth exponential blend (frame-rate independent!) between current
  * rig state and target expression pose. Zero hard cuts, works identically at 60Hz & 120Hz.
  */
+export function applyDeadlineAnnoyance(
+  base: ParametricPoseTarget,
+  annoyanceLevel?: number
+): ParametricPoseTarget {
+  const a = Math.max(0, Math.min(1, annoyanceLevel ?? 0));
+  if (a <= 0.01) return base;
+
+  // Progressively escalates facial annoyance as deadline nears (0.18 mild -> 0.52 firm -> 0.85+ furious)
+  const browLift = 0.6 + a * 5.2;
+  const browTilt = -(2.4 + a * 10.2);
+  const browArch = Math.max(0.25, 3.2 - a * 2.95);
+  const upperLid = 0.12 + a * 0.36;
+  const upperLidAngle = 7 + a * 16;
+  const mouthSmile = -(0.04 + a * 0.82);
+  const mouthOpen = a > 0.6 ? ((a - 0.6) / 0.4) * 0.24 : 0;
+  const roseBlushOp = a > 0.3 ? Math.min(0.68, ((a - 0.3) / 0.7) * 0.68) : base.roseBlushOp;
+
+  return {
+    ...base,
+    bodyScaleX: Math.max(base.bodyScaleX, 1.0 + a * 0.04),
+    bodyScaleY: Math.min(base.bodyScaleY, 1.0 - a * 0.03),
+    upperLid,
+    upperLidAngle,
+    browLiftL: browLift,
+    browLiftR: browLift,
+    browTiltL: browTilt,
+    browTiltR: browTilt,
+    browArch,
+    mouthWidth: 0.82 - a * 0.08,
+    mouthSmile,
+    mouthOpen,
+    mouthYOffset: 2 + a * 1.5,
+    roseBlushOp,
+    aquaBlushOp: Math.max(0.15, base.aquaBlushOp * (1 - a * 0.55)),
+  };
+}
+
 export function approachParametricValues(
   cur: LiveParametricValues,
   target: ParametricPoseTarget,
@@ -573,8 +610,9 @@ export function buildParametricDropletPath(opts: {
   squish: number;
   dragX?: number;
   dragY?: number;
+  basePoints?: readonly number[];
 }): string {
-  const base = WATER_BODY_MORPHS.neutral;
+  const base = opts.basePoints ?? WATER_BODY_MORPHS.neutral;
   const out = new Array<number>(base.length);
   const dxPull = opts.dragX || 0;
   const dyPull = opts.dragY || 0;
@@ -587,17 +625,20 @@ export function buildParametricDropletPath(opts: {
     const topWeight = Math.max(0, Math.min(1, (82 - by) / 165));
     const botWeight = Math.max(0, Math.min(1, (by + 20) / 100));
 
-    // Volume-preserving squish + continuous scale + bottom gravity spread
-    const sqX = 1 + opts.squish * 0.38;
-    const sqY = 1 - opts.squish * 0.34;
+    // Plump-only squash (never elongate vertically or narrow horizontally!)
+    const safeSquish = Math.max(0, opts.squish);
+    const safeScaleX = Math.max(0.98, opts.bodyScaleX);
+    const safeScaleY = Math.min(1.01, opts.bodyScaleY);
+    const sqX = 1 + safeSquish * 0.32;
+    const sqY = 1 - safeSquish * 0.24;
 
-    let x = bx * opts.bodyScaleX * sqX * (1 + botWeight * opts.bottomSpread);
-    let y = by * opts.bodyScaleY * sqY + opts.squish * 14;
+    let x = bx * safeScaleX * sqX * (1 + botWeight * opts.bottomSpread);
+    let y = by * safeScaleY * sqY + safeSquish * 12;
 
-    // Secondary soft-body crown whip! Top of the water drop lags smoothly behind acceleration/tilt
+    // Secondary soft-body crown whip (horizontal sway only; clamp upward pull so crown never elongates!)
     const whipCurve = topWeight * topWeight;
     x += (opts.crownShiftX + opts.crownLagX) * whipCurve;
-    y += (opts.crownLiftY + opts.crownLagY) * whipCurve;
+    y += Math.max(-2, opts.crownLiftY + opts.crownLagY) * whipCurve;
 
     // Interactive rubbery water-drop pull when grabbed
     x += dxPull * (0.35 + whipCurve * 0.65);

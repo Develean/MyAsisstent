@@ -16,6 +16,7 @@ import { computeWaterFxParticles } from '../assets/aikoFxAssets';
 import {
   AikoRigStateId,
   PARAMETRIC_POSES,
+  applyDeadlineAnnoyance,
   approachParametricValues,
   buildParametricBrows,
   buildParametricDropletPath,
@@ -32,10 +33,16 @@ import {
 import {
   buildOrganicPuddlePath,
   computeWaterSplashFrame,
+  sampleMoodMotion,
   sampleRhythmicHopCycle,
   SPLASH_FLOOR_Y,
 } from '../assets/waterSplashAssets';
 import { patchSvgNode, patchSvgTransform } from '../assets/svgPatchUtils';
+import {
+  buildCoreFlamePath,
+  buildMidFlamePath,
+  buildOuterFlamePath,
+} from '../assets/livingFlamePaths';
 
 describe('Water-Droplet Aiko Modular Animation Assets', () => {
   it('provides 8 watertight 6-segment liquid body morph silhouettes', () => {
@@ -68,7 +75,8 @@ describe('Water-Droplet Aiko Modular Animation Assets', () => {
   it('calibrates translucent water optics distinctly for light vs dark surfaces', () => {
     const light = getWaterOpticsPalette(false);
     const dark = getWaterOpticsPalette(true);
-    expect(dark.coreOpacity).toBeLessThan(light.coreOpacity);
+    expect(dark.coreOpacity).toBeGreaterThan(light.coreOpacity);
+    expect(dark.midOpacity).toBeGreaterThanOrEqual(0.88);
     expect(dark.shadowColor).toBe('#38BDF8');
     expect(light.shadowColor).toBe('#2474EB');
   });
@@ -239,6 +247,36 @@ describe('Water-Droplet Aiko Modular Animation Assets', () => {
     expect(semangatLand).not.toBeNull();
     expect(semangatLand!.splashAgeSec).toBeGreaterThanOrEqual(0);
     expect(semangatLand!.splashAgeSec).toBeLessThan(0.3);
+
+    // Expressive mood motions fire once every ~5.6s with calm breathing rest in between
+    const fokusShiver = sampleMoodMotion('fokus', 0.68);
+    const fokusStompHop = sampleMoodMotion('fokus', 1.18);
+    const fokusLanding = sampleMoodMotion('fokus', 1.45);
+    const fokusRest = sampleMoodMotion('fokus', 3.5);
+    expect(fokusShiver).not.toBeNull();
+    expect(Math.abs(fokusShiver!.x) + Math.abs(fokusShiver!.tiltDeg)).toBeGreaterThan(1);
+    expect(fokusStompHop!.y).toBeLessThan(-5);
+    expect(fokusLanding!.splashAgeSec).toBeGreaterThanOrEqual(0);
+    expect(fokusRest).toBeNull();
+
+    for (const moodId of ['sedih', 'tidur', 'surprised', 'catatan', 'dizzy', 'senang'] as const) {
+      const m = sampleMoodMotion(moodId, 0.55);
+      expect(m).not.toBeNull();
+      expect(
+        Math.abs(m!.x) + Math.abs(m!.y) + Math.abs(m!.tiltDeg) + Math.abs(m!.squish)
+      ).toBeGreaterThan(0.5);
+      expect(sampleMoodMotion(moodId, 3.8)).toBeNull();
+    }
+
+    // Progressive deadline annoyance escalates brow furrow, squint, frown, and heated blush without elongating body
+    const mild = applyDeadlineAnnoyance(PARAMETRIC_POSES.fokus, 0.2);
+    const furious = applyDeadlineAnnoyance(PARAMETRIC_POSES.fokus, 1.0);
+    expect(furious.browTiltL).toBeLessThan(mild.browTiltL);
+    expect(furious.upperLid).toBeGreaterThan(mild.upperLid);
+    expect(furious.mouthSmile).toBeLessThan(mild.mouthSmile);
+    expect(furious.roseBlushOp).toBeGreaterThan(mild.roseBlushOp);
+    expect(furious.bodyScaleY).toBeLessThanOrEqual(1.0);
+    expect(semangatJump!.squish).toBeGreaterThanOrEqual(0);
   });
 
   it('unwraps react-native-svg WebShape elementRef.current on Web and passes numeric props on Native', () => {
@@ -276,5 +314,19 @@ describe('Water-Droplet Aiko Modular Animation Assets', () => {
     expect(nativeReceived.matrix.length).toBe(6);
     expect(typeof nativeReceived.opacity).toBe('number');
     expect(nativeReceived.opacity).toBe(0.75);
+  });
+
+  it('generates continuously animated multi-layer living streak flame contours', () => {
+    const outer0 = buildOuterFlamePath(0);
+    const outer1 = buildOuterFlamePath(0.35);
+    const mid0 = buildMidFlamePath(0.2);
+    const core0 = buildCoreFlamePath(0.2);
+
+    expect(outer0.startsWith('M')).toBe(true);
+    expect(outer0.endsWith('Z')).toBe(true);
+    expect(outer0.includes('NaN')).toBe(false);
+    expect(outer1).not.toBe(outer0);
+    expect(mid0.startsWith('M') && mid0.endsWith('Z') && !mid0.includes('NaN')).toBe(true);
+    expect(core0.startsWith('M') && core0.endsWith('Z') && !core0.includes('NaN')).toBe(true);
   });
 });

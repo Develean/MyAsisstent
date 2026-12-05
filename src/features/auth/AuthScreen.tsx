@@ -1,5 +1,7 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
+  Animated,
+  Easing,
   View,
   Text,
   TouchableOpacity,
@@ -10,13 +12,20 @@ import {
   Alert,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ShieldCheck, Info } from 'lucide-react-native';
+import { ShieldCheck, Info, ArrowLeft } from 'lucide-react-native';
 import { AikoLiveAvatar } from '../mascot/components/AikoLiveAvatar';
-import { useAppDispatch, useAppSelector } from '../../store/store';
+import { AIKO_MOMENT_TEXTS } from '../mascot/services/aikoRiveMapper';
+import { AikoSpeechBubble } from '../mascot/moments/AikoSpeechBubble';
+import {
+  AikoMomentPrimaryButton,
+  AikoMomentSecondaryTextButton,
+} from '../mascot/moments/AikoMomentButton';
+import { useReducedMotion } from '../mascot/moments/useReducedMotion';
+import { store, useAppDispatch, useAppSelector } from '../../store/store';
 import { selectIsEffectiveOffline } from '../network/networkSlice';
 import { useAppTheme } from '../../shared/theme/appTheme';
 import { setAuthenticatedUser } from './authSlice';
-import { setUserProfile, updateProfile } from '../user/userSlice';
+import { recordDailyActivity, setUserProfile, updateProfile } from '../user/userSlice';
 import { setSubjects, setSchedules, setExams } from '../schedule/scheduleSlice';
 import { setTasks } from '../tasks/taskSlice';
 import { setNotes } from '../notes/noteSlice';
@@ -34,9 +43,31 @@ export const AuthScreen: React.FC = () => {
   const insets = useSafeAreaInsets();
   const dispatch = useAppDispatch();
   const theme = useAppTheme();
+  const reducedMotion = useReducedMotion();
   const isOffline = useAppSelector(selectIsEffectiveOffline);
 
+  // M1 Welcome Gate (Bab 5): shown first before entering login/register form,
+  // unless returning from a Web Google OAuth redirect (never replay Sambutan during callback!)
+  const hasInitialWebOAuthCallback = GoogleOAuthFlow.hasPendingWebRedirect();
+  const [authViewMode, setAuthViewMode] = useState<'welcome' | 'form'>(
+    hasInitialWebOAuthCallback ? 'form' : 'welcome'
+  );
+  const [welcomePokeNonce, setWelcomePokeNonce] = useState(0);
+  const welcomeEntrancePlayedRef = useRef(false);
+  const isViewTransitioningRef = useRef(false);
+  const viewOpacity = useRef(new Animated.Value(1)).current;
+  const viewY = useRef(new Animated.Value(0)).current;
+  const viewScale = useRef(new Animated.Value(1)).current;
+  const tabOpacity = useRef(new Animated.Value(1)).current;
+  const tabSlideX = useRef(new Animated.Value(0)).current;
+  const titleOpacity = useRef(new Animated.Value(reducedMotion ? 1 : 0)).current;
+  const titleY = useRef(new Animated.Value(reducedMotion ? 0 : 12)).current;
+  const taglineOpacity = useRef(new Animated.Value(reducedMotion ? 1 : 0)).current;
+  const taglineY = useRef(new Animated.Value(reducedMotion ? 0 : 10)).current;
+
   const [activeTab, setActiveTab] = useState<'login' | 'register'>('login');
+  const activeTabRef = useRef<'login' | 'register'>('login');
+  activeTabRef.current = activeTab;
   const [hasExistingAccount, setHasExistingAccount] = useState<boolean>(false);
   const [existingAccountEmail, setExistingAccountEmail] = useState<string>('');
   const [authNotice, setAuthNotice] = useState<string | null>(null);
@@ -44,7 +75,7 @@ export const AuthScreen: React.FC = () => {
   const [needsCredentialsUserId, setNeedsCredentialsUserId] = useState<number | null>(null);
   const [lockoutSecondsLeft, setLockoutSecondsLeft] = useState<number>(0);
   const [showOtpModal, setShowOtpModal] = useState<boolean>(false);
-  const [googleLoading, setGoogleLoading] = useState<boolean>(false);
+  const [googleLoading, setGoogleLoading] = useState<boolean>(hasInitialWebOAuthCallback);
   const [googleError, setGoogleError] = useState<string | null>(null);
   const [pendingRegistration, setPendingRegistration] = useState<{
     name: string;
@@ -61,6 +92,58 @@ export const AuthScreen: React.FC = () => {
     // Default to login if account exists, otherwise to register
     setActiveTab(exists ? 'login' : 'register');
   }, []);
+
+  // M1 Beat 4 (0.70-1.05s): wordmark + tagline entrance played ONCE per mount (Bab 5.1 & 5.3)
+  useEffect(() => {
+    if (welcomeEntrancePlayedRef.current) return;
+    welcomeEntrancePlayedRef.current = true;
+    if (reducedMotion) {
+      titleOpacity.setValue(1);
+      titleY.setValue(0);
+      taglineOpacity.setValue(1);
+      taglineY.setValue(0);
+      return;
+    }
+
+    const anim = Animated.parallel([
+      Animated.sequence([
+        Animated.delay(2080),
+        Animated.parallel([
+          Animated.timing(titleOpacity, {
+            toValue: 1,
+            duration: 320,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true,
+          }),
+          Animated.timing(titleY, {
+            toValue: 0,
+            duration: 320,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true,
+          }),
+        ]),
+      ]),
+      Animated.sequence([
+        Animated.delay(2180),
+        Animated.parallel([
+          Animated.timing(taglineOpacity, {
+            toValue: 1,
+            duration: 280,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true,
+          }),
+          Animated.timing(taglineY, {
+            toValue: 0,
+            duration: 280,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true,
+          }),
+        ]),
+      ]),
+    ]);
+    anim.start();
+    return () => anim.stop();
+  }, [reducedMotion, titleOpacity, titleY, taglineOpacity, taglineY]);
 
   // Timer countdown for lockout
   useEffect(() => {
@@ -83,7 +166,26 @@ export const AuthScreen: React.FC = () => {
       // Always allow switching to the Register tab so Web/Mobile users can see the existing-account banner
       // and explicitly choose to register a new account on this device (Alert.alert is a no-op on Web).
     }
+    if (tab === activeTab) return;
     setActiveTab(tab);
+    if (reducedMotion) return;
+    const fromX = tab === 'register' ? 18 : -18;
+    tabOpacity.setValue(0.25);
+    tabSlideX.setValue(fromX);
+    Animated.parallel([
+      Animated.timing(tabOpacity, {
+        toValue: 1,
+        duration: 210,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+      Animated.timing(tabSlideX, {
+        toValue: 0,
+        duration: 220,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+    ]).start();
   };
 
   const handleResetExistingAccountForNewSignup = useCallback(async () => {
@@ -94,30 +196,69 @@ export const AuthScreen: React.FC = () => {
     setActiveTab('register');
   }, []);
 
-  const hydrateLocalDomainToStore = useCallback(() => {
-    const loadedSchedules = LocalDataRepository.loadSchedules();
-    const loadedTasks = LocalDataRepository.loadTasks();
-    const loadedExams = LocalDataRepository.loadExams();
-    const savedProfile = LocalDataRepository.loadUserProfile();
-    if (savedProfile) {
-      const inferredCompleted =
-        savedProfile.hasCompletedOnboarding ||
-        loadedSchedules.length > 0 ||
-        loadedTasks.length > 0 ||
-        loadedExams.length > 0;
-      dispatch(
-        setUserProfile({
-          ...savedProfile,
-          hasCompletedOnboarding: inferredCompleted,
-        })
+  const hydrateLocalDomainToStore = useCallback(
+    (opts?: { forceOnboardingComplete?: boolean; fallbackName?: string }) => {
+      const loadedSchedules = LocalDataRepository.loadSchedules();
+      const loadedTasks = LocalDataRepository.loadTasks();
+      const loadedExams = LocalDataRepository.loadExams();
+      const loadedNotes = LocalDataRepository.loadNotes();
+      const savedProfile = LocalDataRepository.loadUserProfile();
+
+      const inferredCompleted = Boolean(
+        opts?.forceOnboardingComplete ||
+          savedProfile?.hasCompletedOnboarding ||
+          loadedSchedules.length > 0 ||
+          loadedTasks.length > 0 ||
+          loadedExams.length > 0
       );
-    }
-    dispatch(setSubjects(LocalDataRepository.loadSubjects()));
-    dispatch(setSchedules(loadedSchedules));
-    dispatch(setTasks(loadedTasks));
-    dispatch(setExams(loadedExams));
-    dispatch(setNotes(LocalDataRepository.loadNotes()));
-  }, [dispatch]);
+
+      if (savedProfile) {
+        const normalizedProfile = {
+          ...savedProfile,
+          name: savedProfile.name || opts?.fallbackName || 'Siswa',
+          hasCompletedOnboarding: inferredCompleted,
+        };
+        if (inferredCompleted && !savedProfile.hasCompletedOnboarding) {
+          LocalDataRepository.saveUserProfile(normalizedProfile, 'user');
+        }
+        dispatch(setUserProfile(normalizedProfile));
+      } else if (opts?.forceOnboardingComplete) {
+        const fallbackProfile = {
+          name: opts.fallbackName || 'Siswa',
+          username: '',
+          school: '',
+          grade: '',
+          currentLevel: 1,
+          levelTitle: 'Pelajar Baru',
+          currentExp: 0,
+          maxExp: 100,
+          streakDays: 0,
+          lastActiveDate: '',
+          hasCompletedOnboarding: true,
+        };
+        LocalDataRepository.saveUserProfile(fallbackProfile, 'user');
+        dispatch(setUserProfile(fallbackProfile));
+      }
+
+      // Start/continue today's daily login streak immediately on entering Beranda
+      if (inferredCompleted) {
+        const prevStreak = store.getState().user.streakDays;
+        const prevDate = store.getState().user.lastActiveDate;
+        dispatch(recordDailyActivity());
+        const updatedUser = store.getState().user;
+        if (updatedUser.streakDays !== prevStreak || updatedUser.lastActiveDate !== prevDate) {
+          LocalDataRepository.saveUserProfile(updatedUser, 'user');
+        }
+      }
+
+      dispatch(setSubjects(LocalDataRepository.loadSubjects()));
+      dispatch(setSchedules(loadedSchedules));
+      dispatch(setTasks(loadedTasks));
+      dispatch(setExams(loadedExams));
+      dispatch(setNotes(loadedNotes));
+    },
+    [dispatch]
+  );
 
   const handleLogin = useCallback(
     async (email: string, pass: string): Promise<{ ok: boolean; error?: string }> => {
@@ -140,7 +281,11 @@ export const AuthScreen: React.FC = () => {
         // Local SQLite authentication with rate limiting & timing-safe compare
         const res = await LocalDataRepository.authenticateUser(email, pass);
         if (res.ok && res.user) {
-          hydrateLocalDomainToStore();
+          // Existing user logging in goes straight to Beranda (never loops back to Sambutan/Onboarding)
+          hydrateLocalDomainToStore({
+            forceOnboardingComplete: true,
+            fallbackName: res.user.name,
+          });
           dispatch(
             setAuthenticatedUser({
               id: res.user.id,
@@ -240,11 +385,23 @@ export const AuthScreen: React.FC = () => {
 
   const finalizeGoogleAuthResult = useCallback(
     async (oauthRes: GoogleOAuthResult) => {
+      let savedWebIntent: 'login' | 'register' | null = null;
+      try {
+        if (typeof window !== 'undefined' && window.sessionStorage) {
+          const raw = window.sessionStorage.getItem('myasisten_google_auth_intent');
+          if (raw === 'login' || raw === 'register') {
+            savedWebIntent = raw;
+          }
+          window.sessionStorage.removeItem('myasisten_google_auth_intent');
+        }
+      } catch {}
+
       if (oauthRes.cancelled || oauthRes.redirecting) {
         return;
       }
 
       if (!oauthRes.ok || !oauthRes.user) {
+        setAuthViewMode('form');
         setGoogleError(oauthRes.error || 'Gagal masuk menggunakan akun Google.');
         return;
       }
@@ -258,6 +415,7 @@ export const AuthScreen: React.FC = () => {
       if (!localRes.ok || !localRes.user) {
         // Prevent storing mismatched Google Drive tokens if local account check failed
         await GoogleIntegrationService.disconnect();
+        setAuthViewMode('form');
         setGoogleError(localRes.error || 'Gagal menghubungkan akun Google di perangkat ini.');
         return;
       }
@@ -271,8 +429,15 @@ export const AuthScreen: React.FC = () => {
         }
       }
 
+      const effectiveIntent = savedWebIntent ?? activeTabRef.current;
+      const shouldGoStraightToHome =
+        effectiveIntent === 'login' || !localRes.isNewAccount || restoredFromDrive;
+
       setHasExistingAccount(true);
-      hydrateLocalDomainToStore();
+      hydrateLocalDomainToStore({
+        forceOnboardingComplete: shouldGoStraightToHome,
+        fallbackName: localRes.user.name,
+      });
 
       dispatch(
         setAuthenticatedUser({
@@ -292,7 +457,7 @@ export const AuthScreen: React.FC = () => {
           `Selamat datang kembali, ${localRes.user.name}! Jadwal dan tugas dari Google Drive akunmu berhasil disinkronkan.`,
           [{ text: 'Lanjut Belajar', style: 'default' }]
         );
-      } else if (localRes.isNewAccount) {
+      } else if (localRes.isNewAccount && !shouldGoStraightToHome) {
         Alert.alert(
           'Akun Google Terhubung',
           oauthRes.hasDriveAccess
@@ -312,10 +477,12 @@ export const AuthScreen: React.FC = () => {
       try {
         const webRes = await GoogleOAuthFlow.completeWebRedirectIfPresent();
         if (!active || !webRes) return;
+        setAuthViewMode('form');
         setGoogleLoading(true);
         await finalizeGoogleAuthResult(webRes);
       } catch {
         if (active) {
+          setAuthViewMode('form');
           setGoogleError('Gagal menyelesaikan sesi redirect Google.');
         }
       } finally {
@@ -331,6 +498,13 @@ export const AuthScreen: React.FC = () => {
     if (googleLoading) return;
     setGoogleError(null);
     setGoogleLoading(true);
+
+    // Remember whether user initiated Google OAuth from Login vs Register across Web redirects
+    try {
+      if (typeof window !== 'undefined' && window.sessionStorage) {
+        window.sessionStorage.setItem('myasisten_google_auth_intent', activeTabRef.current);
+      }
+    } catch {}
 
     try {
       const oauthRes = await GoogleOAuthFlow.signInWithGoogle();
@@ -381,8 +555,199 @@ export const AuthScreen: React.FC = () => {
     }
   }, [pendingRegistration, completeLocalRegistration]);
 
+  const transitionAuthView = useCallback(
+    (nextMode: 'welcome' | 'form', nextTab?: 'login' | 'register') => {
+      if (isViewTransitioningRef.current) return;
+      setAuthNotice(null);
+      if (reducedMotion) {
+        if (nextTab) setActiveTab(nextTab);
+        setAuthViewMode(nextMode);
+        return;
+      }
+
+      isViewTransitioningRef.current = true;
+      const goingToForm = nextMode === 'form';
+      const exitY = goingToForm ? -22 : 18;
+      const enterStartY = goingToForm ? 26 : -18;
+
+      Animated.parallel([
+        Animated.timing(viewOpacity, {
+          toValue: 0,
+          duration: 180,
+          easing: Easing.inOut(Easing.cubic),
+          useNativeDriver: true,
+        }),
+        Animated.timing(viewY, {
+          toValue: exitY,
+          duration: 180,
+          easing: Easing.inOut(Easing.cubic),
+          useNativeDriver: true,
+        }),
+        Animated.timing(viewScale, {
+          toValue: 0.97,
+          duration: 180,
+          easing: Easing.inOut(Easing.cubic),
+          useNativeDriver: true,
+        }),
+      ]).start(() => {
+        if (nextTab) setActiveTab(nextTab);
+        setAuthViewMode(nextMode);
+        viewOpacity.setValue(0);
+        viewY.setValue(enterStartY);
+        viewScale.setValue(0.97);
+
+        Animated.parallel([
+          Animated.timing(viewOpacity, {
+            toValue: 1,
+            duration: 280,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true,
+          }),
+          Animated.timing(viewY, {
+            toValue: 0,
+            duration: 290,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true,
+          }),
+          Animated.timing(viewScale, {
+            toValue: 1,
+            duration: 290,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true,
+          }),
+        ]).start(() => {
+          isViewTransitioningRef.current = false;
+        });
+      });
+    },
+    [reducedMotion, viewOpacity, viewY, viewScale]
+  );
+
+  const handleWelcomeStart = useCallback(() => {
+    transitionAuthView('form', 'register');
+  }, [transitionAuthView]);
+
+  const handleWelcomeHaveAccount = useCallback(() => {
+    transitionAuthView('form', 'login');
+  }, [transitionAuthView]);
+
+  const handleBackToWelcome = useCallback(() => {
+    transitionAuthView('welcome');
+  }, [transitionAuthView]);
+
+  if (authViewMode === 'welcome') {
+    return (
+      <View
+        style={[
+          styles.welcomeRoot,
+          {
+            backgroundColor: theme.canvas,
+            paddingTop: Math.max(insets.top, 20),
+            paddingBottom: Math.max(insets.bottom + 20, 32),
+          },
+        ]}
+      >
+        <Animated.View
+          style={{
+            flex: 1,
+            width: '100%',
+            overflow: 'visible',
+            opacity: viewOpacity,
+            transform: [{ translateY: viewY }, { scale: viewScale }],
+          }}
+        >
+        {/* Top ~1/3 breathing space (Bab 5.2 #4 — keep clean & empty) */}
+        <View style={styles.welcomeTopSpacer} />
+
+        {/* Center: Bubble held until lush 1.90s transform finishes (1.95s) + sky-high raindrop -> splash -> morph -> wave */}
+        <View style={styles.welcomeCenter}>
+          <AikoSpeechBubble
+            text="Hai, aku Aiko!"
+            delayMs={1950}
+            popDurationMs={250}
+            initialScale={0}
+            tailPosition="bottom"
+            onDark={theme.dark}
+            backgroundColor={theme.surface}
+            borderColor={theme.borderStrong}
+            textColor={theme.text}
+            reducedMotion={reducedMotion}
+            style={{ marginBottom: 8 }}
+          />
+
+          <AikoLiveAvatar
+            size={156}
+            onDark={theme.dark}
+            pose="senang"
+            mood="normal"
+            stateId="senang"
+            momentTrigger="greet"
+            actionClip="pokeJelly"
+            impulseNonce={welcomePokeNonce}
+            staticFallback={true}
+            onPress={() => setWelcomePokeNonce((n) => n + 1)}
+            accessibilityLabel="Aiko, Maskot MyAsisten"
+          />
+
+          <Animated.Text
+            style={[
+              styles.welcomeWordmark,
+              {
+                color: theme.text,
+                opacity: titleOpacity,
+                transform: [{ translateY: titleY }],
+              },
+            ]}
+          >
+            MyAsisten
+          </Animated.Text>
+
+          <Animated.Text
+            style={[
+              styles.welcomeTagline,
+              {
+                color: theme.textSub,
+                opacity: taglineOpacity,
+                transform: [{ translateY: taglineY }],
+              },
+            ]}
+          >
+            {AIKO_MOMENT_TEXTS.m1Tagline}
+          </Animated.Text>
+        </View>
+
+        {/* Bottom: Primary MULAI + Secondary text-only SAYA SUDAH PUNYA AKUN */}
+        <View style={styles.welcomeBottomActions}>
+          <AikoMomentPrimaryButton
+            label={AIKO_MOMENT_TEXTS.m1PrimaryCta}
+            onPress={handleWelcomeStart}
+            delayMs={2320}
+            backgroundColor={theme.ctaBg}
+            textColor={theme.ctaText}
+            reducedMotion={reducedMotion}
+          />
+          <AikoMomentSecondaryTextButton
+            label={AIKO_MOMENT_TEXTS.m1SecondaryCta}
+            onPress={handleWelcomeHaveAccount}
+            delayMs={2400}
+            textColor={theme.accent}
+            reducedMotion={reducedMotion}
+          />
+        </View>
+        </Animated.View>
+      </View>
+    );
+  }
+
   return (
     <View style={[styles.root, { backgroundColor: theme.canvas, paddingTop: Math.max(insets.top, 16) }]}>
+      <Animated.View
+        style={{
+          flex: 1,
+          opacity: viewOpacity,
+          transform: [{ translateY: viewY }, { scale: viewScale }],
+        }}
+      >
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={styles.keyboardView}
@@ -395,25 +760,33 @@ export const AuthScreen: React.FC = () => {
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >
+          {/* Quiet back button to M1 welcome gate */}
+          <TouchableOpacity
+            onPress={handleBackToWelcome}
+            style={styles.backToWelcomeBtn}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            accessibilityRole="button"
+            accessibilityLabel="Kembali ke sambutan"
+          >
+            <ArrowLeft size={18} color={theme.textSub} />
+            <Text style={[styles.backToWelcomeText, { color: theme.textSub }]}>Sambutan</Text>
+          </TouchableOpacity>
+
           {/* Hero Header */}
           <View style={styles.heroSection}>
-            <View
-              style={[
-                styles.mascotHalo,
-                { backgroundColor: theme.accentSoft, borderColor: theme.borderActive },
-              ]}
-            >
+            <View style={styles.mascotHalo}>
               <AikoLiveAvatar
-                size={96}
+                size={92}
                 onDark={theme.dark}
-                pose="semangat"
-                mood="sparkle"
+                pose="senang"
+                mood="normal"
+                staticFallback={true}
                 accessibilityLabel="Aiko, Maskot MyAsisten"
               />
             </View>
             <Text style={[styles.brandTitle, { color: theme.text }]}>MyAsisten</Text>
             <Text style={[styles.brandSubtitle, { color: theme.textSub }]}>
-              Asisten Belajar &amp; Jadwal Pintar bersama Aiko
+              {AIKO_MOMENT_TEXTS.m1Tagline}
             </Text>
           </View>
 
@@ -506,24 +879,31 @@ export const AuthScreen: React.FC = () => {
           ) : null}
 
           {/* Active Form (Buat Akun / Masuk di atas, tombol Google di bawah form) */}
-          {activeTab === 'login' ? (
-            <LoginForm
-              onSubmit={handleLogin}
-              onSwitchToRegister={() => handleTabPress('register')}
-              lockoutSecondsLeft={lockoutSecondsLeft}
-              onGooglePress={handleGoogleAuth}
-              googleLoading={googleLoading}
-              googleError={googleError}
-            />
-          ) : (
-            <RegisterForm
-              onSubmit={handleRegister}
-              onSwitchToLogin={() => handleTabPress('login')}
-              onGooglePress={handleGoogleAuth}
-              googleLoading={googleLoading}
-              googleError={googleError}
-            />
-          )}
+          <Animated.View
+            style={{
+              opacity: tabOpacity,
+              transform: [{ translateX: tabSlideX }],
+            }}
+          >
+            {activeTab === 'login' ? (
+              <LoginForm
+                onSubmit={handleLogin}
+                onSwitchToRegister={() => handleTabPress('register')}
+                lockoutSecondsLeft={lockoutSecondsLeft}
+                onGooglePress={handleGoogleAuth}
+                googleLoading={googleLoading}
+                googleError={googleError}
+              />
+            ) : (
+              <RegisterForm
+                onSubmit={handleRegister}
+                onSwitchToLogin={() => handleTabPress('login')}
+                onGooglePress={handleGoogleAuth}
+                googleLoading={googleLoading}
+                googleError={googleError}
+              />
+            )}
+          </Animated.View>
 
           {/* Security Footer Badge */}
           <View style={styles.footerSecurityBadge}>
@@ -534,6 +914,7 @@ export const AuthScreen: React.FC = () => {
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
+      </Animated.View>
 
       {/* Migration / Needs Credentials Modal */}
       {needsCredentialsUserId !== null && (
@@ -579,6 +960,50 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#F3F6FA',
   },
+  welcomeRoot: {
+    flex: 1,
+    paddingHorizontal: 26,
+    justifyContent: 'space-between',
+  },
+  welcomeTopSpacer: {
+    flex: 0.9,
+  },
+  welcomeCenter: {
+    alignItems: 'center',
+    flex: 1.4,
+    justifyContent: 'center',
+    overflow: 'visible',
+    zIndex: 2,
+  },
+  welcomeWordmark: {
+    fontSize: 30,
+    fontWeight: '800',
+    letterSpacing: -0.6,
+    marginTop: 14,
+  },
+  welcomeTagline: {
+    fontSize: 14.5,
+    fontWeight: '500',
+    textAlign: 'center',
+    lineHeight: 21,
+    marginTop: 6,
+    paddingHorizontal: 14,
+  },
+  welcomeBottomActions: {
+    gap: 6,
+    paddingTop: 12,
+  },
+  backToWelcomeBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    alignSelf: 'flex-start',
+    marginBottom: 8,
+  },
+  backToWelcomeText: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
   keyboardView: {
     flex: 1,
   },
@@ -592,20 +1017,11 @@ const styles = StyleSheet.create({
     marginBottom: 20,
   },
   mascotHalo: {
-    width: 78,
-    height: 78,
-    borderRadius: 39,
-    backgroundColor: '#EFF6FF',
-    borderWidth: 1.5,
-    borderColor: '#DBEAFE',
+    width: 100,
+    height: 104,
     justifyContent: 'center',
     alignItems: 'center',
-    marginBottom: 10,
-    shadowColor: '#2563EB',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.1,
-    shadowRadius: 8,
-    elevation: 2,
+    marginBottom: 8,
   },
   mascotImage: {
     width: 58,

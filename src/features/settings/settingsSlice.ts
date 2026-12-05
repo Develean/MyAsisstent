@@ -23,15 +23,21 @@ export interface NotificationPrefs {
 
 export interface SettingsState {
   darkMode: boolean;
+  voiceEnabled: boolean;
   voicePreset: AikoVoicePresetId;
   username: string;
   notifications: NotificationPrefs;
   /** Focus minutes recorded per ISO date string (YYYY-MM-DD) for weekly bar chart */
   dailyFocusMinutes: Record<string, number>;
+  /** Last celebrated streak key ("YYYY-MM-DD:N") to ensure M7 never fires twice for the same streak (Bab 11.1) */
+  lastCelebratedStreakKey: string;
+  /** Version tag of dismissed M5 Home widget invite card (Bab 9.1 & 9.3) */
+  widgetInviteDismissedVersion: string | null;
 }
 
 export const initialSettingsState: SettingsState = {
   darkMode: false,
+  voiceEnabled: true,
   voicePreset: 'Leda',
   username: '',
   notifications: {
@@ -41,6 +47,8 @@ export const initialSettingsState: SettingsState = {
     aiko: false,
   },
   dailyFocusMinutes: {},
+  lastCelebratedStreakKey: '',
+  widgetInviteDismissedVersion: null,
 };
 
 export const settingsSlice = createSlice({
@@ -50,6 +58,7 @@ export const settingsSlice = createSlice({
     hydrateSettings: (state, action: PayloadAction<Partial<SettingsState>>) => {
       const p = action.payload;
       if (typeof p.darkMode === 'boolean') state.darkMode = p.darkMode;
+      if (typeof p.voiceEnabled === 'boolean') state.voiceEnabled = p.voiceEnabled;
       if (p.voicePreset && ['Leda', 'Aoede', 'Puck'].includes(p.voicePreset)) {
         state.voicePreset = p.voicePreset;
       }
@@ -63,12 +72,27 @@ export const settingsSlice = createSlice({
       if (p.dailyFocusMinutes && typeof p.dailyFocusMinutes === 'object') {
         state.dailyFocusMinutes = { ...p.dailyFocusMinutes };
       }
+      if (typeof p.lastCelebratedStreakKey === 'string') {
+        state.lastCelebratedStreakKey = p.lastCelebratedStreakKey;
+      }
+      if (
+        typeof p.widgetInviteDismissedVersion === 'string' ||
+        p.widgetInviteDismissedVersion === null
+      ) {
+        state.widgetInviteDismissedVersion = p.widgetInviteDismissedVersion;
+      }
     },
     setDarkMode: (state, action: PayloadAction<boolean>) => {
       state.darkMode = action.payload;
     },
     toggleDarkMode: (state) => {
       state.darkMode = !state.darkMode;
+    },
+    setVoiceEnabled: (state, action: PayloadAction<boolean>) => {
+      state.voiceEnabled = action.payload;
+    },
+    toggleVoiceEnabled: (state) => {
+      state.voiceEnabled = !state.voiceEnabled;
     },
     setVoicePreset: (state, action: PayloadAction<AikoVoicePresetId>) => {
       state.voicePreset = action.payload;
@@ -97,6 +121,12 @@ export const settingsSlice = createSlice({
       const safeMins = Math.max(1, Math.round(minutes));
       state.dailyFocusMinutes[dateISO] = (state.dailyFocusMinutes[dateISO] || 0) + safeMins;
     },
+    markStreakCelebrated: (state, action: PayloadAction<string>) => {
+      state.lastCelebratedStreakKey = action.payload;
+    },
+    dismissWidgetInvite: (state, action: PayloadAction<string>) => {
+      state.widgetInviteDismissedVersion = action.payload;
+    },
   },
 });
 
@@ -104,11 +134,15 @@ export const {
   hydrateSettings,
   setDarkMode,
   toggleDarkMode,
+  setVoiceEnabled,
+  toggleVoiceEnabled,
   setVoicePreset,
   cycleVoicePreset,
   setUsername,
   toggleNotificationPref,
   recordFocusMinutesForDate,
+  markStreakCelebrated,
+  dismissWidgetInvite,
 } = settingsSlice.actions;
 
 export function deriveFallbackUsername(name?: string, email?: string): string {

@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'bun:test';
 import {
   buildAikoProactiveBriefs,
+  computeDeadlineAnnoyance,
+  computeTaskDeadlineAnnoyance,
   doesScheduleMatchDate,
   getAikoFocusBrief,
 } from '../services/aikoBrain';
@@ -144,6 +146,17 @@ describe('aikoBrain - Proactive Mascot AI Engine', () => {
     });
     expect(focusDone.mood).toBe('sparkle');
     expect(focusDone.message).toContain('+10 EXP');
+  });
+
+  it('escalates warning card annoyance progressively as exam or task deadline gets closer', () => {
+    expect(computeDeadlineAnnoyance(10)).toBe(0);
+    expect(computeDeadlineAnnoyance(7)).toBeLessThan(computeDeadlineAnnoyance(3));
+    expect(computeDeadlineAnnoyance(3)).toBeLessThan(computeDeadlineAnnoyance(1));
+    expect(computeDeadlineAnnoyance(1)).toBeLessThan(computeDeadlineAnnoyance(0));
+    expect(computeDeadlineAnnoyance(0)).toBe(1);
+
+    expect(computeTaskDeadlineAnnoyance(96)).toBeLessThan(computeTaskDeadlineAnnoyance(24));
+    expect(computeTaskDeadlineAnnoyance(24)).toBeLessThan(computeTaskDeadlineAnnoyance(-2));
   });
 });
 

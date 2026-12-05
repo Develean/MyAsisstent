@@ -392,13 +392,8 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
                 </View>
               ) : (
                 <>
-                  {/* Task Title & Animated Status Toggle */}
+                  {/* Task Title */}
                   <View style={styles.titleRow}>
-                    <AnimatedCheckbox
-                      checked={task.isCompleted}
-                      onPress={handleToggleMainTask}
-                      size={24}
-                    />
                     <Text
                       style={[
                         styles.taskTitle,
@@ -571,15 +566,30 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
                 </TouchableOpacity>
               </View>
 
-              {/* Action Buttons: Focus Timer & Delete */}
+              {/* Action Buttons: Complete (+20 EXP) & Delete */}
               <View style={styles.footerRow}>
                 <TouchableOpacity
-                  style={[styles.focusActionBtn, { backgroundColor: theme.ctaBg }]}
-                  onPress={handleStartFocus}
+                  style={[
+                    styles.focusActionBtn,
+                    {
+                      backgroundColor: task.isCompleted ? theme.doneBg : theme.ctaBg,
+                    },
+                  ]}
+                  onPress={handleToggleMainTask}
+                  activeOpacity={0.85}
                 >
-                  <Play size={15} color={theme.ctaText} fill={theme.ctaText} />
-                  <Text style={[styles.focusActionText, { color: theme.ctaText }]}>
-                    Mulai Sesi Fokus
+                  <Check
+                    size={16}
+                    color={task.isCompleted ? theme.doneText : theme.ctaText}
+                    strokeWidth={2.5}
+                  />
+                  <Text
+                    style={[
+                      styles.focusActionText,
+                      { color: task.isCompleted ? theme.doneText : theme.ctaText },
+                    ]}
+                  >
+                    {task.isCompleted ? 'Selesai · +20 EXP' : 'Selesai (+20 EXP)'}
                   </Text>
                 </TouchableOpacity>
 
