@@ -208,7 +208,13 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
         if (outcome.hasConflict) hadConflict = true;
       }
 
-      const finalReply = summaries.length > 0 ? summaries.join('\n\n') : intent.replyText;
+      const hasDataQuery = safeCalls.some((c) => c.tool === 'query_summary');
+      const finalReply =
+        intent.usedCloudAi && intent.replyText && !hasDataQuery && !hadConflict
+          ? intent.replyText
+          : summaries.length > 0
+            ? summaries.join('\n\n')
+            : intent.replyText;
 
       const assistantMsg: ChatItem = {
         id: `a_${Date.now()}`,

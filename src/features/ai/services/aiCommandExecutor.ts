@@ -372,7 +372,7 @@ export const executeAiToolCall = (
         ok: true,
         mutatedData: true,
         badge: 'Tugas Dibuat',
-        summary: `Tugas "${title}" ditambahkan (deadline ${formatDeadlineDisplay(deadlineISO)}) beserta ${subtasks.length} langkah belajar.`,
+        summary: `Sip! ${title} sudah aku catat (deadline ${formatDeadlineDisplay(deadlineISO)}) plus ${subtasks.length} langkah cicil biar gampang dikerjain.`,
       };
     }
 
@@ -748,8 +748,9 @@ export const synthesizeGeminiVoiceReply = async (
 };
 
 /**
- * Attempts Cloud Gemini AI interpretation via Supabase Edge Function (`voice-assistant`),
- * falling back seamlessly to the instant local Indonesian command parser when offline or un-deployed.
+ * Attempts fast local execution for unambiguous standalone app commands (<1ms latency),
+ * and calls Cloud Gemini AI (`voice-assistant`) for natural tutoring, conversation, and
+ * multi-turn follow-ups with a snappy 7-second timeout before falling back to local Aiko.
  */
 export const interpretVoiceCommand = async (
   transcript: string,
@@ -766,10 +767,21 @@ export const interpretVoiceCommand = async (
     return parseIndonesianVoiceCommand('');
   }
 
-  // Try Cloud AI Edge Function if authenticated session is available
+  const localParsed = parseIndonesianVoiceCommand(trimmed);
+  const lower = trimmed.toLowerCase();
+  const isContextualFollowUp = /\b(tadi|itu|barusan|eh\s+ganti|ganti\s+jadi|pindah\s+ke|ubah\s+jadi|sama\s+kayak)\b/i.test(
+    lower
+  );
+
+  // Instant zero-latency fast path for crisp standalone app commands (schedules, tasks, exams, focus, nav, queries)
+  if (localParsed.toolCalls.length > 0 && !isContextualFollowUp) {
+    return localParsed;
+  }
+
+  // Try Cloud AI Edge Function for natural tutoring, open Q&A, and multi-turn edits
   if (options?.supabaseUrl && options?.accessToken) {
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    const timer = controller ? setTimeout(() => controller.abort(), 20000) : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 7500) : null;
     try {
       const headers: Record<string, string> = {
         'Content-Type': 'application/json',
@@ -796,18 +808,18 @@ export const interpretVoiceCommand = async (
             replyText: data.replyText,
             toolCalls: data.toolCalls,
             usedCloudAi: true,
-            model: typeof data.model === 'string' ? data.model : 'gemini-3.8-flash',
+            model: typeof data.model === 'string' ? data.model : 'gemini-3.5-flash-lite',
           };
         }
       }
     } catch {
-      // Smoothly fall back to deterministic local Indonesian parser
+      // Smoothly fall back to warm local Aiko tutor & parser
     } finally {
       if (timer) clearTimeout(timer);
     }
   }
 
-  return parseIndonesianVoiceCommand(trimmed);
+  return localParsed;
 };
 
 /**
@@ -834,7 +846,7 @@ export const interpretVoiceAudio = async (
   }
 
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timer = controller ? setTimeout(() => controller.abort(), 45000) : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 18000) : null;
 
   try {
     const headers: Record<string, string> = {

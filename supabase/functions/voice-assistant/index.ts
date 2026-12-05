@@ -294,7 +294,7 @@ ${contextSummary}
 Balas HANYA dalam format JSON valid dengan struktur:
 {
   "transcript": "transkrip persis ucapan suara pengguna dalam bahasa Indonesia (jika audio tidak jelas/hening, isi string kosong \"\")",
-  "replyText": "balasan singkat bergaya Aiko yang ceria, santai, dan natural dalam bahasa Indonesia (maksimal 2 kalimat, tanpa emoji, tanpa markdown)",
+  "replyText": "balasan luwes, hangat, dan bersahabat bergaya Aiko dalam bahasa Indonesia (2-4 kalimat ringkas yang langsung membantu — kalau ditanya materi pelajaran seperti Fisika/Matematika/Kimia, jelaskan konsep atau langkah belajar konkret dengan jelas; tanpa emoji, tanpa markdown)",
   "toolCalls": [
     {
       "tool": "add_schedule | update_schedule | create_task | update_task | complete_task | create_exam | update_exam | add_note | start_focus | pause_focus | reset_focus | delete_task | delete_schedule | delete_exam | query_summary | navigate_to",
@@ -359,20 +359,22 @@ Panduan args:
     }
     contents.push({ role: 'user', parts: currentParts });
 
-    const candidateModels = Array.from(
-      new Set([geminiModel, 'gemini-3.6-flash', 'gemini-3.5-flash-lite'])
-    );
+    // For text chat, prefer fastest lite/flash tier first; for multimodal audio, prefer flagship flash
+    const candidateModels = audioBase64
+      ? Array.from(new Set([geminiModel, 'gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash-lite']))
+      : Array.from(new Set(['gemini-3.5-flash-lite', geminiModel, 'gemini-3.8-flash', 'gemini-3.6-flash']));
 
     let lastStatus = 502;
+    const perModelTimeoutMs = audioBase64 ? 11000 : 7000;
 
     for (const modelId of candidateModels) {
       const generationConfig: Record<string, unknown> = {
         responseMimeType: 'application/json',
-        temperature: 0.15,
+        temperature: 0.35,
         maxOutputTokens: 1024,
       };
       if (modelId.startsWith('gemini-3')) {
-        generationConfig.thinkingConfig = { thinkingLevel: 'low' };
+        generationConfig.thinkingConfig = { thinkingLevel: 'minimal' };
       }
 
       const geminiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent`;
@@ -389,7 +391,7 @@ Panduan args:
             contents,
             generationConfig,
           }),
-          signal: AbortSignal.timeout(14000),
+          signal: AbortSignal.timeout(perModelTimeoutMs),
         });
       } catch {
         lastStatus = 504;
