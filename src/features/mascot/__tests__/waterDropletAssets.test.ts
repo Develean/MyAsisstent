@@ -35,6 +35,7 @@ import {
   sampleRhythmicHopCycle,
   SPLASH_FLOOR_Y,
 } from '../assets/waterSplashAssets';
+import { patchSvgNode, patchSvgTransform } from '../assets/svgPatchUtils';
 
 describe('Water-Droplet Aiko Modular Animation Assets', () => {
   it('provides 8 watertight 6-segment liquid body morph silhouettes', () => {
@@ -238,5 +239,42 @@ describe('Water-Droplet Aiko Modular Animation Assets', () => {
     expect(semangatLand).not.toBeNull();
     expect(semangatLand!.splashAgeSec).toBeGreaterThanOrEqual(0);
     expect(semangatLand!.splashAgeSec).toBeLessThan(0.3);
+  });
+
+  it('unwraps react-native-svg WebShape elementRef.current on Web and passes numeric props on Native', () => {
+    const domAttrs: Record<string, string> = {};
+    const webShapeLikeNode = {
+      elementRef: {
+        current: {
+          setAttribute: (k: string, v: string) => {
+            domAttrs[k] = v;
+          },
+        },
+      },
+      // Simulate WebShape.setNativeProps ignoring top-level props
+      setNativeProps: () => {
+        throw new Error('Should unwrap elementRef.current instead of calling WebShape.setNativeProps');
+      },
+    };
+
+    patchSvgNode(webShapeLikeNode, { d: 'M0,0 L10,10 Z', opacity: 0.85 });
+    expect(domAttrs.d).toBe('M0,0 L10,10 Z');
+    expect(domAttrs.opacity).toBe('0.85');
+
+    patchSvgTransform(webShapeLikeNode, 5, -8, 10, 1, 1, 120, 126, { opacity: 0.9 });
+    expect(domAttrs.transform).toContain('matrix(');
+    expect(domAttrs.opacity).toBe('0.9');
+
+    let nativeReceived: any = null;
+    const nativeSvgNode = {
+      setNativeProps: (p: any) => {
+        nativeReceived = p;
+      },
+    };
+    patchSvgTransform(nativeSvgNode, 3, -6, 0, 1, 1, 0, 0, { opacity: 0.75 });
+    expect(Array.isArray(nativeReceived.matrix)).toBe(true);
+    expect(nativeReceived.matrix.length).toBe(6);
+    expect(typeof nativeReceived.opacity).toBe('number');
+    expect(nativeReceived.opacity).toBe(0.75);
   });
 });

@@ -36,6 +36,7 @@ import {
   SPLASH_FLOOR_Y,
   TEARDROP_SPLASH_PATH,
 } from '../assets/waterSplashAssets';
+import { patchSvgNode, patchSvgTransform } from '../assets/svgPatchUtils';
 
 const VB_W = 240;
 const VB_H = 256;
@@ -68,77 +69,6 @@ export interface AikoVectorRigProps {
 }
 
 const clamp = (v: number, min: number, max: number) => Math.min(max, Math.max(min, v));
-
-/**
- * Computes a 2D affine SVG matrix [a, b, c, d, e, f] for:
- * translate(tx, ty) -> translate(ox, oy) -> rotate(rotDeg) -> scale(sx, sy) -> translate(-ox, -oy)
- */
-function buildAffineMatrix(
-  tx: number,
-  ty: number,
-  rotDeg = 0,
-  sx = 1,
-  sy = 1,
-  ox = 0,
-  oy = 0
-): [number, number, number, number, number, number] {
-  const rad = (rotDeg * Math.PI) / 180;
-  const cos = Math.cos(rad);
-  const sin = Math.sin(rad);
-  const a = cos * sx;
-  const b = sin * sx;
-  const c = -sin * sy;
-  const d = cos * sy;
-  const e = tx + ox - (a * ox + c * oy);
-  const f = ty + oy - (b * ox + d * oy);
-  return [a, b, c, d, e, f];
-}
-
-/**
- * Cross-platform zero-rerender SVG mutation helper:
- * - On Web (react-native-web / SVGElement): mutates DOM attributes directly (locked 60-120fps).
- * - On Native (react-native-svg): calls `setNativeProps` directly on the shadow node (0 React VDOM diff).
- */
-function patchSvgNode(node: any, props: Record<string, string | number>): void {
-  if (!node) return;
-  if (typeof node.setAttribute === 'function') {
-    for (const key in props) {
-      node.setAttribute(key, String(props[key]));
-    }
-    return;
-  }
-  if (typeof node.setNativeProps === 'function') {
-    node.setNativeProps(props);
-  }
-}
-
-function patchSvgTransform(
-  node: any,
-  tx: number,
-  ty: number,
-  rotDeg = 0,
-  sx = 1,
-  sy = 1,
-  ox = 0,
-  oy = 0,
-  extra?: Record<string, string | number>
-): void {
-  if (!node) return;
-  const m = buildAffineMatrix(tx, ty, rotDeg, sx, sy, ox, oy);
-  if (typeof node.setAttribute === 'function') {
-    node.setAttribute(
-      'transform',
-      `matrix(${m[0].toFixed(4)} ${m[1].toFixed(4)} ${m[2].toFixed(4)} ${m[3].toFixed(4)} ${m[4].toFixed(2)} ${m[5].toFixed(2)})`
-    );
-    if (extra) {
-      for (const k in extra) node.setAttribute(k, String(extra[k]));
-    }
-    return;
-  }
-  if (typeof node.setNativeProps === 'function') {
-    node.setNativeProps({ matrix: m, ...extra });
-  }
-}
 
 /**
  * Zero-Re-render 60/120fps Fluid Translucent Water-Droplet Engine for Aiko.
@@ -205,11 +135,13 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
     prevBodyY: 0,
     gazeX: initialTarget.defaultGazeX,
     gazeY: initialTarget.defaultGazeY,
-    nextBlinkAt: 2.0,
+    nextBlinkAt: 1.6,
     doubleBlink: false,
-    nextSaccadeAt: 1.5,
+    nextSaccadeAt: 1.2,
     saccadeX: 0,
     saccadeY: 0,
+    nextIdleEmoteAt: 3.6,
+    idleWinkUntil: 0,
     activeClip: null as AikoActionClipId | null,
     clipElapsed: 0,
     prevClipU: 0,
@@ -345,7 +277,8 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
   // Master 60-120fps direct-ref fluid simulation loop
   useEffect(() => {
     let rafId: number | null = null;
-    let active = AppState.currentState === 'active';
+    // On react-native-web, AppState.currentState can initialize as 'unknown' — treat anything except 'background' as active
+    let active = AppState.currentState !== 'background';
 
     const step = (nowMs: number) => {
       if (!active) return;
@@ -445,6 +378,28 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
         }
       }
 
+      // Autonomous lively idle micro-behaviors so Aiko always feels like a living droplet
+      if (!s.activeClip && !rhythmicActive && t >= s.nextIdleEmoteAt) {
+        s.nextIdleEmoteAt = t + 4.2 + ((Math.sin(t * 6.7) + 1) * 0.5) * 2.6;
+        if (pr.resolvedId === 'senang' || pr.resolvedId === 'menyapa' || pr.resolvedId === 'mengingatkan') {
+          const roll = (Math.sin(t * 11.3) + 1) * 0.5;
+          if (roll < 0.42) {
+            // Playful mini-hop with subtle floor splash
+            playClip('jumpSplash');
+          } else if (roll < 0.76) {
+            // Cute liquid wobble + wink
+            s.squishVel = 2.6;
+            s.idleWinkUntil = t + 0.42;
+            triggerManualSplash(0.45, SPLASH_CENTER_X);
+          } else {
+            // Soft cheerful jelly jiggle
+            playClip('pokeJelly');
+          }
+        } else if (pr.resolvedId === 'fokus' || pr.resolvedId === 'catatan') {
+          s.squishVel = 1.4;
+        }
+      }
+
       if (s.manualSplashAge >= 0) {
         s.manualSplashAge += dt;
         if (s.manualSplashAge >= 0.8) s.manualSplashAge = -1;
@@ -463,13 +418,13 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
       // 4. Buoyant float & pendulum sway (suppressed slightly during grounded rhythmic hop so floor contact is crisp!)
       const floatMult = rhythmicActive ? 0.22 : 1.0;
       const floatY = Math.sin(t * target.floatSpeed) * target.floatAmp * floatMult + live.bodyBaseY + clipY;
-      const bodyX = clipX + Math.sin(t * (target.floatSpeed * 0.5) + 0.4) * 1.6;
+      const bodyX = clipX + Math.sin(t * (target.floatSpeed * 0.55) + 0.4) * 2.8;
       const tiltDeg = clamp(
         (pr.externalTilt || 0) +
           clipTilt +
-          Math.sin(t * (target.floatSpeed * 0.55) + 0.6) * 2.5,
-        -16,
-        16
+          Math.sin(t * (target.floatSpeed * 0.62) + 0.6) * 4.0,
+        -18,
+        18
       );
 
       // 5. Secondary overlapping soft-body inertia: crown tip whips behind velocity + face lags gently!
@@ -506,9 +461,9 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
 
       // 7. Smooth gaze tracking (external touch drag OR gentle idle saccades)
       if (t >= s.nextSaccadeAt) {
-        s.nextSaccadeAt = t + 2.0 + ((Math.cos(t * 9.1) + 1) * 0.5) * 2.3;
-        s.saccadeX = Math.sin(t * 5.7) * 0.26;
-        s.saccadeY = Math.cos(t * 4.3) * 0.15;
+        s.nextSaccadeAt = t + 1.6 + ((Math.cos(t * 9.1) + 1) * 0.5) * 1.9;
+        s.saccadeX = Math.sin(t * 5.7) * 0.44;
+        s.saccadeY = Math.cos(t * 4.3) * 0.24;
       }
       const gxT = pr.externalGaze
         ? clamp(pr.externalGaze.x, -1, 1)
@@ -521,7 +476,7 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
       s.gazeY += (gyT - s.gazeY) * gazeAlpha;
 
       // 8. Build continuous liquid droplet contour with secondary crown-tip whip & surface ripple
-      const breathWave = Math.sin(t * target.floatSpeed + 0.5) * 0.028;
+      const breathWave = Math.sin(t * target.floatSpeed + 0.5) * 0.044;
       const dPath = buildParametricDropletPath({
         bodyScaleX: live.bodyScaleX - breathWave * 0.7,
         bodyScaleY: live.bodyScaleY + breathWave,
@@ -545,9 +500,9 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
 
       // Detached levitating shadow reacts smoothly to jump height & squish width
       const shScaleX = clamp(1 - (floatY - live.bodyBaseY) * 0.012 + s.squishPos * 0.28, 0.65, 1.32);
-      const shOp = clamp(0.88 - Math.max(0, -floatY) * 0.016, 0.34, 0.94);
+      const shOp = Number(clamp(0.88 - Math.max(0, -floatY) * 0.016, 0.34, 0.94).toFixed(2));
       patchSvgTransform(shadowGroupRef.current, 119 + bodyX * 0.6, 232, 0, shScaleX, 1, 0, 0, {
-        opacity: shOp.toFixed(2),
+        opacity: shOp,
       });
 
       // Optical specular highlight & bottom caustic parallax
@@ -573,7 +528,8 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
       patchSvgNode(browRRef.current, { d: brows.right });
 
       // Continuous eyelid + wink + crossfade eye rig (LEFT & RIGHT)
-      const winkL = clamp(Math.max(live.winkLeft, clipWinkL), 0, 1);
+      const idleWink = t < s.idleWinkUntil ? 1 : 0;
+      const winkL = clamp(Math.max(live.winkLeft, clipWinkL, idleWink), 0, 1);
       const smileArcL = clamp(Math.max(live.lowerLidSmile, winkL), 0, 1);
       const smileArcR = clamp(live.lowerLidSmile, 0, 1);
       const sleepArc = clamp((live.upperLid - 0.55) / 0.45, 0, 1);
@@ -597,14 +553,14 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
         0.04,
         1.3
       );
-      const openOpL = clamp(1 - Math.max(smileArcL, sleepArc, dizzyOp) * 1.15, 0, 1);
-      const openOpR = clamp(1 - Math.max(smileArcR, sleepArc, dizzyOp) * 1.15, 0, 1);
+      const openOpL = Number(clamp(1 - Math.max(smileArcL, sleepArc, dizzyOp) * 1.15, 0, 1).toFixed(2));
+      const openOpR = Number(clamp(1 - Math.max(smileArcR, sleepArc, dizzyOp) * 1.15, 0, 1).toFixed(2));
 
       patchSvgTransform(eyeOpenLRef.current, 0, 0, 0, live.eyeScaleX, openScaleYL, 85, 120, {
-        opacity: openOpL.toFixed(2),
+        opacity: openOpL,
       });
       patchSvgTransform(eyeOpenRRef.current, 0, 0, 0, live.eyeScaleX, openScaleYR, 155, 120, {
-        opacity: openOpR.toFixed(2),
+        opacity: openOpR,
       });
 
       // Pupil catchlight micro-shift for living gaze
@@ -614,29 +570,33 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
       patchSvgTransform(pupilRRef.current, px, py);
 
       // Expressive catchlight crossfades (zero hard swaps!)
-      patchSvgNode(sparkleLRef.current, { opacity: live.sparkleOp.toFixed(2) });
-      patchSvgNode(sparkleRRef.current, { opacity: live.sparkleOp.toFixed(2) });
-      patchSvgNode(loveLRef.current, { opacity: live.loveHeartOp.toFixed(2) });
-      patchSvgNode(loveRRef.current, { opacity: live.loveHeartOp.toFixed(2) });
-      patchSvgNode(tearSheenLRef.current, { opacity: (live.sadTearOp * 0.85).toFixed(2) });
-      patchSvgNode(tearSheenRRef.current, { opacity: (live.sadTearOp * 0.85).toFixed(2) });
+      const spOp = Number(live.sparkleOp.toFixed(2));
+      const lvOp = Number(live.loveHeartOp.toFixed(2));
+      const trOp = Number((live.sadTearOp * 0.85).toFixed(2));
+      patchSvgNode(sparkleLRef.current, { opacity: spOp });
+      patchSvgNode(sparkleRRef.current, { opacity: spOp });
+      patchSvgNode(loveLRef.current, { opacity: lvOp });
+      patchSvgNode(loveRRef.current, { opacity: lvOp });
+      patchSvgNode(tearSheenLRef.current, { opacity: trOp });
+      patchSvgNode(tearSheenRRef.current, { opacity: trOp });
 
       // Keep eyelid shade invisible (translucent water body looks cleanest with pure curved eye squash)
-      patchSvgNode(lidShadeLRef.current, { opacity: '0' });
-      patchSvgNode(lidShadeRRef.current, { opacity: '0' });
+      patchSvgNode(lidShadeLRef.current, { opacity: 0 });
+      patchSvgNode(lidShadeRRef.current, { opacity: 0 });
 
       // Joyful curved smile-eye arcs (`◠ ◠`) + sleep arcs (`◡ ◡`) + spinning dizzy swirls
-      patchSvgNode(happyArcLRef.current, { opacity: smileArcL.toFixed(2) });
-      patchSvgNode(happyArcRRef.current, { opacity: smileArcR.toFixed(2) });
-      patchSvgNode(sleepArcLRef.current, { opacity: sleepArc.toFixed(2) });
-      patchSvgNode(sleepArcRRef.current, { opacity: sleepArc.toFixed(2) });
+      patchSvgNode(happyArcLRef.current, { opacity: Number(smileArcL.toFixed(2)) });
+      patchSvgNode(happyArcRRef.current, { opacity: Number(smileArcR.toFixed(2)) });
+      patchSvgNode(sleepArcLRef.current, { opacity: Number(sleepArc.toFixed(2)) });
+      patchSvgNode(sleepArcRRef.current, { opacity: Number(sleepArc.toFixed(2)) });
 
       const swirlDeg = (t * 250) % 360;
+      const dizzyNum = Number(dizzyOp.toFixed(2));
       patchSvgTransform(dizzyLRef.current, 85, 120, swirlDeg, 1, 1, 0, 0, {
-        opacity: dizzyOp.toFixed(2),
+        opacity: dizzyNum,
       });
       patchSvgTransform(dizzyRRef.current, 155, 120, -swirlDeg, 1, 1, 0, 0, {
-        opacity: dizzyOp.toFixed(2),
+        opacity: dizzyNum,
       });
 
       // Continuous parametric mouth + multi-vowel procedural lip-sync
@@ -657,35 +617,35 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
       });
       patchSvgNode(mouthStrokeRef.current, {
         d: mouth.strokePath,
-        opacity: mouth.strokeOpacity.toFixed(2),
+        opacity: Number(mouth.strokeOpacity.toFixed(2)),
       });
       patchSvgNode(mouthFillRef.current, {
         d: mouth.fillPath,
-        opacity: mouth.fillOpacity.toFixed(2),
+        opacity: Number(mouth.fillOpacity.toFixed(2)),
       });
       patchSvgNode(mouthTongueRef.current, {
         d: mouth.tonguePath,
-        opacity: (mouth.fillOpacity * 0.8).toFixed(2),
+        opacity: Number((mouth.fillOpacity * 0.8).toFixed(2)),
       });
 
       // Cheeks, tear bead & rising internal micro-bubbles
-      patchSvgNode(aquaCheekRef.current, { opacity: live.aquaBlushOp.toFixed(2) });
-      patchSvgNode(roseCheekRef.current, { opacity: live.roseBlushOp.toFixed(2) });
-      const tearY = 136 + ((t * 15) % 20);
+      patchSvgNode(aquaCheekRef.current, { opacity: Number(live.aquaBlushOp.toFixed(2)) });
+      patchSvgNode(roseCheekRef.current, { opacity: Number(live.roseBlushOp.toFixed(2)) });
+      const tearY = Number((136 + ((t * 15) % 20)).toFixed(1));
       patchSvgNode(tearDropRef.current, {
-        cy: tearY.toFixed(1),
-        opacity: (live.sadTearOp * 0.88).toFixed(2),
+        cy: tearY,
+        opacity: Number((live.sadTearOp * 0.88).toFixed(2)),
       });
 
       for (let i = 0; i < innerBubbleRefs.length; i++) {
         const prog = (t * (0.34 + i * 0.11) + i * 0.37) % 1;
-        const bx = 76 + i * 42 + Math.sin(prog * Math.PI * 2 + i) * 6.5;
-        const by = 186 - prog * 118;
-        const op = live.innerBubblesOp * Math.sin(prog * Math.PI) * 0.68;
+        const bx = Number((76 + i * 42 + Math.sin(prog * Math.PI * 2 + i) * 6.5).toFixed(1));
+        const by = Number((186 - prog * 118).toFixed(1));
+        const op = Number((live.innerBubblesOp * Math.sin(prog * Math.PI) * 0.68).toFixed(2));
         patchSvgNode(innerBubbleRefs[i].current, {
-          cx: bx.toFixed(1),
-          cy: by.toFixed(1),
-          opacity: op.toFixed(2),
+          cx: bx,
+          cy: by,
+          opacity: op,
         });
       }
 
@@ -702,8 +662,13 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
         patchSvgNode(
           ringRefs[i].current,
           pt
-            ? { cx: pt.cx.toFixed(1), cy: pt.cy.toFixed(1), r: pt.r.toFixed(1), opacity: pt.opacity.toFixed(2) }
-            : { opacity: '0' }
+            ? {
+                cx: Number(pt.cx.toFixed(1)),
+                cy: Number(pt.cy.toFixed(1)),
+                r: Number(pt.r.toFixed(1)),
+                opacity: Number(pt.opacity.toFixed(2)),
+              }
+            : { opacity: 0 }
         );
       }
 
@@ -712,8 +677,13 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
         patchSvgNode(
           dropRefs[i].current,
           pt
-            ? { cx: pt.cx.toFixed(1), cy: pt.cy.toFixed(1), r: pt.r.toFixed(1), opacity: pt.opacity.toFixed(2) }
-            : { opacity: '0' }
+            ? {
+                cx: Number(pt.cx.toFixed(1)),
+                cy: Number(pt.cy.toFixed(1)),
+                r: Number(pt.r.toFixed(1)),
+                opacity: Number(pt.opacity.toFixed(2)),
+              }
+            : { opacity: 0 }
         );
       }
 
@@ -721,10 +691,10 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
         const pt = glints[i];
         if (pt) {
           patchSvgTransform(glintRefs[i].current, pt.cx, pt.cy, pt.rotation || 0, pt.r / 7, pt.r / 7, 0, 0, {
-            opacity: pt.opacity.toFixed(2),
+            opacity: Number(pt.opacity.toFixed(2)),
           });
         } else {
-          patchSvgNode(glintRefs[i].current, { opacity: '0' });
+          patchSvgNode(glintRefs[i].current, { opacity: 0 });
         }
       }
 
@@ -733,10 +703,10 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
         if (pt) {
           const sc = pt.scale || 1;
           patchSvgTransform(heartRefs[i].current, pt.cx, pt.cy, 0, sc, sc, 0, 0, {
-            opacity: pt.opacity.toFixed(2),
+            opacity: Number(pt.opacity.toFixed(2)),
           });
         } else {
-          patchSvgNode(heartRefs[i].current, { opacity: '0' });
+          patchSvgNode(heartRefs[i].current, { opacity: 0 });
         }
       }
 
@@ -745,10 +715,10 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
         if (pt) {
           const sc = pt.scale || 1;
           patchSvgTransform(zRefs[i].current, pt.cx, pt.cy, 0, sc, sc, 0, 0, {
-            opacity: pt.opacity.toFixed(2),
+            opacity: Number(pt.opacity.toFixed(2)),
           });
         } else {
-          patchSvgNode(zRefs[i].current, { opacity: '0' });
+          patchSvgNode(zRefs[i].current, { opacity: 0 });
         }
       }
 
@@ -761,40 +731,40 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
 
       patchSvgNode(splashPuddleRef.current, {
         d: sp.puddlePath,
-        opacity: sp.puddleOpacity.toFixed(2),
+        opacity: Number(sp.puddleOpacity.toFixed(2)),
       });
       patchSvgNode(splashSheenRef.current, {
         d: sp.puddleSheenPath,
-        opacity: sp.puddleSheenOpacity.toFixed(2),
+        opacity: Number(sp.puddleSheenOpacity.toFixed(2)),
       });
       patchSvgNode(splashCrownLRef.current, {
         d: sp.crownLeftPath,
-        opacity: sp.crownOpacity.toFixed(2),
+        opacity: Number(sp.crownOpacity.toFixed(2)),
       });
       patchSvgNode(splashCrownRRef.current, {
         d: sp.crownRightPath,
-        opacity: sp.crownOpacity.toFixed(2),
+        opacity: Number(sp.crownOpacity.toFixed(2)),
       });
 
       for (let i = 0; i < splashRippleRefs.length; i++) {
         const rp = sp.ripples[i];
         patchSvgNode(splashRippleRefs[i].current, {
-          cx: rp.cx.toFixed(1),
-          cy: rp.cy.toFixed(1),
-          rx: rp.rx.toFixed(1),
-          ry: rp.ry.toFixed(1),
-          opacity: rp.opacity.toFixed(2),
+          cx: Number(rp.cx.toFixed(1)),
+          cy: Number(rp.cy.toFixed(1)),
+          rx: Number(rp.rx.toFixed(1)),
+          ry: Number(rp.ry.toFixed(1)),
+          opacity: Number(rp.opacity.toFixed(2)),
         });
       }
 
       for (let i = 0; i < splashSpeckRefs.length; i++) {
         const sk = sp.specks[i];
         patchSvgNode(splashSpeckRefs[i].current, {
-          cx: sk.cx.toFixed(1),
-          cy: sk.cy.toFixed(1),
-          rx: sk.rx.toFixed(1),
-          ry: sk.ry.toFixed(1),
-          opacity: sk.opacity.toFixed(2),
+          cx: Number(sk.cx.toFixed(1)),
+          cy: Number(sk.cy.toFixed(1)),
+          rx: Number(sk.rx.toFixed(1)),
+          ry: Number(sk.ry.toFixed(1)),
+          opacity: Number(sk.opacity.toFixed(2)),
         });
       }
 
@@ -810,10 +780,10 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
             dr.scaleY,
             0,
             0,
-            { opacity: dr.opacity.toFixed(2) }
+            { opacity: Number(dr.opacity.toFixed(2)) }
           );
         } else {
-          patchSvgNode(splashDropRefs[i].current, { opacity: '0' });
+          patchSvgNode(splashDropRefs[i].current, { opacity: 0 });
         }
       }
 
@@ -836,7 +806,7 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
     if (active) startLoop();
 
     const sub = AppState.addEventListener('change', (next) => {
-      active = next === 'active';
+      active = next !== 'background';
       if (active) startLoop();
       else stopLoop();
     });
@@ -1187,35 +1157,6 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
             >
               {idx === 2 ? 'Z' : 'z'}
             </SvgText>
-          </G>
-        ))}
-
-        {/* Foreground Layer: Curved Splash Crown Wings + 8 Ballistic Gravity-Arc Teardrop Cipratan */}
-        <Path
-          ref={splashCrownLRef}
-          d="M120,214 Z"
-          fill={`url(#wb_${uid})`}
-          stroke="#FFFFFF"
-          strokeWidth={1.2}
-          opacity={0}
-        />
-        <Path
-          ref={splashCrownRRef}
-          d="M120,214 Z"
-          fill={`url(#wb_${uid})`}
-          stroke="#FFFFFF"
-          strokeWidth={1.2}
-          opacity={0}
-        />
-        {splashDropRefs.map((ref, idx) => (
-          <G key={`sd-${idx}`} ref={ref} opacity={0}>
-            <Path
-              d={TEARDROP_SPLASH_PATH}
-              fill={`url(#wb_${uid})`}
-              stroke="#FFFFFF"
-              strokeWidth={1.0}
-            />
-            <Circle cx={-0.9} cy={-1.5} r={1.0} fill="#FFFFFF" opacity={0.85} />
           </G>
         ))}
 

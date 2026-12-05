@@ -143,8 +143,12 @@ const makePose = (
 
 export const PARAMETRIC_POSES: Record<AikoRigStateId, ParametricPoseTarget> = {
   senang: makePose('senang', 'Senang (Idle)', 'idleRipples', {
-    mouthSmile: 0.62,
-    aquaBlushOp: 0.34,
+    mouthSmile: 0.68,
+    aquaBlushOp: 0.42,
+    innerBubblesOp: 0.55,
+    floatAmp: 7.2,
+    floatSpeed: 2.15,
+    rippleAmp: 1.95,
   }),
 
   semangat: makePose('semangat', 'Semangat', 'splashDrops', {
