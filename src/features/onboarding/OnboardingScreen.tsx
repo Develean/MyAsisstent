@@ -7,10 +7,8 @@ import {
   TextInput,
   ScrollView,
   StyleSheet,
-  Platform,
-  StatusBar,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useScreenLayoutMetrics } from '../../shared/utils/layoutMetrics';
 import { useAppDispatch, useAppSelector } from '../../store/store';
 import { completeOnboarding } from '../user/userSlice';
 import { deriveFallbackUsername, setUsername } from '../settings/settingsSlice';
@@ -269,9 +267,8 @@ export const OnboardingScreen: React.FC = () => {
     );
   };
 
-  const insets = useSafeAreaInsets();
-  const topPadding =
-    Math.max(insets.top, Platform.OS === 'android' ? StatusBar.currentHeight || 0 : 0, 20) + 10;
+  const layout = useScreenLayoutMetrics();
+  const topPadding = layout.getTopPadding(10);
 
   const progressStep = Math.min(3, activeSlide + 1) as 1 | 2 | 3;
   const activeSlideConfig = !isFormSlide ? slides[activeSlide] : null;
@@ -287,7 +284,16 @@ export const OnboardingScreen: React.FC = () => {
 
   return (
     <View style={[styles.root, { paddingTop: topPadding }]}>
-      <View style={[styles.container, { paddingBottom: Math.max(insets.bottom + 18, 28) }]}>
+      <View
+        style={[
+          styles.container,
+          layout.contentFrameStyle,
+          {
+            paddingHorizontal: layout.isCompactWidth ? 20 : 26,
+            paddingBottom: Math.max(layout.safeBottom + 18, 28),
+          },
+        ]}
+      >
         {/* Top Row: Thin Progress Bar (1/3, 2/3, 3/3) + Back arrow from slide 2 + Quiet Skip (Bab 4.3) */}
         <AikoOnboardingProgressBar
           step={progressStep}
@@ -442,8 +448,9 @@ const styles = StyleSheet.create({
     zIndex: 2,
   },
   carouselContainer: {
+    flex: 1,
     alignItems: 'center',
-    marginVertical: 'auto',
+    justifyContent: 'center',
   },
   bubbleWrap: {
     marginBottom: 8,

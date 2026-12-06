@@ -2,7 +2,7 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { Alert } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { Provider } from 'react-redux';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { SafeAreaProvider, initialWindowMetrics } from 'react-native-safe-area-context';
 import { NavigationContainer, createNavigationContainerRef } from '@react-navigation/native';
 import * as SplashScreen from 'expo-splash-screen';
 import * as WebBrowser from 'expo-web-browser';
@@ -113,7 +113,10 @@ const MainAppContent: React.FC = () => {
 
   return (
     <>
-      <StatusBar style={isAuthenticated && !hasCompletedOnboarding ? 'light' : theme.statusBarStyle} />
+      <StatusBar
+        animated
+        style={isAuthenticated && !hasCompletedOnboarding ? 'light' : theme.statusBarStyle}
+      />
       {isInitializing ? null : !isAuthenticated ? (
         <AuthScreen />
       ) : !hasCompletedOnboarding ? (
@@ -135,6 +138,8 @@ const MainAppContent: React.FC = () => {
           <TabPttOverlay
             isEffectiveOffline={isEffectiveOffline}
             isTabPttListening={ptt.isTabPttListening}
+            isTabPttHolding={ptt.isTabPttHolding}
+            isTabPttProcessing={ptt.isTabPttProcessing}
             tabPttMode={ptt.tabPttMode}
             tabPttInterim={ptt.tabPttInterim}
             tabPttSeconds={ptt.tabPttSeconds}
@@ -217,7 +222,7 @@ export default function App() {
 
   return (
     <Provider store={store}>
-      <SafeAreaProvider>
+      <SafeAreaProvider initialMetrics={initialWindowMetrics}>
         <MainAppContent />
       </SafeAreaProvider>
     </Provider>

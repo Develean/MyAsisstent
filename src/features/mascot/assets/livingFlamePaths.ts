@@ -108,3 +108,4 @@ export function buildCoreFlamePath(t: number): string {
     `C${f(leftX - 2)},${f(midY - 14)} ${f(tipX - 10)},${f(tipY + 14)} ${f(tipX)},${f(tipY)} Z`
   );
 }
+

@@ -127,7 +127,7 @@ export function buildStreakWeekStrip(params: {
 }
 
 /**
- * Exact 0..15 stateId numeric table (Bab 5 — Katalog state 16 ekspresi).
+ * Exact 0..16 stateId numeric table (16 expressions + calm idle `diam` = 16).
  */
 export const AIKO_STATE_ID_TO_NUMBER: Record<AikoRigStateId, number> = {
   senang: 0,
@@ -146,6 +146,7 @@ export const AIKO_STATE_ID_TO_NUMBER: Record<AikoRigStateId, number> = {
   menyapa: 13,
   mengingatkan: 14,
   mengetik: 15,
+  diam: 16,
 };
 
 export type AikoRiveTriggerName =
@@ -166,6 +167,7 @@ export const ACTION_CLIP_TO_RIVE_TRIGGER: Record<AikoActionClipId, AikoRiveTrigg
   pokeJelly: 'trigPoke',
   petPurr: 'trigPet',
   giggleShimmy: 'trigGiggle',
+  climbPeek: 'trigWave',
 };
 
 export interface AikoRiveInputSnapshot {

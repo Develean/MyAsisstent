@@ -5,14 +5,12 @@ import {
   ScrollView,
   TouchableOpacity,
   StyleSheet,
-  Platform,
-  StatusBar,
   Alert,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useScreenLayoutMetrics } from '../../shared/utils/layoutMetrics';
 import { useAppSelector, useAppDispatch } from '../../store/store';
 import { selectIsEffectiveOffline } from '../network/networkSlice';
-import { setDuration, setActiveTask } from '../focus/focusSlice';
+import { applySuggestedDuration, setActiveTask } from '../focus/focusSlice';
 import { setSchedules, ScheduleWithSubject, ExamWithSubject } from '../schedule/scheduleSlice';
 import { AiGatewayClient } from '../ai/services/aiGatewayClient';
 import {
@@ -73,7 +71,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 }) => {
   const dispatch = useAppDispatch();
   const theme = useAppTheme();
-  const insets = useSafeAreaInsets();
+  const layout = useScreenLayoutMetrics();
   const isEffectiveOffline = useAppSelector(selectIsEffectiveOffline);
   const user = useAppSelector((state) => state.user);
   const authUser = useAppSelector((state) => state.auth.user);
@@ -162,7 +160,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         if (onNavigateTab) onNavigateTab('Fokus');
         break;
       case 'start_focus':
-        if (action.minutes) dispatch(setDuration(action.minutes));
+        if (action.minutes) dispatch(applySuggestedDuration(action.minutes));
         if (onNavigateTab) onNavigateTab('Fokus');
         break;
       case 'open_tasks':
@@ -258,14 +256,20 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     }
   };
 
-  const topPadding =
-    Math.max(insets.top, Platform.OS === 'android' ? StatusBar.currentHeight || 0 : 0, 20) + 10;
-  const bottomScrollPadding = Math.max(insets.bottom, Platform.OS === 'ios' ? 24 : 12) + 88;
+  const topPadding = layout.getTopPadding(10);
+  const bottomScrollPadding = layout.bottomScrollPadding;
 
   return (
     <View style={[styles.safeArea, { backgroundColor: theme.canvas, paddingTop: topPadding }]}>
       <ScrollView
-        contentContainerStyle={[styles.scrollContent, { paddingBottom: bottomScrollPadding }]}
+        contentContainerStyle={[
+          styles.scrollContent,
+          layout.contentFrameStyle,
+          {
+            paddingHorizontal: layout.horizontalPadding,
+            paddingBottom: bottomScrollPadding,
+          },
+        ]}
         showsVerticalScrollIndicator={false}
       >
         {/* 1. CLEAN MASTHEAD: Title "Beranda" ONLY (no date above) + Vector Flame Streak Chip */}
@@ -752,6 +756,7 @@ const styles = StyleSheet.create({
     fontSize: 25,
     fontWeight: '700',
     letterSpacing: -0.4,
+    includeFontPadding: false,
   },
   mastheadRight: {
     flexDirection: 'row',
@@ -779,6 +784,7 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     fontWeight: '600',
     fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
   },
   pendingBanner: {
     flexDirection: 'row',
@@ -830,6 +836,7 @@ const styles = StyleSheet.create({
   segmentText: {
     fontSize: 12.5,
     fontWeight: '600',
+    includeFontPadding: false,
   },
   listSection: {
     gap: 8,

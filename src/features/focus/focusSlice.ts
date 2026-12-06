@@ -13,6 +13,8 @@ export interface FocusState {
   completedDurationMinutes: number | null;
   /** Preserved after claimSessionReward() so FocusScreen M6 reads the exact completed session duration */
   lastCompletedDurationMinutes: number | null;
+  /** Tracks whether the user explicitly chose a timer duration so Home quick-links never overwrite/reset it */
+  hasUserConfiguredDuration: boolean;
 }
 
 const initialState: FocusState = {
@@ -27,6 +29,7 @@ const initialState: FocusState = {
   sessionCompletedPendingReward: false,
   completedDurationMinutes: null,
   lastCompletedDurationMinutes: null,
+  hasUserConfiguredDuration: false,
 };
 
 export const focusSlice = createSlice({
@@ -36,6 +39,19 @@ export const focusSlice = createSlice({
     setDuration: (state, action: PayloadAction<number>) => {
       state.durationMinutes = action.payload;
       state.remainingSeconds = action.payload * 60;
+      state.isRunning = false;
+      state.targetEndTime = null;
+      state.hasUserConfiguredDuration = true;
+    },
+    applySuggestedDuration: (state, action: PayloadAction<number>) => {
+      const fullSeconds = state.durationMinutes * 60;
+      const isInProgress = state.isRunning || state.remainingSeconds !== fullSeconds;
+      if (isInProgress || state.hasUserConfiguredDuration) {
+        return;
+      }
+      const mins = Math.max(1, Math.min(180, action.payload));
+      state.durationMinutes = mins;
+      state.remainingSeconds = mins * 60;
       state.isRunning = false;
       state.targetEndTime = null;
     },
@@ -51,6 +67,7 @@ export const focusSlice = createSlice({
       state.timerMode = 'custom';
       state.isRunning = false;
       state.targetEndTime = null;
+      state.hasUserConfiguredDuration = true;
     },
     tick: (state) => {
       if (!state.isRunning) return;
@@ -138,6 +155,7 @@ export const focusSlice = createSlice({
 
 export const {
   setDuration,
+  applySuggestedDuration,
   setTimerMode,
   setCustomDuration,
   tick,

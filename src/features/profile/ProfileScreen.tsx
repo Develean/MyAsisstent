@@ -7,11 +7,10 @@ import {
   StyleSheet,
   TouchableOpacity,
   Platform,
-  StatusBar,
   Alert,
   Share,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useScreenLayoutMetrics } from '../../shared/utils/layoutMetrics';
 import { useAppSelector, useAppDispatch } from '../../store/store';
 import { updateProfile } from '../user/userSlice';
 import { clearSession, updateNeedsCredentials } from '../auth/authSlice';
@@ -74,7 +73,7 @@ type ProfileView = 'main' | 'account' | 'notifications' | 'settings';
 export const ProfileScreen: React.FC = () => {
   const dispatch = useAppDispatch();
   const theme = useAppTheme();
-  const insets = useSafeAreaInsets();
+  const layout = useScreenLayoutMetrics();
 
   const user = useAppSelector((state) => state.user);
   const authUser = useAppSelector((state) => state.auth.user);
@@ -313,9 +312,8 @@ export const ProfileScreen: React.FC = () => {
     ]);
   };
 
-  const topPadding =
-    Math.max(insets.top, Platform.OS === 'android' ? StatusBar.currentHeight || 0 : 0, 20) + 8;
-  const bottomScrollPadding = Math.max(insets.bottom, Platform.OS === 'ios' ? 24 : 12) + 88;
+  const topPadding = layout.getTopPadding(8);
+  const bottomScrollPadding = layout.bottomScrollPadding;
 
   const renderSubHeader = (title: string) => (
     <View
@@ -351,7 +349,14 @@ export const ProfileScreen: React.FC = () => {
       <View style={[styles.safeArea, { backgroundColor: theme.canvas }]}>
         {renderSubHeader('Akun')}
         <ScrollView
-          contentContainerStyle={[styles.subContent, { paddingBottom: bottomScrollPadding }]}
+          contentContainerStyle={[
+            styles.subContent,
+            layout.contentFrameStyle,
+            {
+              paddingHorizontal: layout.horizontalPadding,
+              paddingBottom: bottomScrollPadding,
+            },
+          ]}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
@@ -362,7 +367,7 @@ export const ProfileScreen: React.FC = () => {
             ]}
           >
             <View style={styles.accountAikoBox}>
-              <AikoLiveAvatar size={60} pose="senang" onDark={theme.dark} />
+              <AikoLiveAvatar size={60} pose="diam" onDark={theme.dark} />
             </View>
             <View style={{ flex: 1 }}>
               <Text style={[styles.accountPreviewName, { color: theme.text }]} numberOfLines={1}>
@@ -502,7 +507,14 @@ export const ProfileScreen: React.FC = () => {
       <View style={[styles.safeArea, { backgroundColor: theme.canvas }]}>
         {renderSubHeader('Notifikasi')}
         <ScrollView
-          contentContainerStyle={[styles.subContent, { paddingBottom: bottomScrollPadding }]}
+          contentContainerStyle={[
+            styles.subContent,
+            layout.contentFrameStyle,
+            {
+              paddingHorizontal: layout.horizontalPadding,
+              paddingBottom: bottomScrollPadding,
+            },
+          ]}
           showsVerticalScrollIndicator={false}
         >
           <Text style={[styles.subSectionHint, { color: theme.textSub }]}>
@@ -567,7 +579,14 @@ export const ProfileScreen: React.FC = () => {
       <View style={[styles.safeArea, { backgroundColor: theme.canvas }]}>
         {renderSubHeader('Pengaturan')}
         <ScrollView
-          contentContainerStyle={[styles.subContent, { paddingBottom: bottomScrollPadding }]}
+          contentContainerStyle={[
+            styles.subContent,
+            layout.contentFrameStyle,
+            {
+              paddingHorizontal: layout.horizontalPadding,
+              paddingBottom: bottomScrollPadding,
+            },
+          ]}
           showsVerticalScrollIndicator={false}
         >
           <Text style={[styles.subSectionHint, { color: theme.textSub }]}>
@@ -940,7 +959,13 @@ export const ProfileScreen: React.FC = () => {
           </View>
         </WaterWaveHeader>
 
-        <View style={styles.hubBody}>
+        <View
+          style={[
+            styles.hubBody,
+            layout.contentFrameStyle,
+            { paddingHorizontal: layout.horizontalPadding },
+          ]}
+        >
           {authUser?.needsCredentials ? (
             <SecureCredentialsBanner onPress={() => setIsCompleteModalVisible(true)} />
           ) : null}
@@ -1167,6 +1192,7 @@ const styles = StyleSheet.create({
     marginTop: -22,
     gap: 16,
     zIndex: 5,
+    elevation: 5,
   },
   metricsCard: {
     borderRadius: 18,
@@ -1186,17 +1212,20 @@ const styles = StyleSheet.create({
   },
   metricValRow: {
     flexDirection: 'row',
-    alignItems: 'baseline',
+    alignItems: 'flex-end',
     gap: 3,
   },
   metricNum: {
     fontSize: 19,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
   },
   metricUnit: {
     fontSize: 11.5,
     fontWeight: '500',
+    paddingBottom: 2,
+    includeFontPadding: false,
   },
   metricLabel: {
     fontSize: 11.5,

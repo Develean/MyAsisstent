@@ -7,12 +7,10 @@ import {
   Animated,
   Easing,
   LayoutChangeEvent,
-  Platform,
   Pressable,
   StyleSheet,
   View,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { HomeScreen } from '../../features/home/HomeScreen';
 import { ScheduleScreen } from '../../features/schedule/ScheduleScreen';
 import { FocusScreen } from '../../features/focus/FocusScreen';
@@ -21,6 +19,7 @@ import { FloatingAddButton } from '../components/FloatingAddButton';
 import { useAppTheme } from '../theme/appTheme';
 import { useReducedMotion } from '../../features/mascot/moments/useReducedMotion';
 import { triggerHaptic } from '../utils/haptics';
+import { useScreenLayoutMetrics } from '../utils/layoutMetrics';
 import { Home, Calendar, Clock, User } from 'lucide-react-native';
 
 export type RootTabParamList = {
@@ -165,6 +164,7 @@ const LiquidTabItem: React.FC<{
 
         <Animated.Text
           numberOfLines={1}
+          allowFontScaling={false}
           style={[
             styles.activeLabel,
             {
@@ -210,8 +210,10 @@ const LiquidSlidingTabBar: React.FC<BottomTabBarProps & LiquidTabBarExtraProps> 
 }) => {
   const theme = useAppTheme();
   const reducedMotion = useReducedMotion();
-  const insets = useSafeAreaInsets();
-  const bottomInset = Math.max(insets.bottom, Platform.OS === 'ios' ? 18 : 8);
+  const layout = useScreenLayoutMetrics();
+  const bottomInset = layout.tabBarBottomInset;
+  const surfaceHeight = 60 + bottomInset;
+  const centerHeadroom = 22;
 
   const [barWidth, setBarWidth] = useState(0);
   const slotCount = state.routes.length; // 5 slots
@@ -288,110 +290,133 @@ const LiquidSlidingTabBar: React.FC<BottomTabBarProps & LiquidTabBarExtraProps> 
 
   return (
     <View
+      pointerEvents="box-none"
       style={[
-        styles.tabBar,
+        styles.tabBarShell,
         {
-          backgroundColor: theme.tabBarBg,
-          borderTopColor: theme.tabBarBorder,
-          height: 60 + bottomInset,
-          paddingBottom: bottomInset,
+          height: surfaceHeight + centerHeadroom,
         },
       ]}
-      onLayout={handleLayout}
     >
-      {/* Continuous Sliding Liquid Active Indicator (glides smoothly across slots!) */}
-      {slotWidth > 0 ? (
-        <Animated.View
-          pointerEvents="none"
-          style={[
-            styles.slidingTrack,
-            {
-              width: slotWidth,
-              transform: [{ translateX: indicatorX }],
-            },
-          ]}
-        >
-          {/* Crisp gliding top accent bar */}
+      {/* Rounded elevated surface sits behind slots so Android never clips the protruding center button */}
+      <View
+        style={[
+          styles.tabBarSurface,
+          {
+            backgroundColor: theme.tabBarBg,
+            borderTopColor: theme.tabBarBorder,
+            height: surfaceHeight,
+          },
+        ]}
+      />
+
+      {/* Centered mobile-width interactive slot track matching Web mobile mode */}
+      <View
+        pointerEvents="box-none"
+        style={[
+          styles.tabBarInner,
+          {
+            height: surfaceHeight + centerHeadroom,
+            paddingBottom: bottomInset,
+          },
+        ]}
+        onLayout={handleLayout}
+      >
+        {/* Continuous Sliding Liquid Active Indicator (glides smoothly across slots!) */}
+        {slotWidth > 0 ? (
           <Animated.View
+            pointerEvents="none"
             style={[
-              styles.topAccentBar,
+              styles.slidingTrack,
               {
-                backgroundColor: theme.tabActive,
-                transform: [{ scaleX: indicatorScaleX }],
+                top: centerHeadroom,
+                width: slotWidth,
+                transform: [{ translateX: indicatorX }],
               },
             ]}
-          />
-          {/* Soft glowing liquid pill behind active icon */}
-          <Animated.View
-            style={[
-              styles.slidingPill,
-              {
-                width: pillWidth,
-                backgroundColor: theme.accentSoft,
-                transform: [{ scaleX: indicatorScaleX }],
-              },
-            ]}
-          />
-        </Animated.View>
-      ) : null}
-
-      {/* 5 Equal Bottom Bar Slots */}
-      <View style={styles.slotsRow}>
-        {state.routes.map((route, index) => {
-          if (route.name === 'TambahPlaceholder') {
-            return (
-              <View key={route.key} style={styles.centerSlot} pointerEvents="box-none">
-                <FloatingAddButton
-                  isOffline={isOffline}
-                  isListening={isPttListening}
-                  centerMode={centerMode}
-                  haloColor={theme.canvas}
-                  isDark={theme.dark}
-                  onOfflineMicPress={onOfflineMicPress}
-                  onPushToTalkPressIn={onPushToTalkPressIn}
-                  onPushToTalkPressOut={onPushToTalkPressOut}
-                  onChatButtonPress={onChatButtonPress}
-                />
-              </View>
-            );
-          }
-
-          const meta = TAB_META[route.name as Exclude<keyof RootTabParamList, 'TambahPlaceholder'>];
-          const isFocused = state.index === index;
-
-          const handlePress = () => {
-            const event = navigation.emit({
-              type: 'tabPress',
-              target: route.key,
-              canPreventDefault: true,
-            });
-            if (!isFocused && !event.defaultPrevented) {
-              triggerHaptic('selection');
-              navigation.navigate(route.name);
-            }
-          };
-
-          const handleLongPress = () => {
-            navigation.emit({
-              type: 'tabLongPress',
-              target: route.key,
-            });
-          };
-
-          return (
-            <LiquidTabItem
-              key={route.key}
-              label={meta.label}
-              Icon={meta.Icon}
-              focused={isFocused}
-              activeColor={theme.tabActive}
-              inactiveColor={theme.tabInactive}
-              reducedMotion={reducedMotion}
-              onPress={handlePress}
-              onLongPress={handleLongPress}
+          >
+            {/* Crisp gliding top accent bar */}
+            <Animated.View
+              style={[
+                styles.topAccentBar,
+                {
+                  backgroundColor: theme.tabActive,
+                  transform: [{ scaleX: indicatorScaleX }],
+                },
+              ]}
             />
-          );
-        })}
+            {/* Soft glowing liquid pill behind active icon */}
+            <Animated.View
+              style={[
+                styles.slidingPill,
+                {
+                  width: pillWidth,
+                  backgroundColor: theme.accentSoft,
+                  transform: [{ scaleX: indicatorScaleX }],
+                },
+              ]}
+            />
+          </Animated.View>
+        ) : null}
+
+        {/* 5 Equal Bottom Bar Slots */}
+        <View style={[styles.slotsRow, { marginTop: centerHeadroom }]} pointerEvents="box-none">
+          {state.routes.map((route, index) => {
+            if (route.name === 'TambahPlaceholder') {
+              return (
+                <View key={route.key} style={styles.centerSlot} pointerEvents="box-none">
+                  <FloatingAddButton
+                    isOffline={isOffline}
+                    isListening={isPttListening}
+                    centerMode={centerMode}
+                    haloColor={theme.canvas}
+                    isDark={theme.dark}
+                    onOfflineMicPress={onOfflineMicPress}
+                    onPushToTalkPressIn={onPushToTalkPressIn}
+                    onPushToTalkPressOut={onPushToTalkPressOut}
+                    onChatButtonPress={onChatButtonPress}
+                  />
+                </View>
+              );
+            }
+
+            const meta = TAB_META[route.name as Exclude<keyof RootTabParamList, 'TambahPlaceholder'>];
+            const isFocused = state.index === index;
+
+            const handlePress = () => {
+              const event = navigation.emit({
+                type: 'tabPress',
+                target: route.key,
+                canPreventDefault: true,
+              });
+              if (!isFocused && !event.defaultPrevented) {
+                triggerHaptic('selection');
+                navigation.navigate(route.name);
+              }
+            };
+
+            const handleLongPress = () => {
+              navigation.emit({
+                type: 'tabLongPress',
+                target: route.key,
+              });
+            };
+
+            return (
+              <LiquidTabItem
+                key={route.key}
+                label={meta.label}
+                Icon={meta.Icon}
+                focused={isFocused}
+                activeColor={theme.tabActive}
+                inactiveColor={theme.tabInactive}
+                reducedMotion={reducedMotion}
+                onPress={handlePress}
+                onLongPress={handleLongPress}
+              />
+            );
+          })}
+        </View>
       </View>
     </View>
   );
@@ -470,7 +495,16 @@ export const BottomTabNavigator: React.FC<BottomTabNavigatorProps> = ({
 };
 
 const styles = StyleSheet.create({
-  tabBar: {
+  tabBarShell: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+    zIndex: 20,
+    elevation: 12,
+  },
+  tabBarSurface: {
     position: 'absolute',
     bottom: 0,
     left: 0,
@@ -483,11 +517,14 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.06,
     shadowRadius: 12,
     elevation: 10,
-    overflow: 'visible',
+  },
+  tabBarInner: {
+    width: '100%',
+    maxWidth: 480,
+    position: 'relative',
   },
   slidingTrack: {
     position: 'absolute',
-    top: 0,
     left: 0,
     height: 60,
     alignItems: 'center',
@@ -522,14 +559,17 @@ const styles = StyleSheet.create({
   },
   centerSlot: {
     flex: 1,
-    height: 60,
+    height: 82,
+    marginTop: -22,
     alignItems: 'center',
-    justifyContent: 'center',
+    justifyContent: 'flex-start',
+    paddingTop: 4,
   },
   activeLabel: {
     fontSize: 10.5,
     fontWeight: '700',
     marginTop: 2,
     letterSpacing: -0.1,
+    includeFontPadding: false,
   },
 });

@@ -28,6 +28,8 @@
         "foregroundImage": "./assets/aiko-droplet.png",
         "backgroundColor": "#EAF4FF"
       },
+      "edgeToEdgeEnabled": true,
+      "softwareKeyboardLayoutMode": "pan",
       "package": "com.develean.myasisten",
       "permissions": [
         "android.permission.RECORD_AUDIO"

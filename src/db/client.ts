@@ -6,13 +6,33 @@ export const DB_NAME = 'myasisten.db';
 export const LEGACY_DB_NAME = 'myasisstent.db';
 
 let sqliteDbInstance: SQLite.SQLiteDatabase | null = null;
+let webSqliteUnavailable = false;
+
+function isWebWithoutIsolatedWorker(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof document !== 'undefined' &&
+    (typeof SharedArrayBuffer === 'undefined' || !(globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated)
+  );
+}
 
 /**
  * Returns the unified singleton SQLite database instance.
  */
 export const getRawDb = (): SQLite.SQLiteDatabase => {
+  if (webSqliteUnavailable || isWebWithoutIsolatedWorker()) {
+    webSqliteUnavailable = true;
+    throw new Error('SQLite sync worker unavailable in non-isolated Web context; using webFallbackStore');
+  }
   if (!sqliteDbInstance) {
-    sqliteDbInstance = SQLite.openDatabaseSync(DB_NAME);
+    try {
+      sqliteDbInstance = SQLite.openDatabaseSync(DB_NAME);
+    } catch (err) {
+      if (typeof window !== 'undefined') {
+        webSqliteUnavailable = true;
+      }
+      throw err;
+    }
   }
   return sqliteDbInstance;
 };

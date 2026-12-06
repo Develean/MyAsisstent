@@ -5,11 +5,9 @@ import {
   ScrollView,
   TouchableOpacity,
   StyleSheet,
-  Platform,
-  StatusBar,
   AppState,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useScreenLayoutMetrics } from '../../shared/utils/layoutMetrics';
 import { useAppSelector, useAppDispatch } from '../../store/store';
 import { doesScheduleMatchDate } from '../mascot/services/aikoBrain';
 import {
@@ -195,10 +193,9 @@ export const ScheduleScreen: React.FC<ScheduleScreenProps> = ({
     setIsMonthPickerVisible(false);
   };
 
-  const insets = useSafeAreaInsets();
-  const topPadding =
-    Math.max(insets.top, Platform.OS === 'android' ? StatusBar.currentHeight || 0 : 0, 20) + 8;
-  const bottomScrollPadding = Math.max(insets.bottom, Platform.OS === 'ios' ? 24 : 12) + 88;
+  const layout = useScreenLayoutMetrics();
+  const topPadding = layout.getTopPadding(8);
+  const bottomScrollPadding = layout.bottomScrollPadding;
 
   const taskAndNotesCount = activeTasksForSection.length + notesForDay.length;
 
@@ -267,7 +264,13 @@ export const ScheduleScreen: React.FC<ScheduleScreenProps> = ({
         </WaterWaveHeader>
 
         {/* BODY CONTENT */}
-        <View style={styles.bodyWrap}>
+        <View
+          style={[
+            styles.bodyWrap,
+            layout.contentFrameStyle,
+            { paddingHorizontal: layout.horizontalPadding },
+          ]}
+        >
           {/* 2. ENLARGED DEDICATED EXAM HERO CARD (100% Exam-Focused, Cleanly Separated from Class Count!) */}
           {nearestExam && examConfig ? (
             <TouchableOpacity
@@ -305,7 +308,7 @@ export const ScheduleScreen: React.FC<ScheduleScreenProps> = ({
                 <View style={styles.examAikoBox}>
                   <AikoLiveAvatar
                     size={92}
-                    pose={nearestExam.daysLeft <= 7 ? 'fokus' : 'senang'}
+                    pose={nearestExam.daysLeft <= 7 ? 'fokus' : 'diam'}
                     annoyanceLevel={computeDeadlineAnnoyance(nearestExam.daysLeft)}
                     onDark={theme.dark}
                   />
@@ -548,6 +551,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#FFFFFF',
     letterSpacing: -0.3,
+    includeFontPadding: false,
   },
   waveRightBtns: {
     flexDirection: 'row',
@@ -581,6 +585,7 @@ const styles = StyleSheet.create({
     marginTop: -22,
     gap: 16,
     zIndex: 5,
+    elevation: 5,
   },
   examHeroCard: {
     borderRadius: 20,

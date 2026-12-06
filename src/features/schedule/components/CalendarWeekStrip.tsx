@@ -5,7 +5,7 @@ import {
   ScrollView,
   TouchableOpacity,
   StyleSheet,
-  Dimensions,
+  useWindowDimensions,
 } from 'react-native';
 
 export interface CalendarDayItem {
@@ -35,18 +35,19 @@ export const CalendarWeekStrip: React.FC<CalendarWeekStripProps> = ({
   onWave = true,
 }) => {
   const stripScrollViewRef = useRef<React.ElementRef<typeof ScrollView>>(null);
+  const { width: windowWidth } = useWindowDimensions();
 
   useEffect(() => {
     if (stripScrollViewRef.current) {
-      const windowWidth = Dimensions.get('window').width;
+      const effectiveWidth = Math.min(windowWidth, 480);
       const cardCenter = 20 + (selectedDateNum - 1) * 56 + 24;
-      const targetX = Math.max(0, cardCenter - windowWidth / 2);
+      const targetX = Math.max(0, cardCenter - effectiveWidth / 2);
       const timer = setTimeout(() => {
         stripScrollViewRef.current?.scrollTo({ x: targetX, animated: true });
       }, 120);
       return () => clearTimeout(timer);
     }
-  }, [selectedDateNum, selectedMonthIndex, selectedYear]);
+  }, [selectedDateNum, selectedMonthIndex, selectedYear, windowWidth]);
 
   return (
     <View style={styles.weekStripWrapper}>
@@ -162,12 +163,14 @@ const styles = StyleSheet.create({
   stripDayName: {
     fontSize: 10.5,
     fontWeight: '600',
+    includeFontPadding: false,
   },
   stripDateNum: {
     fontSize: 14,
     fontWeight: '700',
     marginTop: 2,
     fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
   },
   dot: {
     width: 4.5,

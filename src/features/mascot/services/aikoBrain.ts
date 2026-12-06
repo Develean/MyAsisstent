@@ -40,7 +40,8 @@ export type AikoPose =
   | 'senang'
   | 'merayakan'
   | 'tidur'
-  | 'catatan';
+  | 'catatan'
+  | 'diam';
 
 export interface AikoProactiveBrief {
   id: string;
@@ -431,7 +432,7 @@ export const buildAikoProactiveBriefs = (input: AikoBrainInput): AikoProactiveBr
       metaText: streakNote,
       message: `${greeting} ${streakNote}`,
       mood: (input.streakDays || 0) > 0 ? 'happy' : 'normal',
-      pose: (input.streakDays || 0) > 0 ? 'merayakan' : 'senang',
+      pose: (input.streakDays || 0) > 0 ? 'merayakan' : 'diam',
       cardBg: '#EFF6FF',
       cardBorder: '#BFDBFE',
       tagColor: '#1D4ED8',

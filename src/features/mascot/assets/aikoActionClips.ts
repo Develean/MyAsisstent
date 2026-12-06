@@ -13,7 +13,8 @@ export type AikoActionClipId =
   | 'doubleCelebrate'
   | 'pokeJelly'
   | 'petPurr'
-  | 'giggleShimmy';
+  | 'giggleShimmy'
+  | 'climbPeek';
 
 export interface ActionClipSample {
   /** Vertical offset in viewBox units (negative = upward leap) */
@@ -259,6 +260,44 @@ export const AIKO_ACTION_CLIPS: Record<AikoActionClipId, ActionClipDef> = {
         faceLagY: -Math.abs(shimmy) * 4,
         mouthBoost: env * 0.78,
         splashBurst: env * 0.6,
+      };
+    },
+  },
+
+  /**
+   * 7. Alternating 3-stroke climbing hoist from behind the PTT bubble rim -> soft landing cushion!
+   */
+  climbPeek: {
+    id: 'climbPeek',
+    label: 'Memanjat Bubble',
+    durationSec: 0.66,
+    sample(u) {
+      if (u <= 0 || u >= 1) return ZERO_SAMPLE;
+      if (u < 0.76) {
+        const p = u / 0.76;
+        const stroke = Math.sin(p * Math.PI * 3.0);
+        const env = Math.sin(p * Math.PI);
+        return {
+          ...ZERO_SAMPLE,
+          x: -stroke * 3.8 * env,
+          y: -Math.abs(stroke) * 4.5 * env,
+          tiltDeg: -stroke * 7.5 * env,
+          squish: Math.max(0, -Math.abs(stroke) * 0.06) + (1 - env) * 0.04,
+          crownWhipX: stroke * 7.5 * env,
+          crownWhipY: -3.5 * env,
+          faceLagY: 2.2 * env,
+          mouthBoost: 0.18 * env,
+        };
+      }
+      // Soft landing settle onto the bubble rim
+      const s = (u - 0.76) / 0.24;
+      const bounce = Math.sin(s * Math.PI);
+      return {
+        ...ZERO_SAMPLE,
+        y: bounce * 4.5,
+        squish: bounce * 0.16,
+        crownWhipY: bounce * 4.0,
+        faceLagY: bounce * 2.4,
       };
     },
   },

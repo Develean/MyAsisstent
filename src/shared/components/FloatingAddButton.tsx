@@ -146,7 +146,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     width: 64,
     height: 64,
-    top: -18,
   },
   pulseHalo: {
     position: 'absolute',

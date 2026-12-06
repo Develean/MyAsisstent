@@ -28,7 +28,7 @@ import { GoogleDriveSyncOrchestrator } from '../../features/storage/services/goo
 import { LocalNotificationService } from '../../shared/notifications/notificationService';
 import { triggerHaptic } from '../../shared/utils/haptics';
 
-const HOLD_TO_SPEAK_DELAY_MS = 90;
+const HOLD_TO_SPEAK_DELAY_MS = 250;
 const DOUBLE_TAP_WINDOW_MS = 340;
 
 export interface StatusPillState {
@@ -55,6 +55,7 @@ export function useTabPushToTalk(
   const [centerMode, setCenterMode] = useState<'voice' | 'chat'>('voice');
   const [voiceModalInputMode, setVoiceModalInputMode] = useState<'voice' | 'chat'>('chat');
   const [isTabPttListening, setIsTabPttListening] = useState(false);
+  const [isTabPttHolding, setIsTabPttHolding] = useState(false);
   const [isTabPttProcessing, setIsTabPttProcessing] = useState(false);
   const [tabPttSeconds, setTabPttSeconds] = useState(0);
   const [tabPttInterim, setTabPttInterim] = useState('');
@@ -65,7 +66,9 @@ export function useTabPushToTalk(
   const pttHoldingRef = useRef(false);
   const pttRecordingStartedRef = useRef(false);
   const pttActuallyListeningRef = useRef(false);
+  const pttDeliveredResultRef = useRef(false);
   const pttHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pttEmptyResultTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const singleTapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastTapAtRef = useRef(0);
   const statusPillTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -126,6 +129,7 @@ export function useTabPushToTalk(
       if (pttHoldTimerRef.current) clearTimeout(pttHoldTimerRef.current);
       SpeechRecognitionService.stopListening(true);
       setIsTabPttListening(false);
+      setIsTabPttHolding(false);
       setTabPttInterim('');
       setTabPttMode(null);
     }
@@ -135,6 +139,7 @@ export function useTabPushToTalk(
   useEffect(() => {
     return () => {
       if (pttHoldTimerRef.current) clearTimeout(pttHoldTimerRef.current);
+      if (pttEmptyResultTimerRef.current) clearTimeout(pttEmptyResultTimerRef.current);
       if (singleTapTimerRef.current) clearTimeout(singleTapTimerRef.current);
       if (statusPillTimerRef.current) clearTimeout(statusPillTimerRef.current);
     };
@@ -320,7 +325,10 @@ export function useTabPushToTalk(
         return;
       }
       setIsTabPttProcessing(true);
-      showStatusPill(`"${cleaned}"`, 'processing', 0);
+      showStatusPill('Aiko sedang berpikir…', 'processing', 0, {
+        badge: 'Mikir…',
+        heardTranscript: cleaned,
+      });
 
       try {
         const snapshot = buildVoiceContextSnapshot(store.getState());
@@ -364,7 +372,9 @@ export function useTabPushToTalk(
         return;
       }
       setIsTabPttProcessing(true);
-      showStatusPill('Aiko mendengarkan suaramu…', 'processing', 0);
+      showStatusPill('Aiko sedang berpikir…', 'processing', 0, {
+        badge: 'Mikir…',
+      });
 
       try {
         const snapshot = buildVoiceContextSnapshot(store.getState());
@@ -417,6 +427,12 @@ export function useTabPushToTalk(
     if (!pttHoldingRef.current || selectIsEffectiveOffline(store.getState())) return;
     pttRecordingStartedRef.current = true;
     pttActuallyListeningRef.current = false;
+    pttDeliveredResultRef.current = false;
+    if (pttEmptyResultTimerRef.current) {
+      clearTimeout(pttEmptyResultTimerRef.current);
+      pttEmptyResultTimerRef.current = null;
+    }
+    setIsTabPttHolding(true);
     SpeechRecognitionService.stopSpeaking();
     setTabPttInterim('');
     showStatusPill('Menyiapkan mikrofon…', 'processing', 0);
@@ -427,6 +443,7 @@ export function useTabPushToTalk(
         onStart: (mode) => {
           if (!pttHoldingRef.current) {
             pttActuallyListeningRef.current = false;
+            setIsTabPttHolding(false);
             dismissStatusPill();
             SpeechRecognitionService.stopListening(true);
             return;
@@ -438,23 +455,43 @@ export function useTabPushToTalk(
         },
         onInterimResult: (partial) => setTabPttInterim(partial),
         onFinalResult: (finalText) => {
+          pttDeliveredResultRef.current = true;
+          if (pttEmptyResultTimerRef.current) {
+            clearTimeout(pttEmptyResultTimerRef.current);
+            pttEmptyResultTimerRef.current = null;
+          }
+          setIsTabPttHolding(false);
           setIsTabPttListening(false);
           setTabPttMode(null);
           setTabPttInterim('');
           processHeadlessTranscript(finalText);
         },
         onAudioRecorded: (audioBase64, mimeType) => {
+          pttDeliveredResultRef.current = true;
+          if (pttEmptyResultTimerRef.current) {
+            clearTimeout(pttEmptyResultTimerRef.current);
+            pttEmptyResultTimerRef.current = null;
+          }
+          setIsTabPttHolding(false);
           setIsTabPttListening(false);
           setTabPttMode(null);
           setTabPttInterim('');
           processHeadlessAudio(audioBase64, mimeType);
         },
         onEnd: () => {
+          setIsTabPttHolding(false);
           setIsTabPttListening(false);
           setTabPttMode(null);
         },
         onError: (msg) => {
+          pttDeliveredResultRef.current = true;
+          if (pttEmptyResultTimerRef.current) {
+            clearTimeout(pttEmptyResultTimerRef.current);
+            pttEmptyResultTimerRef.current = null;
+          }
+          setIsTabPttHolding(false);
           setIsTabPttListening(false);
+          setIsTabPttProcessing(false);
           setTabPttMode(null);
           setTabPttInterim('');
           showStatusPill(msg, 'error', 3200);
@@ -467,6 +504,7 @@ export function useTabPushToTalk(
       pttHoldingRef.current = false;
       pttRecordingStartedRef.current = false;
       pttActuallyListeningRef.current = false;
+      setIsTabPttHolding(false);
       setIsTabPttListening(false);
       setTabPttMode(null);
       if (res.fallbackReason) {
@@ -505,13 +543,28 @@ export function useTabPushToTalk(
       pttRecordingStartedRef.current = false;
       pttActuallyListeningRef.current = false;
       if (!wasListening) {
+        setIsTabPttHolding(false);
+        setIsTabPttListening(false);
+        setTabPttMode(null);
         await SpeechRecognitionService.stopListening(true);
         showStatusPill('Tahan sebentar sampai muncul "Mendengarkan" lalu bicara ya.', 'info', 2600);
       } else {
+        // Transition seamlessly from Listening -> Thinking right as user releases the mic!
+        setIsTabPttProcessing(true);
+        showStatusPill('Aiko sedang berpikir…', 'processing', 0, { badge: 'Mikir…' });
+        setIsTabPttHolding(false);
+        setIsTabPttListening(false);
+        setTabPttMode(null);
         await SpeechRecognitionService.stopListening(false);
+        if (pttEmptyResultTimerRef.current) clearTimeout(pttEmptyResultTimerRef.current);
+        pttEmptyResultTimerRef.current = setTimeout(() => {
+          pttEmptyResultTimerRef.current = null;
+          if (!pttDeliveredResultRef.current) {
+            setIsTabPttProcessing(false);
+            showStatusPill('Suaramu belum terdengar jelas, tahan mic & coba lagi ya.', 'info', 2600);
+          }
+        }, 700);
       }
-      setIsTabPttListening(false);
-      setTabPttMode(null);
       return;
     }
 
@@ -576,6 +629,7 @@ export function useTabPushToTalk(
     centerMode,
     voiceModalInputMode,
     isTabPttListening,
+    isTabPttHolding,
     isTabPttProcessing,
     tabPttSeconds,
     tabPttInterim,

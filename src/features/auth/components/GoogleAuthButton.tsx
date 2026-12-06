@@ -11,7 +11,7 @@ import { Cloud } from 'lucide-react-native';
 import { useAppTheme } from '../../../shared/theme/appTheme';
 
 interface GoogleAuthButtonProps {
-  mode: 'login' | 'register';
+  mode?: 'continue' | 'login' | 'register';
   loading?: boolean;
   disabled?: boolean;
   onPress: () => void;
@@ -39,14 +39,25 @@ const GoogleLogoIcon: React.FC<{ size?: number }> = ({ size = 20 }) => (
 );
 
 export const GoogleAuthButton: React.FC<GoogleAuthButtonProps> = ({
-  mode,
+  mode = 'continue',
   loading = false,
   disabled = false,
   onPress,
 }) => {
   const theme = useAppTheme();
   const isRegister = mode === 'register';
-  const label = isRegister ? 'Daftar dengan Google' : 'Masuk dengan Google';
+  const label =
+    mode === 'continue'
+      ? 'Lanjutkan dengan Google'
+      : isRegister
+        ? 'Daftar dengan Google'
+        : 'Masuk dengan Google';
+  const hintText =
+    mode === 'continue'
+      ? 'Jadwal, tugas & streak otomatis tersinkron ke Google Drive pribadimu'
+      : isRegister
+        ? 'Penyimpanan data langsung terhubung ke Google Drive akunmu'
+        : 'Otomatis memulihkan jadwal & tugas dari Google Drive akunmu';
 
   return (
     <View style={styles.wrapper}>
@@ -78,9 +89,7 @@ export const GoogleAuthButton: React.FC<GoogleAuthButtonProps> = ({
       <View style={styles.storageHintRow}>
         <Cloud size={13} color={theme.accent} style={{ marginRight: 5 }} />
         <Text style={[styles.storageHintText, { color: theme.textMuted }]}>
-          {isRegister
-            ? 'Penyimpanan data langsung terhubung ke Google Drive akunmu'
-            : 'Otomatis memulihkan jadwal & tugas dari Google Drive akunmu'}
+          {hintText}
         </Text>
       </View>
     </View>
@@ -121,6 +130,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#0F1B33',
     letterSpacing: -0.2,
+    includeFontPadding: false,
   },
   loadingRow: {
     flexDirection: 'row',
@@ -145,6 +155,9 @@ const styles = StyleSheet.create({
     fontWeight: '500',
     color: '#475569',
     textAlign: 'center',
+    flexShrink: 1,
+    lineHeight: 16,
+    includeFontPadding: false,
   },
 });
 

@@ -209,6 +209,8 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#D6EEFF',
     letterSpacing: 0.3,
+    flexShrink: 1,
+    includeFontPadding: false,
   },
   metaBadgePill: {
     backgroundColor: 'rgba(255, 255, 255, 0.16)',
@@ -221,6 +223,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#FFFFFF',
     letterSpacing: 0.1,
+    includeFontPadding: false,
   },
   headline: {
     marginTop: 6,
@@ -229,6 +232,7 @@ const styles = StyleSheet.create({
     lineHeight: 24,
     color: '#FFFFFF',
     letterSpacing: -0.2,
+    includeFontPadding: false,
   },
   subMeta: {
     marginTop: 3,
@@ -236,6 +240,7 @@ const styles = StyleSheet.create({
     fontWeight: '500',
     lineHeight: 17,
     color: '#D6ECFF',
+    includeFontPadding: false,
   },
   ctaBtn: {
     marginTop: 12,
@@ -252,6 +257,7 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     fontWeight: '700',
     color: '#0E1B33',
+    includeFontPadding: false,
   },
   rightCol: {
     alignItems: 'center',

@@ -5,12 +5,10 @@ import {
   TouchableOpacity,
   StyleSheet,
   ScrollView,
-  Platform,
-  StatusBar,
   Alert,
   AppState,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useScreenLayoutMetrics } from '../../shared/utils/layoutMetrics';
 import { useAppSelector, useAppDispatch } from '../../store/store';
 import {
   setDuration,
@@ -245,12 +243,11 @@ export const FocusScreen: React.FC = () => {
     ? 'merayakan'
     : focus.isRunning
       ? 'fokus'
-      : 'senang';
+      : 'diam';
 
-  const insets = useSafeAreaInsets();
-  const topPadding =
-    Math.max(insets.top, Platform.OS === 'android' ? StatusBar.currentHeight || 0 : 0, 20) + 6;
-  const bottomScrollPadding = Math.max(insets.bottom, Platform.OS === 'ios' ? 24 : 12) + 88;
+  const layout = useScreenLayoutMetrics();
+  const topPadding = layout.getTopPadding(6);
+  const bottomScrollPadding = layout.bottomScrollPadding;
 
   return (
     <View style={[styles.safeArea, { backgroundColor: theme.canvas }]}>
@@ -292,7 +289,13 @@ export const FocusScreen: React.FC = () => {
         </WaterWaveHeader>
 
         {/* BODY CONTENT */}
-        <View style={styles.bodyWrap}>
+        <View
+          style={[
+            styles.bodyWrap,
+            layout.contentFrameStyle,
+            { paddingHorizontal: layout.horizontalPadding },
+          ]}
+        >
           {/* 2. SPLIT TIMER & PROGRESSIVE DURATION-SCALED EXP CARD */}
           <View
             style={[
@@ -535,6 +538,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
     fontVariant: ['tabular-nums'],
     letterSpacing: -0.5,
+    includeFontPadding: false,
   },
   progressTrack: {
     marginTop: 8,
@@ -600,6 +604,7 @@ const styles = StyleSheet.create({
   primaryCtaText: {
     fontSize: 13.5,
     fontWeight: '700',
+    includeFontPadding: false,
   },
   resetBtn: {
     width: 44,

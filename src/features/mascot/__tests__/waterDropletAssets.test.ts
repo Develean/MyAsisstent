@@ -43,6 +43,21 @@ import {
   buildMidFlamePath,
   buildOuterFlamePath,
 } from '../assets/livingFlamePaths';
+import {
+  approachFloatingLimbs,
+  computeTargetFloatingLimbs,
+  createInitialLimbsPose,
+  DEW_FIST_PATH,
+  DEW_FOOT_PATH,
+  DEW_MITTEN_LEFT_PATH,
+  DEW_MITTEN_RIGHT_PATH,
+} from '../assets/aikoLimbAssets';
+import {
+  buildMorphBodySvgPath,
+  lerpMorphVertices,
+  MORPH_BODY_SHAPES,
+  resolveMorphBodyPoseKey,
+} from '../assets/aikoMorphBodyAssets';
 
 describe('Water-Droplet Aiko Modular Animation Assets', () => {
   it('provides 8 watertight 6-segment liquid body morph silhouettes', () => {
@@ -125,9 +140,9 @@ describe('Water-Droplet Aiko Modular Animation Assets', () => {
     expect(dropBurstCount).toBe(6);
   });
 
-  it('continuously spring-interpolates all 16 parametric rig states with zero snapping', () => {
+  it('continuously spring-interpolates all 17 parametric rig states with zero snapping', () => {
     const stateIds = Object.keys(PARAMETRIC_POSES) as AikoRigStateId[];
-    expect(stateIds.length).toBe(16);
+    expect(stateIds.length).toBe(17);
 
     const live = cloneParametricValues(PARAMETRIC_POSES.senang);
     const target = PARAMETRIC_POSES.tidur;
@@ -184,9 +199,9 @@ describe('Water-Droplet Aiko Modular Animation Assets', () => {
     expect(resolveParametricStateId({ isSpeaking: true })).toBe('speaking');
   });
 
-  it('samples all 6 choreographed multi-beat Disney-12-Principles action clips smoothly', () => {
+  it('samples all 7 choreographed multi-beat Disney-12-Principles action clips smoothly', () => {
     const clipIds = Object.keys(AIKO_ACTION_CLIPS) as AikoActionClipId[];
-    expect(clipIds.length).toBe(6);
+    expect(clipIds.length).toBe(7);
 
     for (const id of clipIds) {
       const def = AIKO_ACTION_CLIPS[id];
@@ -328,5 +343,142 @@ describe('Water-Droplet Aiko Modular Animation Assets', () => {
     expect(outer1).not.toBe(outer0);
     expect(mid0.startsWith('M') && mid0.endsWith('Z') && !mid0.includes('NaN')).toBe(true);
     expect(core0.startsWith('M') && core0.endsWith('Z') && !core0.includes('NaN')).toBe(true);
+  });
+
+  it('computes attached droplet hands & feet with open/clenched swap across moods and greet reveal', () => {
+    expect(DEW_MITTEN_LEFT_PATH.startsWith('M') && DEW_MITTEN_LEFT_PATH.endsWith('Z')).toBe(true);
+    expect(DEW_MITTEN_RIGHT_PATH.startsWith('M') && DEW_MITTEN_RIGHT_PATH.endsWith('Z')).toBe(true);
+    expect(DEW_FIST_PATH.startsWith('M') && DEW_FIST_PATH.endsWith('Z')).toBe(true);
+    expect(DEW_FOOT_PATH.startsWith('M') && DEW_FOOT_PATH.endsWith('Z')).toBe(true);
+
+    // Fokus swaps to akimbo hands-on-hips + bent stomping right leg
+    const fokusLimbs = computeTargetFloatingLimbs({
+      stateId: 'fokus',
+      t: 0.5,
+      annoyanceLevel: 0.9,
+      bodyX: 0,
+      bodyY: 0,
+      tiltDeg: 0,
+      squish: 0,
+      activeClip: null,
+      greetActive: false,
+      greetElapsed: 0,
+    });
+    expect(fokusLimbs.clenched).toBe(true);
+    expect(fokusLimbs.stompRight).toBe(true);
+
+    // Merayakan raises both open liquid arms high cheering
+    const celebrateLimbs = computeTargetFloatingLimbs({
+      stateId: 'merayakan',
+      t: 0.3,
+      bodyX: 0,
+      bodyY: 0,
+      tiltDeg: 0,
+      squish: 0,
+      activeClip: null,
+      greetActive: false,
+      greetElapsed: 0,
+    });
+    expect(celebrateLimbs.clenched).toBe(false);
+    expect(celebrateLimbs.stompRight).toBe(false);
+    expect(celebrateLimbs.handL.rotDeg).toBeGreaterThan(30);
+    expect(celebrateLimbs.handR.rotDeg).toBeLessThan(-30);
+
+    // Sedih droops both arms downward & turns feet slightly inward
+    const sadLimbs = computeTargetFloatingLimbs({
+      stateId: 'sedih',
+      t: 0.4,
+      bodyX: 0,
+      bodyY: 0,
+      tiltDeg: 0,
+      squish: 0,
+      activeClip: null,
+      greetActive: false,
+      greetElapsed: 0,
+    });
+    expect(sadLimbs.handL.rotDeg).toBeLessThan(-65);
+    expect(sadLimbs.handR.rotDeg).toBeGreaterThan(65);
+    expect(sadLimbs.footL.rotDeg).toBeLessThan(0);
+    expect(sadLimbs.footR.rotDeg).toBeGreaterThan(0);
+
+    // Hidden during sky raindrop fall (< 1.50s), visible after morph reveal (> 1.88s)
+    const fallingLimbs = computeTargetFloatingLimbs({
+      stateId: 'senang',
+      t: 0.8,
+      bodyX: 0,
+      bodyY: 0,
+      tiltDeg: 0,
+      squish: 0,
+      activeClip: null,
+      greetActive: true,
+      greetElapsed: 0.8,
+    });
+    expect(fallingLimbs.handL.opacity).toBe(0);
+
+    const live = createInitialLimbsPose();
+    approachFloatingLimbs(live, fokusLimbs, 0.05, 15);
+    expect(live.clenched).toBe(true);
+    expect(live.stompRight).toBe(true);
+    expect(fokusLimbs.footR.scale).toBeGreaterThan(1.0);
+
+    // Tidur retracts arms & legs completely so only the sleeping teardrop body drops down
+    const sleepLimbs = computeTargetFloatingLimbs({
+      stateId: 'tidur',
+      t: 1.0,
+      bodyX: 0,
+      bodyY: 0,
+      tiltDeg: 0,
+      squish: 0,
+      activeClip: null,
+      greetActive: false,
+      greetElapsed: 0,
+    });
+    expect(sleepLimbs.handL.opacity).toBe(0);
+    expect(sleepLimbs.handR.opacity).toBe(0);
+    expect(sleepLimbs.footL.opacity).toBe(0);
+    expect(sleepLimbs.footR.opacity).toBe(0);
+    expect(PARAMETRIC_POSES.tidur.bodyBaseY).toBeGreaterThanOrEqual(20);
+  });
+
+  it('morphs all 9 one-piece 18-vertex MorphAiko silhouettes continuously without NaN', () => {
+    const keys = Object.keys(MORPH_BODY_SHAPES) as Array<keyof typeof MORPH_BODY_SHAPES>;
+    expect(keys.length).toBe(9);
+    for (const k of keys) {
+      expect(MORPH_BODY_SHAPES[k].length).toBe(108);
+      const d = buildMorphBodySvgPath(MORPH_BODY_SHAPES[k], {
+        scaleX: 1.04,
+        scaleY: 0.96,
+        armSway: 0.5,
+        waveSwing: k === 'wave' ? 0.85 : 0,
+      });
+      expect(d.startsWith('M')).toBe(true);
+      expect(d.endsWith('Z')).toBe(true);
+      expect(d.includes('NaN')).toBe(false);
+    }
+
+    // Active waveSwing & climbPeek deform real one-piece arms cleanly without NaN
+    const waveLeft = buildMorphBodySvgPath(MORPH_BODY_SHAPES.wave, { waveSwing: -1 });
+    const waveRight = buildMorphBodySvgPath(MORPH_BODY_SHAPES.wave, { waveSwing: 1 });
+    expect(waveLeft).not.toBe(waveRight);
+
+    const climbLeft = buildMorphBodySvgPath(MORPH_BODY_SHAPES.rest, { climbPhase: 1, climbStrength: 1 });
+    const climbRight = buildMorphBodySvgPath(MORPH_BODY_SHAPES.rest, { climbPhase: -1, climbStrength: 1 });
+    expect(climbLeft).not.toBe(climbRight);
+    expect(climbLeft.includes('NaN')).toBe(false);
+    expect(climbRight.includes('NaN')).toBe(false);
+    expect(resolveMorphBodyPoseKey('listening', 'climbPeek')).toBe('rest');
+
+    const out = new Array<number>(108);
+    lerpMorphVertices(MORPH_BODY_SHAPES.listen, MORPH_BODY_SHAPES.think, 0.5, out);
+    const midPath = buildMorphBodySvgPath(out);
+    expect(midPath.startsWith('M') && midPath.endsWith('Z') && !midPath.includes('NaN')).toBe(true);
+
+    expect(resolveMorphBodyPoseKey('diam', null)).toBe('rest');
+    expect(resolveMorphBodyPoseKey('menyapa', null)).toBe('wave');
+    expect(resolveMorphBodyPoseKey('listening', null)).toBe('listen');
+    expect(resolveMorphBodyPoseKey('catatan', null)).toBe('think');
+    expect(resolveMorphBodyPoseKey('fokus', null)).toBe('akimbo');
+    expect(resolveMorphBodyPoseKey('tidur', null)).toBe('armless');
+    expect(resolveMorphBodyPoseKey('merayakan', null)).toBe('cheer');
   });
 });

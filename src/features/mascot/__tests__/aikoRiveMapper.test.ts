@@ -12,7 +12,7 @@ import {
 } from '../services/aikoRiveMapper';
 
 describe('aikoRiveMapper - AikoStateMachine & AikoViewModel Contract', () => {
-  it('matches exact Rive artboard, state machine, ViewModel, and 16 stateId numbers (0..15)', () => {
+  it('matches exact Rive artboard, state machine, ViewModel, and 17 stateId numbers (0..16 incl. diam)', () => {
     expect(AIKO_RIVE_ARTBOARD).toBe('Aiko');
     expect(AIKO_RIVE_STATE_MACHINE).toBe('AikoStateMachine');
     expect(AIKO_RIVE_VIEW_MODEL).toBe('AikoViewModel');
@@ -34,9 +34,10 @@ describe('aikoRiveMapper - AikoStateMachine & AikoViewModel Contract', () => {
       'menyapa',
       'mengingatkan',
       'mengetik',
+      'diam',
     ] as const;
 
-    expect(Object.keys(AIKO_STATE_ID_TO_NUMBER).length).toBe(16);
+    expect(Object.keys(AIKO_STATE_ID_TO_NUMBER).length).toBe(17);
     expectedOrder.forEach((key, idx) => {
       expect(AIKO_STATE_ID_TO_NUMBER[key]).toBe(idx);
     });

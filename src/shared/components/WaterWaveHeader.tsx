@@ -66,10 +66,10 @@ export const WaterWaveHeader: React.FC<WaterWaveHeaderProps> = ({
 
       <View style={styles.content}>{children}</View>
 
-      {/* Organic curved bottom water wave transitioning into screen canvas */}
+      {/* Organic curved bottom water wave transitioning into screen canvas (extra 2px bleed removes Android fractional-DPI seam) */}
       <View style={styles.waveBottom} pointerEvents="none">
-        <Svg width="100%" height={24} viewBox="0 0 300 24" preserveAspectRatio="none">
-          <Path d="M0,10 Q75,24 150,12 T300,10 L300,24 L0,24 Z" fill={canvasColor} />
+        <Svg width="100%" height={26} viewBox="0 0 300 26" preserveAspectRatio="none">
+          <Path d="M0,10 Q75,24 150,12 T300,10 L300,26 L0,26 Z" fill={canvasColor} />
         </Svg>
       </View>
     </View>
@@ -84,6 +84,9 @@ const styles = StyleSheet.create({
   },
   content: {
     zIndex: 2,
+    width: '100%',
+    maxWidth: 480,
+    alignSelf: 'center',
   },
   ripplesWrap: {
     position: 'absolute',
@@ -102,8 +105,8 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 0,
     right: 0,
-    bottom: -1,
-    height: 24,
+    bottom: -2,
+    height: 26,
     zIndex: 3,
   },
 });
