@@ -60,7 +60,11 @@ const MainAppContent: React.FC = () => {
 
   const handleNavigateTab = useCallback((tab: string) => {
     if (navigationRef.isReady()) {
-      navigationRef.navigate(tab as keyof RootTabParamList);
+      if (tab === 'Fokus') {
+        navigationRef.navigate('Fokus', { section: 'fokus', nonce: Date.now() });
+      } else {
+        navigationRef.navigate(tab as any);
+      }
     }
   }, []);
 

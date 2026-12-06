@@ -146,7 +146,7 @@ export const WeeklyStudyChart: React.FC<WeeklyStudyChartProps> = ({ dailyFocusMi
 
 const styles = StyleSheet.create({
   card: {
-    borderRadius: 18,
+    borderRadius: 20,
     borderWidth: 1,
     padding: 16,
   },

@@ -13,20 +13,20 @@ import {
 } from 'react-native';
 import { HomeScreen } from '../../features/home/HomeScreen';
 import { ScheduleScreen } from '../../features/schedule/ScheduleScreen';
-import { FocusScreen } from '../../features/focus/FocusScreen';
+import { LearnHubScreen, LearnHubSection } from '../../features/learn/LearnHubScreen';
 import { ProfileScreen } from '../../features/profile/ProfileScreen';
 import { FloatingAddButton } from '../components/FloatingAddButton';
 import { useAppTheme } from '../theme/appTheme';
 import { useReducedMotion } from '../../features/mascot/moments/useReducedMotion';
 import { triggerHaptic } from '../utils/haptics';
 import { useScreenLayoutMetrics } from '../utils/layoutMetrics';
-import { Home, Calendar, Clock, User } from 'lucide-react-native';
+import { Home, Calendar, BookOpen, User } from 'lucide-react-native';
 
 export type RootTabParamList = {
   Beranda: undefined;
   Jadwal: undefined;
   TambahPlaceholder: undefined;
-  Fokus: undefined;
+  Fokus: { section?: LearnHubSection; nonce?: number } | undefined;
   Profil: undefined;
 };
 
@@ -43,7 +43,7 @@ const TAB_META: Record<
 > = {
   Beranda: { label: 'Beranda', Icon: Home },
   Jadwal: { label: 'Jadwal', Icon: Calendar },
-  Fokus: { label: 'Fokus', Icon: Clock },
+  Fokus: { label: 'Belajar', Icon: BookOpen },
   Profil: { label: 'Profil', Icon: User },
 };
 
@@ -389,9 +389,14 @@ const LiquidSlidingTabBar: React.FC<BottomTabBarProps & LiquidTabBarExtraProps> 
                 target: route.key,
                 canPreventDefault: true,
               });
-              if (!isFocused && !event.defaultPrevented) {
-                triggerHaptic('selection');
-                navigation.navigate(route.name);
+              if (!event.defaultPrevented) {
+                if (route.name === 'Fokus') {
+                  triggerHaptic('selection');
+                  navigation.navigate('Fokus', { section: 'pustaka', nonce: Date.now() });
+                } else if (!isFocused) {
+                  triggerHaptic('selection');
+                  navigation.navigate(route.name);
+                }
               }
             };
 
@@ -471,7 +476,13 @@ export const BottomTabNavigator: React.FC<BottomTabNavigatorProps> = ({
             {...props}
             onOpenAddModal={onOpenAddModal}
             onOpenAikoVoice={() => onOpenAikoVoice(centerMode)}
-            onNavigateTab={(tab) => props.navigation.navigate(tab as any)}
+            onNavigateTab={(tab) => {
+              if (tab === 'Fokus') {
+                props.navigation.navigate('Fokus', { section: 'fokus', nonce: Date.now() });
+              } else {
+                props.navigation.navigate(tab as any);
+              }
+            }}
           />
         )}
       </Tab.Screen>
@@ -487,7 +498,7 @@ export const BottomTabNavigator: React.FC<BottomTabNavigatorProps> = ({
 
       <Tab.Screen name="TambahPlaceholder" component={DummyAddScreen} />
 
-      <Tab.Screen name="Fokus" component={FocusScreen} />
+      <Tab.Screen name="Fokus" component={LearnHubScreen} />
 
       <Tab.Screen name="Profil" component={ProfileScreen} />
     </Tab.Navigator>

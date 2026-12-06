@@ -59,7 +59,7 @@ const getNowTimeStr = () => {
 
 interface ScheduleScreenProps {
   onOpenAddSubjectModal?: () => void;
-  navigation?: { navigate: (tab: string) => void };
+  navigation?: { navigate: (tab: string, params?: Record<string, any>) => void };
 }
 
 export const ScheduleScreen: React.FC<ScheduleScreenProps> = ({
@@ -497,14 +497,18 @@ export const ScheduleScreen: React.FC<ScheduleScreenProps> = ({
         task={selectedTask}
         visible={!!selectedTask}
         onClose={() => setSelectedTask(null)}
-        onStartFocus={() => navigation?.navigate('Fokus')}
+        onStartFocus={() =>
+          navigation?.navigate('Fokus', { section: 'fokus', nonce: Date.now() })
+        }
       />
 
       <ExamDetailModal
         exam={selectedExam}
         visible={!!selectedExam}
         onClose={() => setSelectedExam(null)}
-        onStartFocus={() => navigation?.navigate('Fokus')}
+        onStartFocus={() =>
+          navigation?.navigate('Fokus', { section: 'fokus', nonce: Date.now() })
+        }
       />
 
       <AddExamModal

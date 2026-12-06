@@ -30,7 +30,15 @@ import { LocalDataRepository } from '../../db/repository';
 import { LocalNotificationService } from '../../shared/notifications/notificationService';
 import { generateId } from '../../shared/utils/idGenerator';
 import { triggerHaptic } from '../../shared/utils/haptics';
-import { Play, Pause, RotateCcw, ChevronDown, SlidersHorizontal } from 'lucide-react-native';
+import {
+  Play,
+  Pause,
+  RotateCcw,
+  ChevronDown,
+  SlidersHorizontal,
+  CheckCircle2,
+  BookOpen,
+} from 'lucide-react-native';
 import { ActionFeedbackToast, ToastType } from '../../shared/components/ActionFeedbackToast';
 import { WaterWaveHeader } from '../../shared/components/WaterWaveHeader';
 import { useAppTheme } from '../../shared/theme/appTheme';
@@ -44,8 +52,36 @@ import { getAikoFocusBrief } from '../mascot/services/aikoBrain';
 import { calculateFocusExp, FocusExpBreakdown } from './focusExp';
 import { FocusCelebrationOverlay } from '../mascot/moments/FocusCelebrationOverlay';
 import { revealPendingStreakCelebration } from '../user/userSlice';
+import { CATEGORY_MAP, MicroBook } from '../learn/data/mockBooks';
+import { BookReadingStatus } from '../learn/services/bookProgress';
+import { TopicBookIllustration } from '../learn/components/TopicBookIllustration';
 
-export const FocusScreen: React.FC = () => {
+export interface FocusSyncedBook {
+  book: MicroBook;
+  status: BookReadingStatus;
+  readChaptersCount: number;
+}
+
+export interface FocusScreenProps {
+  /** Shared masthead rendered by LearnHubScreen so Pustaka & Fokus align without layout jump */
+  embeddedHeader?: React.ReactNode;
+  /** Synced active or next-up micro-book from Belajar Pustaka */
+  companionBook?: FocusSyncedBook | null;
+  /** Overall Belajar catalog reading completion stats */
+  readingStats?: { completed: number; total: number };
+  /** Opens a micro-book directly while keeping the focus session alive */
+  onOpenBook?: (book: MicroBook) => void;
+  /** Switches to the Pustaka section */
+  onOpenPustaka?: () => void;
+}
+
+export const FocusScreen: React.FC<FocusScreenProps> = ({
+  embeddedHeader,
+  companionBook,
+  readingStats,
+  onOpenBook,
+  onOpenPustaka,
+}) => {
   const dispatch = useAppDispatch();
   const theme = useAppTheme();
   const focus = useAppSelector((state) => state.focus);
@@ -246,97 +282,463 @@ export const FocusScreen: React.FC = () => {
       : 'diam';
 
   const layout = useScreenLayoutMetrics();
-  const topPadding = layout.getTopPadding(6);
+  const isEmbedded = Boolean(embeddedHeader);
+  const topPadding = layout.getTopPadding(isEmbedded ? 10 : 6);
   const bottomScrollPadding = layout.bottomScrollPadding;
 
-  return (
-    <View style={[styles.safeArea, { backgroundColor: theme.canvas }]}>
-      <ScrollView
-        contentContainerStyle={{ paddingBottom: bottomScrollPadding }}
-        showsVerticalScrollIndicator={false}
-      >
-        {/* 1. CLEAR-WATER WAVE HEADER WITH LIVING TRANSLUCENT AIKO */}
-        <WaterWaveHeader
-          waveStart={theme.waveStart}
-          waveEnd={theme.waveEnd}
-          canvasColor={theme.canvas}
-          paddingTop={topPadding}
-          paddingBottom={34}
-          showRipples
-          rippleAlign="center"
-        >
-          <View style={styles.waveCenter}>
+  const focusStatusMeta = sessionCompletedCelebration
+    ? {
+        label: 'Tuntas',
+        bg: theme.dark ? 'rgba(34, 197, 94, 0.24)' : 'rgba(220, 252, 231, 0.94)',
+        text: theme.dark ? '#86EFAC' : '#15803D',
+        dot: '#22C55E',
+      }
+    : focus.isRunning
+      ? {
+          label: 'Aktif',
+          bg: theme.dark ? 'rgba(34, 197, 94, 0.22)' : 'rgba(220, 252, 231, 0.94)',
+          text: theme.dark ? '#86EFAC' : '#15803D',
+          dot: '#22C55E',
+        }
+      : {
+          label: 'Siap',
+          bg: theme.dark ? 'rgba(56, 189, 248, 0.2)' : 'rgba(255, 255, 255, 0.72)',
+          text: theme.dark ? '#7DD3FC' : '#1D4ED8',
+          dot: '#2563EB',
+        };
+
+  const heroBg = theme.dark ? '#162544' : '#DCE9FF';
+  const heroOutline = theme.dark ? 'rgba(191, 219, 254, 0.26)' : 'rgba(14, 27, 51, 0.22)';
+  const heroTitleColor = theme.dark ? '#F1F5FF' : '#121D33';
+  const heroSubColor = theme.dark ? '#CBD5E1' : '#334155';
+
+  const companionCat = companionBook ? CATEGORY_MAP[companionBook.book.category] : null;
+  const companionCta =
+    companionBook?.status === 'reading'
+      ? 'LANJUT'
+      : companionBook?.status === 'completed'
+        ? 'ULANG'
+        : 'BACA';
+
+  const renderEmbeddedHeroCard = () => (
+    <View style={styles.heroSlotWrap}>
+      {/* Signature offset dark-ink wireframe outline matching Belajar BookDiscoveryCard */}
+      <View
+        pointerEvents="none"
+        style={[
+          styles.heroWireframeBack,
+          { borderColor: heroOutline },
+        ]}
+      />
+
+      <View style={[styles.heroCardSurface, { backgroundColor: heroBg }]}>
+        {/* Top Row: Subject / Task selector pill left + Live status pill right */}
+        <View style={styles.heroTopRow}>
+          <TouchableOpacity
+            style={[
+              styles.heroTagPill,
+              {
+                backgroundColor: theme.dark
+                  ? 'rgba(255,255,255,0.1)'
+                  : 'rgba(255,255,255,0.74)',
+              },
+            ]}
+            onPress={() => {
+              triggerHaptic('selection');
+              setIsTaskPickerOpen(true);
+            }}
+            activeOpacity={0.82}
+            accessibilityRole="button"
+            accessibilityLabel="Pilih tugas atau sesi fokus"
+          >
+            <View style={[styles.heroTagDot, { backgroundColor: theme.accent }]} />
+            <Text
+              style={[
+                styles.heroTagText,
+                { color: theme.dark ? '#E2E8F0' : '#1E293B' },
+              ]}
+              numberOfLines={1}
+            >
+              {getTaskSubjectName(activeTask)}
+            </Text>
+            <ChevronDown size={13} color={theme.dark ? '#CBD5E1' : '#334155'} strokeWidth={2.4} />
+          </TouchableOpacity>
+
+          <View style={[styles.heroStatusPill, { backgroundColor: focusStatusMeta.bg }]}>
+            {sessionCompletedCelebration ? (
+              <CheckCircle2 size={11} color={focusStatusMeta.text} strokeWidth={2.5} />
+            ) : (
+              <View style={[styles.heroStatusDot, { backgroundColor: focusStatusMeta.dot }]} />
+            )}
+            <Text style={[styles.heroStatusText, { color: focusStatusMeta.text }]}>
+              {focusStatusMeta.label}
+            </Text>
+          </View>
+        </View>
+
+        {/* Center Stage: Live Aiko + Crisp Tabular Timer & Target EXP */}
+        <View style={styles.heroMainRow}>
+          <View
+            style={[
+              styles.aikoHalo,
+              {
+                backgroundColor: theme.dark
+                  ? 'rgba(56, 189, 248, 0.12)'
+                  : 'rgba(255, 255, 255, 0.56)',
+              },
+            ]}
+          >
             <AikoLiveAvatar
-              size={92}
-              onDark
+              size={84}
+              onDark={theme.dark}
               pose={aikoPose}
               mood={aikoFocus.mood}
             />
-            <TouchableOpacity
-              style={styles.waveTitleBtn}
-              onPress={() => setIsTaskPickerOpen(true)}
-              activeOpacity={0.82}
-            >
-              <Text style={styles.waveTitle} numberOfLines={1}>
-                Mode fokus · {getTaskSubjectName(activeTask)}
-              </Text>
-              <ChevronDown size={15} color="#D6ECFF" />
-            </TouchableOpacity>
-            <Text style={styles.waveSub} numberOfLines={1}>
-              {activeTask ? activeTask.title : 'Ketuk di atas untuk hubungkan tugas'}
+          </View>
+
+          <View style={styles.heroTimerCol}>
+            <Text style={[styles.heroTimerCaption, { color: heroSubColor }]}>
+              Timer fokus
+            </Text>
+            <Text style={[styles.heroTimerDigits, { color: heroTitleColor }]}>
+              {timeString}
+            </Text>
+            <Text style={[styles.heroTaskSubtitle, { color: heroSubColor }]} numberOfLines={1}>
+              {activeTask ? activeTask.title : 'Ketuk tag di atas untuk hubungkan tugas'}
             </Text>
           </View>
-        </WaterWaveHeader>
+        </View>
+
+        {/* Progress track when session is active/paused mid-way */}
+        {progressRatio > 0 ? (
+          <View
+            style={[
+              styles.heroProgressTrack,
+              {
+                backgroundColor: theme.dark
+                  ? 'rgba(255,255,255,0.12)'
+                  : 'rgba(14,27,51,0.1)',
+              },
+            ]}
+          >
+            <View
+              style={[
+                styles.heroProgressFill,
+                {
+                  width: `${Math.round(progressRatio * 100)}%`,
+                  backgroundColor: theme.accent,
+                },
+              ]}
+            />
+          </View>
+        ) : null}
+
+        {/* Bottom Meta Strip: Target EXP + Bonus note */}
+        <View
+          style={[
+            styles.heroFooterStrip,
+            {
+              backgroundColor: theme.dark
+                ? 'rgba(13, 22, 40, 0.55)'
+                : 'rgba(255, 255, 255, 0.68)',
+              borderColor: theme.dark
+                ? 'rgba(255,255,255,0.08)'
+                : 'rgba(14,27,51,0.06)',
+            },
+          ]}
+        >
+          <View style={styles.heroFooterLeft}>
+            <Text style={[styles.heroFooterLabel, { color: heroSubColor }]}>
+              Target selesai
+            </Text>
+            <Text style={[styles.heroFooterNote, { color: theme.dark ? '#94A3B8' : '#475569' }]}>
+              {expSub}
+            </Text>
+          </View>
+          <View
+            style={[
+              styles.heroExpBadge,
+              {
+                backgroundColor: theme.dark ? '#0F1A2E' : '#FFFFFF',
+                borderColor: theme.dark
+                  ? 'rgba(255,255,255,0.14)'
+                  : 'rgba(15,23,42,0.06)',
+              },
+            ]}
+          >
+            <Text style={[styles.heroExpBadgeText, { color: theme.accent }]}>
+              +{exp.totalExp} XP
+            </Text>
+          </View>
+        </View>
+      </View>
+    </View>
+  );
+
+  const renderCompanionBookCard = () => {
+    if (!companionBook || !companionCat || !onOpenBook) return null;
+    const { book, status, readChaptersCount } = companionBook;
+    const bookProgressRatio =
+      status === 'completed'
+        ? 1
+        : status === 'reading' && book.chapters.length > 0
+          ? Math.max(0.18, Math.min(0.95, readChaptersCount / book.chapters.length))
+          : 0;
+
+    return (
+      <View
+        style={[
+          styles.companionCard,
+          { backgroundColor: theme.surface, borderColor: theme.border },
+        ]}
+      >
+        <View style={styles.companionHeaderRow}>
+          <View style={styles.companionTitleWrap}>
+            <BookOpen size={14} color={theme.accent} strokeWidth={2.2} />
+            <Text style={[styles.companionHeaderTitle, { color: theme.text }]}>
+              {status === 'reading' ? 'Lanjut baca saat fokus' : 'Bacaan pendamping fokus'}
+            </Text>
+          </View>
+          {readingStats ? (
+            <TouchableOpacity
+              onPress={() => {
+                triggerHaptic('selection');
+                onOpenPustaka?.();
+              }}
+              style={[styles.companionCountPill, { backgroundColor: theme.accentSoft }]}
+              activeOpacity={0.82}
+            >
+              <Text style={[styles.companionCountText, { color: theme.accentSoftText }]}>
+                {readingStats.completed}/{readingStats.total} buku
+              </Text>
+            </TouchableOpacity>
+          ) : null}
+        </View>
+
+        <TouchableOpacity
+          onPress={() => {
+            triggerHaptic('light');
+            onOpenBook(book);
+          }}
+          activeOpacity={0.86}
+          style={[
+            styles.companionBookRow,
+            {
+              backgroundColor: theme.dark ? companionCat.cardBgDark : companionCat.cardBgLight,
+              borderColor: theme.dark ? companionCat.inkOutlineDark : 'rgba(14,27,51,0.07)',
+            },
+          ]}
+        >
+          <View
+            style={[
+              styles.companionThumb,
+              {
+                backgroundColor: theme.dark
+                  ? 'rgba(255,255,255,0.08)'
+                  : 'rgba(255,255,255,0.68)',
+              },
+            ]}
+          >
+            <TopicBookIllustration
+              category={book.category}
+              variant={book.illustrationVariant}
+              size={38}
+            />
+          </View>
+
+          <View style={styles.companionInfo}>
+            <View style={styles.companionMetaRow}>
+              <View style={[styles.companionCatDot, { backgroundColor: companionCat.accent }]} />
+              <Text
+                style={[
+                  styles.companionCatLabel,
+                  { color: theme.dark ? '#CBD5E1' : '#334155' },
+                ]}
+              >
+                {companionCat.shortLabel} ·{' '}
+                {status === 'reading'
+                  ? `Bab ${Math.max(1, readChaptersCount)}/${book.chapters.length}`
+                  : status === 'completed'
+                    ? 'Selesai'
+                    : `${book.chapters.length} bab · ${book.readMinutes} mnt`}
+              </Text>
+            </View>
+            <Text
+              style={[
+                styles.companionBookTitle,
+                { color: theme.dark ? '#F1F5FF' : '#121D33' },
+              ]}
+              numberOfLines={1}
+            >
+              {book.title}
+            </Text>
+            {bookProgressRatio > 0 ? (
+              <View
+                style={[
+                  styles.companionProgressTrack,
+                  {
+                    backgroundColor: theme.dark
+                      ? 'rgba(255,255,255,0.12)'
+                      : 'rgba(14,27,51,0.1)',
+                  },
+                ]}
+              >
+                <View
+                  style={[
+                    styles.companionProgressFill,
+                    {
+                      width: `${Math.round(bookProgressRatio * 100)}%`,
+                      backgroundColor:
+                        status === 'completed' ? '#22C55E' : companionCat.accent,
+                    },
+                  ]}
+                />
+              </View>
+            ) : null}
+          </View>
+
+          <View
+            style={[
+              styles.companionCtaPill,
+              {
+                backgroundColor: theme.dark ? '#0F1A2E' : '#FFFFFF',
+                borderColor: theme.dark
+                  ? 'rgba(255,255,255,0.14)'
+                  : 'rgba(15,23,42,0.06)',
+              },
+            ]}
+          >
+            <Text
+              style={[
+                styles.companionCtaText,
+                { color: theme.dark ? '#F1F5FF' : '#0E1B33' },
+              ]}
+            >
+              {companionCta}
+            </Text>
+          </View>
+        </TouchableOpacity>
+      </View>
+    );
+  };
+
+  return (
+    <View
+      style={[
+        styles.safeArea,
+        { backgroundColor: theme.canvas, paddingTop: isEmbedded ? topPadding : 0 },
+      ]}
+    >
+      <ScrollView
+        contentContainerStyle={
+          isEmbedded
+            ? [
+                styles.embeddedScrollContent,
+                layout.contentFrameStyle,
+                {
+                  paddingHorizontal: layout.horizontalPadding,
+                  paddingBottom: bottomScrollPadding,
+                },
+              ]
+            : { paddingBottom: bottomScrollPadding }
+        }
+        showsVerticalScrollIndicator={false}
+      >
+        {isEmbedded ? (
+          <>
+            {embeddedHeader}
+            {renderEmbeddedHeroCard()}
+          </>
+        ) : (
+          /* Standalone fallback: original WaterWaveHeader */
+          <WaterWaveHeader
+            waveStart={theme.waveStart}
+            waveEnd={theme.waveEnd}
+            canvasColor={theme.canvas}
+            paddingTop={topPadding}
+            paddingBottom={34}
+            showRipples
+            rippleAlign="center"
+          >
+            <View style={styles.waveCenter}>
+              <AikoLiveAvatar
+                size={92}
+                onDark
+                pose={aikoPose}
+                mood={aikoFocus.mood}
+              />
+              <TouchableOpacity
+                style={styles.waveTitleBtn}
+                onPress={() => setIsTaskPickerOpen(true)}
+                activeOpacity={0.82}
+              >
+                <Text style={styles.waveTitle} numberOfLines={1}>
+                  Mode fokus · {getTaskSubjectName(activeTask)}
+                </Text>
+                <ChevronDown size={15} color="#D6ECFF" />
+              </TouchableOpacity>
+              <Text style={styles.waveSub} numberOfLines={1}>
+                {activeTask ? activeTask.title : 'Ketuk di atas untuk hubungkan tugas'}
+              </Text>
+            </View>
+          </WaterWaveHeader>
+        )}
 
         {/* BODY CONTENT */}
         <View
-          style={[
-            styles.bodyWrap,
-            layout.contentFrameStyle,
-            { paddingHorizontal: layout.horizontalPadding },
-          ]}
+          style={
+            isEmbedded
+              ? styles.embeddedBodyWrap
+              : [
+                  styles.bodyWrap,
+                  layout.contentFrameStyle,
+                  { paddingHorizontal: layout.horizontalPadding },
+                ]
+          }
         >
-          {/* 2. SPLIT TIMER & PROGRESSIVE DURATION-SCALED EXP CARD */}
-          <View
-            style={[
-              styles.splitCard,
-              { backgroundColor: theme.surface, borderColor: theme.border },
-            ]}
-          >
-            <View style={styles.splitLeft}>
-              <Text style={[styles.metaLabel, { color: theme.textMuted }]}>Timer sesi</Text>
-              <Text style={[styles.timerDigits, { color: theme.text }]}>{timeString}</Text>
-              {progressRatio > 0 ? (
-                <View style={[styles.progressTrack, { backgroundColor: theme.rangeTrack }]}>
-                  <View
-                    style={[
-                      styles.progressFill,
-                      {
-                        width: `${Math.round(progressRatio * 100)}%`,
-                        backgroundColor: theme.accent,
-                      },
-                    ]}
-                  />
-                </View>
-              ) : null}
-            </View>
+          {/* Standalone-only split card (embedded mode integrates Timer & EXP into the Pastel Hero Card) */}
+          {!isEmbedded ? (
+            <View
+              style={[
+                styles.splitCard,
+                { backgroundColor: theme.surface, borderColor: theme.border },
+              ]}
+            >
+              <View style={styles.splitLeft}>
+                <Text style={[styles.metaLabel, { color: theme.textMuted }]}>Timer sesi</Text>
+                <Text style={[styles.timerDigits, { color: theme.text }]}>{timeString}</Text>
+                {progressRatio > 0 ? (
+                  <View style={[styles.progressTrack, { backgroundColor: theme.rangeTrack }]}>
+                    <View
+                      style={[
+                        styles.progressFill,
+                        {
+                          width: `${Math.round(progressRatio * 100)}%`,
+                          backgroundColor: theme.accent,
+                        },
+                      ]}
+                    />
+                  </View>
+                ) : null}
+              </View>
 
-            <View style={[styles.splitRight, { borderLeftColor: theme.border }]}>
-              <Text style={[styles.metaLabel, { color: theme.textMuted }]}>Target selesai</Text>
-              <Text style={[styles.expValue, { color: theme.accent }]}>+{exp.totalExp} XP</Text>
-              <Text
-                style={[
-                  styles.expSubLabel,
-                  { color: exp.bonusExp > 0 ? theme.cyan : theme.textMuted },
-                ]}
-                numberOfLines={1}
-              >
-                {expSub}
-              </Text>
+              <View style={[styles.splitRight, { borderLeftColor: theme.border }]}>
+                <Text style={[styles.metaLabel, { color: theme.textMuted }]}>Target selesai</Text>
+                <Text style={[styles.expValue, { color: theme.accent }]}>+{exp.totalExp} XP</Text>
+                <Text
+                  style={[
+                    styles.expSubLabel,
+                    { color: exp.bonusExp > 0 ? theme.cyan : theme.textMuted },
+                  ]}
+                  numberOfLines={1}
+                >
+                  {expSub}
+                </Text>
+              </View>
             </View>
-          </View>
+          ) : null}
 
-          {/* 3. DIRECT MANIPULATION SLIDER (10 mnt · 50 mnt · 90 mnt) + PRIMARY ACTION */}
+          {/* DIRECT MANIPULATION SLIDER (10 mnt · 50 mnt · 90 mnt) + PRIMARY ACTION */}
           <View
             style={[
               styles.sliderCard,
@@ -413,10 +815,10 @@ export const FocusScreen: React.FC = () => {
             </View>
           </View>
 
-          {/* 4. WIDE ROUNDED-RECTANGLE WEEKLY STUDY BAR CHART (Values Above Every Bar) */}
-          <WeeklyStudyChart dailyFocusMinutes={dailyFocusMinutes} />
+          {/* SYNCED BELAJAR COMPANION BOOK CARD */}
+          {renderCompanionBookCard()}
 
-          {/* 5. LINKED TASK SUBTASKS (When a task is linked) */}
+          {/* LINKED TASK SUBTASKS (When a task is linked) */}
           {activeTask ? (
             <FocusSubtaskList
               subtasks={activeTask.subtasks || []}
@@ -426,6 +828,9 @@ export const FocusScreen: React.FC = () => {
               onAddNewSubtask={handleAddNewSubtask}
             />
           ) : null}
+
+          {/* WIDE ROUNDED-RECTANGLE WEEKLY STUDY BAR CHART (Values Above Every Bar) */}
+          <WeeklyStudyChart dailyFocusMinutes={dailyFocusMinutes} />
         </View>
       </ScrollView>
 
@@ -469,6 +874,275 @@ export const FocusScreen: React.FC = () => {
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
+  },
+  embeddedScrollContent: {
+    paddingTop: 6,
+    gap: 16,
+  },
+  embeddedBodyWrap: {
+    gap: 14,
+  },
+  heroSlotWrap: {
+    position: 'relative',
+    marginTop: 4,
+    marginBottom: 4,
+    marginHorizontal: 3,
+  },
+  heroWireframeBack: {
+    position: 'absolute',
+    top: -4,
+    left: -5,
+    right: 6,
+    bottom: 6,
+    borderRadius: 22,
+    borderWidth: 1.15,
+    backgroundColor: 'transparent',
+    transform: [{ rotate: '-1.6deg' }],
+  },
+  heroCardSurface: {
+    borderRadius: 22,
+    paddingHorizontal: 15,
+    paddingTop: 13,
+    paddingBottom: 14,
+    gap: 12,
+    shadowColor: '#0E1B33',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.08,
+    shadowRadius: 12,
+    elevation: 4,
+  },
+  heroTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  heroTagPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 99,
+    flexShrink: 1,
+  },
+  heroTagDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  heroTagText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    includeFontPadding: false,
+    flexShrink: 1,
+  },
+  heroStatusPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4.5,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 99,
+    flexShrink: 0,
+  },
+  heroStatusDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  heroStatusText: {
+    fontSize: 11,
+    fontWeight: '800',
+    includeFontPadding: false,
+  },
+  heroMainRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+  },
+  aikoHalo: {
+    width: 96,
+    height: 96,
+    borderRadius: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  heroTimerCol: {
+    flex: 1,
+    gap: 2,
+  },
+  heroTimerCaption: {
+    fontSize: 11.5,
+    fontWeight: '600',
+    includeFontPadding: false,
+  },
+  heroTimerDigits: {
+    fontSize: 38,
+    fontWeight: '800',
+    letterSpacing: -1.1,
+    lineHeight: 43,
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
+  },
+  heroTaskSubtitle: {
+    fontSize: 12,
+    fontWeight: '500',
+    marginTop: 2,
+    includeFontPadding: false,
+  },
+  heroProgressTrack: {
+    height: 4.5,
+    borderRadius: 99,
+    overflow: 'hidden',
+  },
+  heroProgressFill: {
+    height: '100%',
+    borderRadius: 99,
+  },
+  heroFooterStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 14,
+    borderWidth: 1,
+  },
+  heroFooterLeft: {
+    flex: 1,
+    gap: 1,
+  },
+  heroFooterLabel: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    includeFontPadding: false,
+  },
+  heroFooterNote: {
+    fontSize: 11,
+    fontWeight: '500',
+    includeFontPadding: false,
+  },
+  heroExpBadge: {
+    paddingHorizontal: 11,
+    paddingVertical: 5.5,
+    borderRadius: 10,
+    borderWidth: 1,
+    shadowColor: '#0E1B33',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.06,
+    shadowRadius: 4,
+    elevation: 2,
+  },
+  heroExpBadgeText: {
+    fontSize: 12.5,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
+  },
+  companionCard: {
+    borderRadius: 20,
+    borderWidth: 1,
+    padding: 15,
+    gap: 11,
+  },
+  companionHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  companionTitleWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6.5,
+    flex: 1,
+  },
+  companionHeaderTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+    includeFontPadding: false,
+  },
+  companionCountPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  companionCountText: {
+    fontSize: 11,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+    includeFontPadding: false,
+  },
+  companionBookRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 11,
+    padding: 10,
+    borderRadius: 16,
+    borderWidth: 1,
+  },
+  companionThumb: {
+    width: 50,
+    height: 50,
+    borderRadius: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  companionInfo: {
+    flex: 1,
+    gap: 3,
+  },
+  companionMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  companionCatDot: {
+    width: 5.5,
+    height: 5.5,
+    borderRadius: 3,
+  },
+  companionCatLabel: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    includeFontPadding: false,
+  },
+  companionBookTitle: {
+    fontSize: 13.5,
+    fontWeight: '800',
+    letterSpacing: -0.2,
+    includeFontPadding: false,
+  },
+  companionProgressTrack: {
+    height: 3.5,
+    borderRadius: 99,
+    overflow: 'hidden',
+    marginTop: 2,
+  },
+  companionProgressFill: {
+    height: '100%',
+    borderRadius: 99,
+  },
+  companionCtaPill: {
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 10,
+    borderWidth: 1,
+    shadowColor: '#0E1B33',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.08,
+    shadowRadius: 4,
+    elevation: 2,
+    flexShrink: 0,
+  },
+  companionCtaText: {
+    fontSize: 10.5,
+    fontWeight: '800',
+    letterSpacing: 0.4,
+    includeFontPadding: false,
   },
   waveCenter: {
     alignItems: 'center',
@@ -562,9 +1236,9 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   sliderCard: {
-    borderRadius: 16,
+    borderRadius: 20,
     borderWidth: 1,
-    padding: 15,
+    padding: 16,
     gap: 10,
   },
   sliderHeaderRow: {
