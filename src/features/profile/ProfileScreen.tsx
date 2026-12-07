@@ -312,7 +312,7 @@ export const ProfileScreen: React.FC = () => {
     ]);
   };
 
-  const topPadding = layout.getTopPadding(12);
+  const topPadding = layout.getHeaderTopPadding(12);
   const bottomScrollPadding = layout.bottomScrollPadding;
 
   const renderSubHeader = (title: string) => (

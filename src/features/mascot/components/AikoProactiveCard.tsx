@@ -13,6 +13,7 @@ import { AikoProactiveBrief, AikoAction } from '../services/aikoBrain';
 import { AikoRiveAvatar } from './AikoRiveAvatar';
 import { useAppTheme } from '../../../shared/theme/appTheme';
 import { triggerHaptic } from '../../../shared/utils/haptics';
+import { useScreenLayoutMetrics } from '../../../shared/utils/layoutMetrics';
 
 interface AikoProactiveCardProps {
   briefs: AikoProactiveBrief[];
@@ -30,6 +31,7 @@ export const AikoProactiveCard: React.FC<AikoProactiveCardProps> = ({
   onExecuteAction,
 }) => {
   const theme = useAppTheme();
+  const { s, fs } = useScreenLayoutMetrics();
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const gradId = `heroDewGrad_${uid}`;
   const [boxSize, setBoxSize] = useState({ width: 0, height: 0 });
@@ -77,7 +79,14 @@ export const AikoProactiveCard: React.FC<AikoProactiveCardProps> = ({
   return (
     <TouchableOpacity
       onLayout={handleLayout}
-      style={[styles.heroCard, { backgroundColor: theme.waveStart }]}
+      style={[
+        styles.heroCard,
+        {
+          backgroundColor: theme.waveStart,
+          borderRadius: s(20),
+          minHeight: s(132),
+        },
+      ]}
       onPress={() => {
         if (activeBrief.cardPressAction) {
           triggerHaptic('light');
@@ -109,46 +118,84 @@ export const AikoProactiveCard: React.FC<AikoProactiveCardProps> = ({
       ) : null}
 
       {/* Signature concentric water ripples behind Aiko */}
-      <View style={styles.ripplesLayer} pointerEvents="none">
-        <Svg width={170} height={170} viewBox="0 0 160 160">
+      <View
+        style={[
+          styles.ripplesLayer,
+          { right: -s(18), bottom: -s(26) },
+        ]}
+        pointerEvents="none"
+      >
+        <Svg width={s(170)} height={s(170)} viewBox="0 0 160 160">
           <Circle cx={84} cy={84} r={36} fill="none" stroke="rgba(186,230,253,0.24)" strokeWidth={1.2} />
           <Circle cx={84} cy={84} r={56} fill="none" stroke="rgba(186,230,253,0.18)" strokeWidth={1.0} />
           <Circle cx={84} cy={84} r={74} fill="none" stroke="rgba(186,230,253,0.12)" strokeWidth={0.8} />
         </Svg>
       </View>
 
-      <View style={styles.heroInner}>
+      <View
+        style={[
+          styles.heroInner,
+          {
+            paddingHorizontal: s(18),
+            paddingVertical: s(16),
+            minHeight: s(132),
+          },
+        ]}
+      >
         {/* Left: Crisp typographic hierarchy */}
-        <Animated.View style={[styles.heroLeft, { opacity: fadeAnim }]}>
-          <Text style={styles.headline} numberOfLines={2}>
+        <Animated.View style={[styles.heroLeft, { paddingRight: s(8), opacity: fadeAnim }]}>
+          <Text
+            style={[
+              styles.headline,
+              { fontSize: fs(19), lineHeight: s(24) },
+            ]}
+            numberOfLines={2}
+          >
             {activeBrief.headline}
           </Text>
 
           {activeBrief.metaText || activeBrief.message ? (
-            <Text style={styles.subMeta} numberOfLines={2}>
+            <Text
+              style={[
+                styles.subMeta,
+                { marginTop: s(3), fontSize: fs(12.5), lineHeight: s(17) },
+              ]}
+              numberOfLines={2}
+            >
               {activeBrief.metaText || activeBrief.message}
             </Text>
           ) : null}
 
           {activeBrief.primaryAction ? (
             <TouchableOpacity
-              style={styles.ctaBtn}
+              style={[
+                styles.ctaBtn,
+                {
+                  marginTop: s(12),
+                  paddingHorizontal: s(14),
+                  paddingVertical: s(8),
+                  borderRadius: s(10),
+                  gap: s(6),
+                },
+              ]}
               onPress={() => {
                 triggerHaptic('medium');
                 onExecuteAction(activeBrief.primaryAction!);
               }}
               activeOpacity={0.85}
             >
-              <Text style={styles.ctaBtnText}>{displayActionLabel}</Text>
-              <ArrowRight size={14} color="#0E1B33" strokeWidth={2.1} />
+              <Text style={[styles.ctaBtnText, { fontSize: fs(12.5) }]}>
+                {displayActionLabel}
+              </Text>
+              <ArrowRight size={s(14)} color="#0E1B33" strokeWidth={2.1} />
             </TouchableOpacity>
           ) : null}
         </Animated.View>
 
         {/* Right: 60fps Translucent Water-Droplet Aiko with 4-Layer Liquid Splash */}
-        <View style={styles.rightCol}>
+        <View style={[styles.rightCol, { marginRight: -s(4) }]}>
           <AikoRiveAvatar
-            size={92}
+            size={s(92)}
             onDark
             pose={activeBrief.pose}
             mood={activeBrief.mood}
@@ -157,7 +204,7 @@ export const AikoProactiveCard: React.FC<AikoProactiveCardProps> = ({
             accessibilityLabel="Ketuk Aiko untuk info berikutnya"
           />
           {briefs.length > 1 ? (
-            <View style={styles.dotsRow}>
+            <View style={[styles.dotsRow, { gap: s(4), marginTop: s(2) }]}>
               {briefs.slice(0, 4).map((b, idx) => {
                 const isCurrent = idx === activeIndex % briefs.length;
                 return (
@@ -166,8 +213,10 @@ export const AikoProactiveCard: React.FC<AikoProactiveCardProps> = ({
                     style={[
                       styles.dot,
                       {
+                        height: fs(4.5),
+                        borderRadius: fs(2.5),
                         backgroundColor: isCurrent ? '#FFFFFF' : 'rgba(255, 255, 255, 0.34)',
-                        width: isCurrent ? 14 : 5,
+                        width: isCurrent ? s(14) : s(5),
                       },
                     ]}
                   />

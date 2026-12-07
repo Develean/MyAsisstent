@@ -6,6 +6,7 @@ import { ScheduleWithSubject } from '../../schedule/scheduleSlice';
 import { AppTheme } from '../../../shared/theme/themeTokens';
 import { useReducedMotion } from '../../mascot/moments/useReducedMotion';
 import { triggerHaptic } from '../../../shared/utils/haptics';
+import { useScreenLayoutMetrics } from '../../../shared/utils/layoutMetrics';
 
 interface TodaySubjectDeckProps {
   schedules: ScheduleWithSubject[];
@@ -149,11 +150,13 @@ const parseMins = (hhmm?: string): number => {
   return h * 60 + m;
 };
 
-const SubjectMotifArtwork: React.FC<{ motif: SubjectMotif; accent: string; dark: boolean }> = ({
-  motif,
-  accent,
-  dark,
-}) => {
+const SubjectMotifArtwork: React.FC<{
+  motif: SubjectMotif;
+  accent: string;
+  dark: boolean;
+  width: number;
+  height: number;
+}> = ({ motif, accent, dark, width, height }) => {
   const stroke = dark ? 'rgba(255,255,255,0.28)' : 'rgba(15, 27, 51, 0.22)';
   const paper = dark ? 'rgba(255,255,255,0.16)' : 'rgba(255,255,255,0.88)';
   const softAccent = dark ? 'rgba(255,255,255,0.14)' : 'rgba(255,255,255,0.52)';
@@ -161,7 +164,7 @@ const SubjectMotifArtwork: React.FC<{ motif: SubjectMotif; accent: string; dark:
   switch (motif) {
     case 'math':
       return (
-        <Svg width={104} height={96} viewBox="0 0 104 96">
+        <Svg width={width} height={height} viewBox="0 0 104 96">
           <Circle cx={62} cy={56} r={34} fill={softAccent} />
           <Polygon
             points="22,82 88,82 88,24"
@@ -182,7 +185,7 @@ const SubjectMotifArtwork: React.FC<{ motif: SubjectMotif; accent: string; dark:
 
     case 'code':
       return (
-        <Svg width={104} height={96} viewBox="0 0 104 96">
+        <Svg width={width} height={height} viewBox="0 0 104 96">
           <Circle cx={62} cy={52} r={34} fill={softAccent} />
           <Rect
             x={16}
@@ -220,7 +223,7 @@ const SubjectMotifArtwork: React.FC<{ motif: SubjectMotif; accent: string; dark:
 
     case 'history':
       return (
-        <Svg width={104} height={96} viewBox="0 0 104 96">
+        <Svg width={width} height={height} viewBox="0 0 104 96">
           <Circle cx={58} cy={54} r={35} fill={softAccent} />
           <Circle cx={58} cy={54} r={28} fill={paper} stroke={accent} strokeWidth={2.4} />
           <Path
@@ -246,7 +249,7 @@ const SubjectMotifArtwork: React.FC<{ motif: SubjectMotif; accent: string; dark:
 
     case 'science':
       return (
-        <Svg width={104} height={96} viewBox="0 0 104 96">
+        <Svg width={width} height={height} viewBox="0 0 104 96">
           <Circle cx={60} cy={56} r={34} fill={softAccent} />
           <Path
             d="M46,20 L66,20 L66,34 L82,68 C84,73 80,79 74,79 L38,79 C32,79 28,73 30,68 L46,34 Z"
@@ -269,7 +272,7 @@ const SubjectMotifArtwork: React.FC<{ motif: SubjectMotif; accent: string; dark:
 
     case 'language':
       return (
-        <Svg width={104} height={96} viewBox="0 0 104 96">
+        <Svg width={width} height={height} viewBox="0 0 104 96">
           <Circle cx={58} cy={54} r={34} fill={softAccent} />
           <Rect x={20} y={24} width={48} height={34} rx={13} fill={paper} stroke={accent} strokeWidth={2.4} />
           <Path d="M32,58 L27,67 L41,58" fill={paper} stroke={accent} strokeWidth={2.2} strokeLinejoin="round" />
@@ -283,7 +286,7 @@ const SubjectMotifArtwork: React.FC<{ motif: SubjectMotif; accent: string; dark:
 
     case 'sport':
       return (
-        <Svg width={104} height={96} viewBox="0 0 104 96">
+        <Svg width={width} height={height} viewBox="0 0 104 96">
           <Circle cx={60} cy={56} r={33} fill={accent} opacity={0.86} />
           <Circle cx={60} cy={56} r={33} fill="none" stroke={paper} strokeWidth={2.6} />
           <Path d="M30,44 C48,54 72,54 90,44" fill="none" stroke={paper} strokeWidth={2.4} />
@@ -294,7 +297,7 @@ const SubjectMotifArtwork: React.FC<{ motif: SubjectMotif; accent: string; dark:
 
     default:
       return (
-        <Svg width={104} height={96} viewBox="0 0 104 96">
+        <Svg width={width} height={height} viewBox="0 0 104 96">
           <Circle cx={60} cy={54} r={34} fill={softAccent} />
           <G transform="rotate(-6 56 54)">
             <Rect x={24} y={22} width={60} height={58} rx={12} fill={paper} stroke={accent} strokeWidth={2.4} />
@@ -318,6 +321,9 @@ interface SubjectDeckCardProps {
   motif: SubjectMotif;
   theme: AppTheme;
   reducedMotion: boolean;
+  s: (v: number) => number;
+  fs: (v: number) => number;
+  uiScale: number;
   onSelect: (schedule: ScheduleWithSubject) => void;
 }
 
@@ -331,13 +337,17 @@ const SubjectDeckCard: React.FC<SubjectDeckCardProps> = ({
   motif,
   theme,
   reducedMotion,
+  s,
+  fs,
+  uiScale,
   onSelect,
 }) => {
   const liftAnim = useRef(new Animated.Value(0)).current;
   const [isHovered, setIsHovered] = useState(false);
   const [isPressed, setIsPressed] = useState(false);
   const isLifted = isHovered || isPressed;
-  const liftDistance = isLast ? -10 : -18;
+  // Lift less than the -18 overlap so the card peeks smoothly upward without detaching from the card below it
+  const liftDistance = isLast ? -s(8) : -s(10);
 
   useEffect(() => {
     if (Platform.OS === 'web') return;
@@ -382,14 +392,21 @@ const SubjectDeckCard: React.FC<SubjectDeckCardProps> = ({
   });
   const scale = liftAnim.interpolate({
     inputRange: [0, 1],
-    outputRange: [1, 1.015],
+    outputRange: [1, 1.01],
   });
 
+  // Mouse-only pointer hover on the stationary wrapper so touch taps / DevTools mobile mode
+  // never leave a card stuck in lifted hover state.
   const webHoverProps =
     Platform.OS === 'web'
       ? ({
-          onMouseEnter: () => setIsHovered(true),
-          onMouseLeave: () => setIsHovered(false),
+          onPointerEnter: (e: any) => {
+            const pType = e?.pointerType ?? e?.nativeEvent?.pointerType;
+            if (pType && pType !== 'mouse') return;
+            setIsHovered(true);
+          },
+          onPointerLeave: () => setIsHovered(false),
+          onPointerCancel: () => setIsHovered(false),
         } as any)
       : {};
 
@@ -401,7 +418,7 @@ const SubjectDeckCard: React.FC<SubjectDeckCardProps> = ({
           transitionTimingFunction: 'cubic-bezier(0.22, 1, 0.36, 1)',
           transform: [
             { translateY: isLifted ? liftDistance : 0 },
-            { scale: isLifted ? 1.015 : 1 },
+            { scale: isLifted ? 1.01 : 1 },
           ],
           willChange: 'transform',
         } as any)
@@ -417,20 +434,19 @@ const SubjectDeckCard: React.FC<SubjectDeckCardProps> = ({
       style={[
         styles.cardMotionWrap,
         {
-          marginTop: idx === 0 ? 0 : -18,
+          marginTop: idx === 0 ? 0 : -s(18),
           zIndex: idx + 1,
-          elevation: isLifted ? idx + 5 : idx + 1,
         },
       ]}
     >
       <MotionContainer style={[styles.cardLiftInner, webMotionStyle]}>
         <Pressable
           onPress={() => {
+            setIsHovered(false);
+            setIsPressed(false);
             triggerHaptic('light');
             onSelect(schedule);
           }}
-          onHoverIn={() => setIsHovered(true)}
-          onHoverOut={() => setIsHovered(false)}
           onPressIn={() => setIsPressed(true)}
           onPressOut={() => setIsPressed(false)}
           accessibilityRole="button"
@@ -440,10 +456,15 @@ const SubjectDeckCard: React.FC<SubjectDeckCardProps> = ({
             {
               backgroundColor: cardBg,
               borderColor: theme.canvas,
-              paddingBottom: isLast ? 18 : 30,
+              borderRadius: s(22),
+              borderWidth: uiScale === 1 ? 2.5 : Math.max(2.5, Math.round(2.5 * uiScale)),
+              paddingHorizontal: s(18),
+              paddingTop: s(18),
+              paddingBottom: isLast ? s(18) : s(30),
               shadowColor: theme.shadowColor,
-              shadowOpacity: isLifted ? 0.16 : 0.06,
-              shadowRadius: isLifted ? 16 : 10,
+              shadowOpacity: isLifted ? 0.14 : 0.06,
+              shadowRadius: isLifted ? s(14) : s(10),
+              elevation: idx + 3,
             },
             Platform.OS === 'web'
               ? ({
@@ -475,17 +496,32 @@ const SubjectDeckCard: React.FC<SubjectDeckCardProps> = ({
           {/* Cropped thematic vector artwork peeking on the right edge */}
           <View
             pointerEvents="none"
-            style={[styles.artworkAnchor, isDone && styles.artworkAnchorDone]}
+            style={[
+              styles.artworkAnchor,
+              { right: -s(6), bottom: -s(8) },
+              isDone && styles.artworkAnchorDone,
+            ]}
           >
-            <SubjectMotifArtwork motif={motif} accent={accentColor} dark={theme.dark} />
+            <SubjectMotifArtwork
+              motif={motif}
+              accent={accentColor}
+              dark={theme.dark}
+              width={s(104)}
+              height={s(96)}
+            />
           </View>
 
           {/* Left Editorial Content */}
-          <View style={styles.contentCol}>
+          <View style={[styles.contentCol, { paddingRight: s(96), gap: s(5) }]}>
             <Text
               style={[
                 styles.subjectTitle,
-                { color: titleColor, opacity: isDone ? 0.8 : 1 },
+                {
+                  color: titleColor,
+                  opacity: isDone ? 0.8 : 1,
+                  fontSize: fs(18.5),
+                  lineHeight: s(23),
+                },
               ]}
               numberOfLines={1}
             >
@@ -494,7 +530,12 @@ const SubjectDeckCard: React.FC<SubjectDeckCardProps> = ({
             <Text
               style={[
                 styles.subjectSubtitle,
-                { color: subColor, opacity: isDone ? 0.78 : 1 },
+                {
+                  color: subColor,
+                  opacity: isDone ? 0.78 : 1,
+                  fontSize: fs(13),
+                  lineHeight: s(18),
+                },
               ]}
               numberOfLines={2}
             >
@@ -502,11 +543,27 @@ const SubjectDeckCard: React.FC<SubjectDeckCardProps> = ({
             </Text>
 
             {isLast ? (
-              <View style={[styles.frontCtaPill, { backgroundColor: theme.ctaBg }]}>
-                <Text style={[styles.frontCtaText, { color: theme.ctaText }]}>
+              <View
+                style={[
+                  styles.frontCtaPill,
+                  {
+                    backgroundColor: theme.ctaBg,
+                    marginTop: s(11),
+                    gap: s(6),
+                    paddingHorizontal: s(15),
+                    paddingVertical: uiScale === 1 ? 8.5 : s(8.5),
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.frontCtaText,
+                    { color: theme.ctaText, fontSize: fs(12.5) },
+                  ]}
+                >
                   {isNow ? 'Lihat kelas aktif' : 'Lihat detail'}
                 </Text>
-                <ArrowRight size={13} color={theme.ctaText} strokeWidth={2.3} />
+                <ArrowRight size={s(13)} color={theme.ctaText} strokeWidth={2.3} />
               </View>
             ) : null}
           </View>
@@ -530,10 +587,11 @@ export const TodaySubjectDeck: React.FC<TodaySubjectDeckProps> = ({
   isToday = true,
 }) => {
   const reducedMotion = useReducedMotion();
+  const { s, fs, uiScale } = useScreenLayoutMetrics();
   let prevToneIdx = -1;
 
   return (
-    <View style={styles.deckWrap}>
+    <View style={[styles.deckWrap, { paddingTop: s(14) }]}>
       {schedules.map((sch, idx) => {
         const isLast = idx === schedules.length - 1;
         const startM = parseMins(sch.startTime);
@@ -559,6 +617,9 @@ export const TodaySubjectDeck: React.FC<TodaySubjectDeckProps> = ({
             motif={motif}
             theme={theme}
             reducedMotion={reducedMotion}
+            s={s}
+            fs={fs}
+            uiScale={uiScale}
             onSelect={onSelectSchedule}
           />
         );

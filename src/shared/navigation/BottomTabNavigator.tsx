@@ -68,6 +68,9 @@ const LiquidTabItem: React.FC<{
   activeColor: string;
   inactiveColor: string;
   reducedMotion: boolean;
+  barHeight: number;
+  s: (v: number) => number;
+  fs: (v: number) => number;
   onPress: () => void;
   onLongPress: () => void;
 }> = ({
@@ -77,6 +80,9 @@ const LiquidTabItem: React.FC<{
   activeColor,
   inactiveColor,
   reducedMotion,
+  barHeight,
+  s,
+  fs,
   onPress,
   onLongPress,
 }) => {
@@ -121,7 +127,7 @@ const LiquidTabItem: React.FC<{
 
   const iconTranslateY = focusProgress.interpolate({
     inputRange: [0, 1],
-    outputRange: [6, -0.5],
+    outputRange: [s(6), -0.5],
   });
   const iconScale = focusProgress.interpolate({
     inputRange: [0, 1],
@@ -133,7 +139,7 @@ const LiquidTabItem: React.FC<{
   });
   const labelTranslateY = focusProgress.interpolate({
     inputRange: [0, 1],
-    outputRange: [5, 0],
+    outputRange: [s(5), 0],
   });
   const labelScale = focusProgress.interpolate({
     inputRange: [0, 1],
@@ -149,12 +155,14 @@ const LiquidTabItem: React.FC<{
       accessibilityRole="tab"
       accessibilityState={{ selected: focused }}
       accessibilityLabel={label}
-      style={styles.tabSlot}
+      style={[styles.tabSlot, { height: barHeight }]}
     >
       <Animated.View
         style={[
           styles.tabSlotInner,
           {
+            height: barHeight,
+            paddingTop: s(15),
             transform: [{ scale: pressScale }],
           },
         ]}
@@ -166,7 +174,7 @@ const LiquidTabItem: React.FC<{
         >
           <Icon
             color={focused ? activeColor : inactiveColor}
-            size={21}
+            size={s(21)}
             strokeWidth={focused ? 2.2 : 1.75}
           />
         </Animated.View>
@@ -178,6 +186,9 @@ const LiquidTabItem: React.FC<{
             styles.activeLabel,
             {
               color: activeColor,
+              fontSize: fs(10.5),
+              lineHeight: s(13),
+              marginTop: s(7),
               opacity: labelOpacity,
               transform: [{ translateY: labelTranslateY }, { scale: labelScale }],
             },
@@ -220,9 +231,11 @@ const LiquidSlidingTabBar: React.FC<BottomTabBarProps & LiquidTabBarExtraProps> 
   const theme = useAppTheme();
   const reducedMotion = useReducedMotion();
   const layout = useScreenLayoutMetrics();
+  const { s, fs, uiScale } = layout;
+  const barHeight = layout.tabBarHeight;
   const bottomInset = layout.tabBarBottomInset;
-  const surfaceHeight = 62 + bottomInset;
-  const centerHeadroom = 22;
+  const surfaceHeight = barHeight + bottomInset;
+  const centerHeadroom = s(22);
 
   const [barWidth, setBarWidth] = useState(0);
   const slotCount = state.routes.length; // 5 slots
@@ -295,7 +308,8 @@ const LiquidSlidingTabBar: React.FC<BottomTabBarProps & LiquidTabBarExtraProps> 
     return () => anim.stop();
   }, [state.index, slotWidth, reducedMotion, indicatorX, indicatorScaleX]);
 
-  const pillWidth = slotWidth > 0 ? Math.min(54, Math.max(38, slotWidth - 16)) : 46;
+  const pillWidth =
+    slotWidth > 0 ? Math.min(s(54), Math.max(s(38), slotWidth - s(16))) : s(46);
 
   return (
     <View
@@ -314,6 +328,8 @@ const LiquidSlidingTabBar: React.FC<BottomTabBarProps & LiquidTabBarExtraProps> 
           {
             backgroundColor: theme.tabBarBg,
             borderTopColor: theme.tabBarBorder,
+            borderTopLeftRadius: s(18),
+            borderTopRightRadius: s(18),
             height: surfaceHeight,
           },
         ]}
@@ -325,6 +341,7 @@ const LiquidSlidingTabBar: React.FC<BottomTabBarProps & LiquidTabBarExtraProps> 
         style={[
           styles.tabBarInner,
           {
+            maxWidth: layout.contentFrameStyle.maxWidth,
             height: surfaceHeight + centerHeadroom,
             paddingBottom: bottomInset,
           },
@@ -340,6 +357,7 @@ const LiquidSlidingTabBar: React.FC<BottomTabBarProps & LiquidTabBarExtraProps> 
               {
                 top: centerHeadroom,
                 width: slotWidth,
+                height: barHeight,
                 transform: [{ translateX: indicatorX }],
               },
             ]}
@@ -349,6 +367,10 @@ const LiquidSlidingTabBar: React.FC<BottomTabBarProps & LiquidTabBarExtraProps> 
               style={[
                 styles.topAccentBar,
                 {
+                  width: s(22),
+                  height: s(3),
+                  borderBottomLeftRadius: s(3),
+                  borderBottomRightRadius: s(3),
                   backgroundColor: theme.tabActive,
                   transform: [{ scaleX: indicatorScaleX }],
                 },
@@ -359,6 +381,9 @@ const LiquidSlidingTabBar: React.FC<BottomTabBarProps & LiquidTabBarExtraProps> 
               style={[
                 styles.slidingPill,
                 {
+                  marginTop: s(7),
+                  height: s(30),
+                  borderRadius: s(15),
                   width: pillWidth,
                   backgroundColor: theme.accentSoft,
                   transform: [{ scaleX: indicatorScaleX }],
@@ -369,17 +394,32 @@ const LiquidSlidingTabBar: React.FC<BottomTabBarProps & LiquidTabBarExtraProps> 
         ) : null}
 
         {/* 5 Equal Bottom Bar Slots */}
-        <View style={[styles.slotsRow, { marginTop: centerHeadroom }]} pointerEvents="box-none">
+        <View
+          style={[styles.slotsRow, { marginTop: centerHeadroom, height: barHeight }]}
+          pointerEvents="box-none"
+        >
           {state.routes.map((route, index) => {
             if (route.name === 'TambahPlaceholder') {
               return (
-                <View key={route.key} style={styles.centerSlot} pointerEvents="box-none">
+                <View
+                  key={route.key}
+                  style={[
+                    styles.centerSlot,
+                    {
+                      height: barHeight + centerHeadroom,
+                      marginTop: -centerHeadroom,
+                      paddingTop: s(3),
+                    },
+                  ]}
+                  pointerEvents="box-none"
+                >
                   <FloatingAddButton
                     isOffline={isOffline}
                     isListening={isPttListening}
                     centerMode={centerMode}
                     haloColor={theme.tabBarBg}
                     isDark={theme.dark}
+                    scale={uiScale}
                     onOfflineMicPress={onOfflineMicPress}
                     onPushToTalkPressIn={onPushToTalkPressIn}
                     onPushToTalkPressOut={onPushToTalkPressOut}
@@ -425,6 +465,9 @@ const LiquidSlidingTabBar: React.FC<BottomTabBarProps & LiquidTabBarExtraProps> 
                 activeColor={theme.tabActive}
                 inactiveColor={theme.tabInactive}
                 reducedMotion={reducedMotion}
+                barHeight={barHeight}
+                s={s}
+                fs={fs}
                 onPress={handlePress}
                 onLongPress={handleLongPress}
               />

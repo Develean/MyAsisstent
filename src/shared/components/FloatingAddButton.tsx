@@ -9,6 +9,7 @@ interface FloatingAddButtonProps {
   centerMode?: 'voice' | 'chat';
   haloColor?: string;
   isDark?: boolean;
+  scale?: number;
   onOfflineMicPress: () => void;
   onPushToTalkPressIn: () => void;
   onPushToTalkPressOut: () => void;
@@ -27,12 +28,30 @@ export const FloatingAddButton: React.FC<FloatingAddButtonProps> = ({
   centerMode = 'voice',
   haloColor = '#F4F7FB',
   isDark = false,
+  scale = 1,
   onOfflineMicPress,
   onPushToTalkPressIn,
   onPushToTalkPressOut,
   onChatButtonPress,
 }) => {
   const pulseAnim = useRef(new Animated.Value(1)).current;
+  const sc = (v: number) => (scale === 1 ? v : Math.round(v * scale));
+  const containerSize = sc(64);
+  const buttonSize = sc(56);
+  const buttonRadius = Math.round(buttonSize / 2);
+  const buttonBorderWidth = scale === 1 ? 3.5 : Math.round(3.5 * scale * 10) / 10;
+  const haloSize = sc(58);
+  const haloRadius = Math.round(haloSize / 2);
+  const micIconSize = sc(23);
+  const micOffIconSize = sc(22);
+
+  const containerSizeStyle = { width: containerSize, height: containerSize };
+  const buttonSizeStyle = {
+    width: buttonSize,
+    height: buttonSize,
+    borderRadius: buttonRadius,
+    borderWidth: buttonBorderWidth,
+  };
 
   useEffect(() => {
     if (!isListening || isOffline || centerMode !== 'voice') {
@@ -59,10 +78,11 @@ export const FloatingAddButton: React.FC<FloatingAddButtonProps> = ({
 
   if (isOffline) {
     return (
-      <View style={styles.container} pointerEvents="box-none">
+      <View style={[styles.container, containerSizeStyle]} pointerEvents="box-none">
         <Pressable
           style={({ pressed }) => [
             styles.button,
+            buttonSizeStyle,
             {
               backgroundColor: isDark ? '#24314A' : '#CBD5E1',
               borderColor: haloColor,
@@ -76,7 +96,7 @@ export const FloatingAddButton: React.FC<FloatingAddButtonProps> = ({
           accessibilityRole="button"
           accessibilityLabel="Perintah AI Aiko nonaktif karena mode offline"
         >
-          <MicOff color="#64748B" size={22} strokeWidth={2.1} />
+          <MicOff color="#64748B" size={micOffIconSize} strokeWidth={2.1} />
         </Pressable>
       </View>
     );
@@ -84,10 +104,11 @@ export const FloatingAddButton: React.FC<FloatingAddButtonProps> = ({
 
   if (centerMode === 'chat') {
     return (
-      <View style={styles.container} pointerEvents="box-none">
+      <View style={[styles.container, containerSizeStyle]} pointerEvents="box-none">
         <Pressable
           style={({ pressed }) => [
             styles.button,
+            buttonSizeStyle,
             {
               backgroundColor: '#0284C7',
               borderColor: haloColor,
@@ -99,20 +120,25 @@ export const FloatingAddButton: React.FC<FloatingAddButtonProps> = ({
           accessibilityRole="button"
           accessibilityLabel="Ketuk untuk chat dengan Aiko, ketuk dua kali untuk kembali ke mode suara"
         >
-          <MessageCircle color="#FFFFFF" size={23} strokeWidth={2.15} />
+          <MessageCircle color="#FFFFFF" size={micIconSize} strokeWidth={2.15} />
         </Pressable>
       </View>
     );
   }
 
   return (
-    <View style={styles.container} pointerEvents="box-none">
+    <View style={[styles.container, containerSizeStyle]} pointerEvents="box-none">
       {isListening ? (
         <Animated.View
           pointerEvents="none"
           style={[
             styles.pulseHalo,
-            { transform: [{ scale: pulseAnim }] },
+            {
+              width: haloSize,
+              height: haloSize,
+              borderRadius: haloRadius,
+              transform: [{ scale: pulseAnim }],
+            },
           ]}
         />
       ) : null}
@@ -120,6 +146,7 @@ export const FloatingAddButton: React.FC<FloatingAddButtonProps> = ({
       <Pressable
         style={({ pressed }) => [
           styles.button,
+          buttonSizeStyle,
           {
             backgroundColor: isListening ? '#0EA5E9' : '#2474EB',
             borderColor: haloColor,
@@ -133,7 +160,7 @@ export const FloatingAddButton: React.FC<FloatingAddButtonProps> = ({
         accessibilityRole="button"
         accessibilityLabel="Tahan untuk bicara ke Aiko, ketuk dua kali untuk mode chat"
       >
-        <Mic color="#FFFFFF" size={23} strokeWidth={2.15} />
+        <Mic color="#FFFFFF" size={micIconSize} strokeWidth={2.15} />
       </Pressable>
     </View>
   );

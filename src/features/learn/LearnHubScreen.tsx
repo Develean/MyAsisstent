@@ -306,7 +306,7 @@ export const LearnHubScreen: React.FC<LearnHubScreenProps> = ({ route }) => {
     outputRange: [0.96, 1],
   });
 
-  const topPadding = layout.getTopPadding(10);
+  const topPadding = layout.getHeaderTopPadding(10);
 
   const renderSectionSwitcher = () => (
     <View

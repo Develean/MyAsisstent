@@ -257,7 +257,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     }
   };
 
-  const topPadding = layout.getTopPadding(10);
+  const { s, fs } = layout;
+  const topPadding = layout.getHeaderTopPadding(10);
   const bottomScrollPadding = layout.bottomScrollPadding;
 
   return (
@@ -268,6 +269,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           layout.contentFrameStyle,
           {
             paddingHorizontal: layout.horizontalPadding,
+            paddingTop: s(4),
+            gap: s(14),
             paddingBottom: bottomScrollPadding,
           },
         ]}
@@ -275,31 +278,48 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       >
         {/* 1. CLEAN MASTHEAD: Title "Beranda" ONLY (no date above) + Vector Flame Streak Chip */}
         <View style={styles.mastheadRow}>
-          <Text style={[styles.mastheadTitle, { color: theme.text }]}>Beranda</Text>
+          <Text style={[styles.mastheadTitle, { color: theme.text, fontSize: fs(25) }]}>
+            Beranda
+          </Text>
 
-          <View style={styles.mastheadRight}>
+          <View style={[styles.mastheadRight, { gap: s(8) }]}>
             {activityLogs.length > 0 ? (
               <TouchableOpacity
                 style={[
                   styles.iconChipBtn,
-                  { backgroundColor: theme.surface, borderColor: theme.border },
+                  {
+                    backgroundColor: theme.surface,
+                    borderColor: theme.border,
+                    width: s(34),
+                    height: s(34),
+                    borderRadius: s(10),
+                  },
                 ]}
                 onPress={() => setIsActivityLogModalVisible(true)}
                 activeOpacity={0.8}
                 accessibilityLabel="Riwayat Aktivitas AI"
               >
-                <History size={15} color={theme.textSub} strokeWidth={1.85} />
+                <History size={s(15)} color={theme.textSub} strokeWidth={1.85} />
               </TouchableOpacity>
             ) : null}
 
             <View
               style={[
                 styles.streakChip,
-                { backgroundColor: theme.surface, borderColor: theme.border },
+                {
+                  backgroundColor: theme.surface,
+                  borderColor: theme.border,
+                  gap: s(6),
+                  paddingHorizontal: s(11),
+                  paddingVertical: s(7),
+                  borderRadius: s(10),
+                },
               ]}
             >
-              <Flame color={theme.flameColor} size={15} strokeWidth={2} />
-              <Text style={[styles.streakChipText, { color: theme.text }]}>
+              <Flame color={theme.flameColor} size={s(15)} strokeWidth={2} />
+              <Text
+                style={[styles.streakChipText, { color: theme.text, fontSize: fs(12.5) }]}
+              >
                 {user.streakDays ?? 0} hari
               </Text>
             </View>
@@ -342,10 +362,21 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         <AikoProactiveCard briefs={aikoBriefs} onExecuteAction={handleAikoAction} />
 
         {/* 3. NESTED-RADIUS SEGMENTED SWITCHER: Jadwal hari ini | Tugas */}
-        <View style={[styles.segmentTrack, { backgroundColor: theme.surfaceSoft }]}>
+        <View
+          style={[
+            styles.segmentTrack,
+            {
+              backgroundColor: theme.surfaceSoft,
+              padding: s(4),
+              borderRadius: s(12),
+              gap: s(4),
+            },
+          ]}
+        >
           <TouchableOpacity
             style={[
               styles.segmentBtn,
+              { paddingVertical: s(9), borderRadius: s(8) },
               homeSegment === 'today' && { backgroundColor: theme.surface },
             ]}
             onPress={() => {
@@ -357,7 +388,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             <Text
               style={[
                 styles.segmentText,
-                { color: homeSegment === 'today' ? theme.text : theme.textSub },
+                {
+                  color: homeSegment === 'today' ? theme.text : theme.textSub,
+                  fontSize: fs(12.5),
+                },
               ]}
             >
               Jadwal hari ini
@@ -367,6 +401,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           <TouchableOpacity
             style={[
               styles.segmentBtn,
+              { paddingVertical: s(9), borderRadius: s(8) },
               homeSegment === 'tasks' && { backgroundColor: theme.surface },
             ]}
             onPress={() => {
@@ -378,7 +413,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             <Text
               style={[
                 styles.segmentText,
-                { color: homeSegment === 'tasks' ? theme.text : theme.textSub },
+                {
+                  color: homeSegment === 'tasks' ? theme.text : theme.textSub,
+                  fontSize: fs(12.5),
+                },
               ]}
             >
               Tugas ({activeTasks.length})
@@ -388,14 +426,28 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
         {/* 4. SEGMENT CONTENT */}
         {homeSegment === 'today' ? (
-          <View style={styles.listSection}>
+          <View style={[styles.listSection, { gap: s(8) }]}>
             <View style={styles.sectionHeaderRow}>
-              <Text style={[styles.sectionSubLabel, { color: theme.textSub }]}>Hari ini</Text>
+              <Text
+                style={[
+                  styles.sectionSubLabel,
+                  { color: theme.textSub, fontSize: fs(12.5) },
+                ]}
+              >
+                Hari ini
+              </Text>
               <TouchableOpacity
                 onPress={() => onNavigateTab && onNavigateTab('Jadwal')}
                 activeOpacity={0.75}
               >
-                <Text style={[styles.sectionLink, { color: theme.accent }]}>Semua jadwal</Text>
+                <Text
+                  style={[
+                    styles.sectionLink,
+                    { color: theme.accent, fontSize: fs(12.5) },
+                  ]}
+                >
+                  Semua jadwal
+                </Text>
               </TouchableOpacity>
             </View>
 
@@ -442,21 +494,33 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             )}
           </View>
         ) : (
-          <View style={styles.listSection}>
+          <View style={[styles.listSection, { gap: s(8) }]}>
             <View style={styles.sectionHeaderRow}>
-              <Text style={[styles.sectionSubLabel, { color: theme.textSub }]}>
+              <Text
+                style={[
+                  styles.sectionSubLabel,
+                  { color: theme.textSub, fontSize: fs(12.5) },
+                ]}
+              >
                 Tugas aktif · +20 XP / selesai
               </Text>
               <TouchableOpacity
                 onPress={() => setIsAllTasksModalOpen(true)}
                 activeOpacity={0.75}
               >
-                <Text style={[styles.sectionLink, { color: theme.accent }]}>Semua</Text>
+                <Text
+                  style={[
+                    styles.sectionLink,
+                    { color: theme.accent, fontSize: fs(12.5) },
+                  ]}
+                >
+                  Semua
+                </Text>
               </TouchableOpacity>
             </View>
 
             {activeTasks.length > 0 ? (
-              <View style={styles.cardsStack}>
+              <View style={[styles.cardsStack, { gap: s(8) }]}>
                 {activeTasks.slice(0, 5).map((t) => {
                   const sub =
                     subjects.find((s) => s.id === t.subjectId) ||
@@ -470,13 +534,23 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       key={t.id}
                       style={[
                         styles.itemRowCard,
-                        { backgroundColor: theme.surface, borderColor: theme.border },
+                        {
+                          backgroundColor: theme.surface,
+                          borderColor: theme.border,
+                          gap: s(12),
+                          paddingHorizontal: s(13),
+                          paddingVertical: s(11),
+                          borderRadius: s(15),
+                        },
                       ]}
                     >
                       <TouchableOpacity
                         style={[
                           styles.taskCheckBox,
                           {
+                            width: s(22),
+                            height: s(22),
+                            borderRadius: s(7),
                             borderColor: t.isCompleted ? '#2474EB' : theme.textMuted,
                             backgroundColor: t.isCompleted ? '#2474EB' : 'transparent',
                           },
@@ -485,7 +559,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                         hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                         accessibilityLabel={`Tandai selesai ${t.title}`}
                       >
-                        {t.isCompleted ? <Check size={12} color="#FFFFFF" strokeWidth={2.5} /> : null}
+                        {t.isCompleted ? (
+                          <Check size={s(12)} color="#FFFFFF" strokeWidth={2.5} />
+                        ) : null}
                       </TouchableOpacity>
 
                       <TouchableOpacity
@@ -498,13 +574,19 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                         accessibilityLabel={`Lihat detail tugas ${t.title}`}
                       >
                         <Text
-                          style={[styles.itemTitle, { color: theme.text }]}
+                          style={[
+                            styles.itemTitle,
+                            { color: theme.text, fontSize: fs(14) },
+                          ]}
                           numberOfLines={1}
                         >
                           {t.title}
                         </Text>
                         <Text
-                          style={[styles.itemMetaText, { color: theme.textMuted }]}
+                          style={[
+                            styles.itemMetaText,
+                            { color: theme.textMuted, fontSize: fs(11.5) },
+                          ]}
                           numberOfLines={1}
                         >
                           {metaLine || 'Tugas belajar'}
@@ -512,13 +594,27 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       </TouchableOpacity>
 
                       <TouchableOpacity
-                        style={[styles.focusMiniPill, { backgroundColor: theme.doneBg }]}
+                        style={[
+                          styles.focusMiniPill,
+                          {
+                            backgroundColor: theme.doneBg,
+                            paddingHorizontal: s(10),
+                            paddingVertical: s(6),
+                            borderRadius: s(9),
+                            gap: s(4),
+                          },
+                        ]}
                         onPress={() => handleToggleTask(t)}
                         activeOpacity={0.8}
                         accessibilityLabel={`Selesaikan ${t.title} untuk mendapatkan 20 EXP`}
                       >
-                        <Check size={12} color={theme.doneText} strokeWidth={2.4} />
-                        <Text style={[styles.focusMiniText, { color: theme.doneText }]}>
+                        <Check size={s(12)} color={theme.doneText} strokeWidth={2.4} />
+                        <Text
+                          style={[
+                            styles.focusMiniText,
+                            { color: theme.doneText, fontSize: fs(11.5) },
+                          ]}
+                        >
                           Selesai
                         </Text>
                       </TouchableOpacity>
@@ -554,29 +650,55 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         )}
 
         {/* 5. QUIET QUICK ACTIONS ROW (Manual CRUD Always Accessible) */}
-        <View style={styles.quickActionsRow}>
+        <View style={[styles.quickActionsRow, { gap: s(10) }]}>
           <TouchableOpacity
             style={[
               styles.quickActionBtn,
-              { backgroundColor: theme.surface, borderColor: theme.border },
+              {
+                backgroundColor: theme.surface,
+                borderColor: theme.border,
+                paddingVertical: s(11),
+                borderRadius: s(13),
+                gap: s(6),
+              },
             ]}
             onPress={() => setIsNotesModalVisible(true)}
             activeOpacity={0.8}
           >
-            <FileText size={14} color={theme.accent} strokeWidth={1.85} />
-            <Text style={[styles.quickActionText, { color: theme.textSub }]}>Catatan cepat</Text>
+            <FileText size={s(14)} color={theme.accent} strokeWidth={1.85} />
+            <Text
+              style={[
+                styles.quickActionText,
+                { color: theme.textSub, fontSize: fs(12.5) },
+              ]}
+            >
+              Catatan cepat
+            </Text>
           </TouchableOpacity>
 
           <TouchableOpacity
             style={[
               styles.quickActionBtn,
-              { backgroundColor: theme.surface, borderColor: theme.border },
+              {
+                backgroundColor: theme.surface,
+                borderColor: theme.border,
+                paddingVertical: s(11),
+                borderRadius: s(13),
+                gap: s(6),
+              },
             ]}
             onPress={() => onOpenAddModal && onOpenAddModal('task')}
             activeOpacity={0.8}
           >
-            <Plus size={14} color={theme.accent} strokeWidth={2} />
-            <Text style={[styles.quickActionText, { color: theme.textSub }]}>Tambah tugas</Text>
+            <Plus size={s(14)} color={theme.accent} strokeWidth={2} />
+            <Text
+              style={[
+                styles.quickActionText,
+                { color: theme.textSub, fontSize: fs(12.5) },
+              ]}
+            >
+              Tambah tugas
+            </Text>
           </TouchableOpacity>
         </View>
       </ScrollView>
