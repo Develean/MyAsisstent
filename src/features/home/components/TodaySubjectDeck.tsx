@@ -12,6 +12,10 @@ interface TodaySubjectDeckProps {
   currentMinutes: number;
   theme: AppTheme;
   onSelectSchedule: (schedule: ScheduleWithSubject) => void;
+  /** When false (e.g. Jadwal tab), cards always keep their bright surface without darkening completed classes. */
+  dimCompleted?: boolean;
+  /** Whether the displayed schedule list is for today (controls "Sedang berlangsung" & completion check). */
+  isToday?: boolean;
 }
 
 interface DeckTone {
@@ -522,6 +526,8 @@ export const TodaySubjectDeck: React.FC<TodaySubjectDeckProps> = ({
   currentMinutes,
   theme,
   onSelectSchedule,
+  dimCompleted = true,
+  isToday = true,
 }) => {
   const reducedMotion = useReducedMotion();
   let prevToneIdx = -1;
@@ -532,8 +538,8 @@ export const TodaySubjectDeck: React.FC<TodaySubjectDeckProps> = ({
         const isLast = idx === schedules.length - 1;
         const startM = parseMins(sch.startTime);
         const endM = parseMins(sch.endTime || '09:00');
-        const isDone = currentMinutes >= endM;
-        const isNow = currentMinutes >= startM && currentMinutes < endM;
+        const isDone = dimCompleted && isToday && currentMinutes >= endM;
+        const isNow = isToday && currentMinutes >= startM && currentMinutes < endM;
 
         const subjectName = sch.subject?.name || 'Mata Pelajaran';
         const motif = resolveSubjectMotif(subjectName);

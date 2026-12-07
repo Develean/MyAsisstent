@@ -3,7 +3,7 @@ import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { BookOpen, Plus } from 'lucide-react-native';
 import { ScheduleWithSubject } from '../scheduleSlice';
 import { useAppTheme } from '../../../shared/theme/appTheme';
-import { renderSubjectIcon } from '../../../shared/utils/subjectIcons';
+import { TodaySubjectDeck } from '../../home/components/TodaySubjectDeck';
 
 export const getSubjectPalette = (name: string) => {
   const n = name.toLowerCase();
@@ -84,81 +84,14 @@ export const ScheduleTimetableList: React.FC<ScheduleTimetableListProps> = ({
   }
 
   return (
-    <View style={styles.listStack}>
-      {sorted.map((sch) => {
-        const startMins = parseTimeToMinutes(sch.startTime);
-        const endMins = parseTimeToMinutes(sch.endTime || '09:00');
-        const isOngoing = isToday && currentMinutes >= startMins && currentMinutes < endMins;
-        const isDone = isToday && currentMinutes >= endMins;
-
-        const iconBg = isOngoing
-          ? '#2474EB'
-          : isDone
-            ? theme.nextBg
-            : theme.accentSoft;
-        const iconColor = isOngoing
-          ? '#FFFFFF'
-          : isDone
-            ? theme.nextText
-            : theme.accent;
-        const statusColor = isOngoing
-          ? theme.accent
-          : isDone
-            ? theme.doneText
-            : theme.nextText;
-        const statusLabel = isOngoing
-          ? 'Berjalan'
-          : isDone
-            ? 'Selesai'
-            : isToday
-              ? 'Berikutnya'
-              : 'Terjadwal';
-
-        return (
-          <TouchableOpacity
-            key={sch.id}
-            style={[
-              styles.rowCard,
-              {
-                backgroundColor: theme.surface,
-                borderColor: isOngoing ? theme.borderActive : theme.border,
-              },
-            ]}
-            onPress={() => onSelectSchedule(sch)}
-            activeOpacity={0.78}
-          >
-            <View style={[styles.iconBox, { backgroundColor: iconBg }]}>
-              {renderSubjectIcon(sch.subject?.name, iconColor, 17)}
-            </View>
-
-            <View style={styles.middle}>
-              <View style={styles.titleRow}>
-                <Text
-                  style={[
-                    styles.subjectName,
-                    { color: isDone ? theme.textSub : theme.text },
-                  ]}
-                  numberOfLines={1}
-                >
-                  {sch.subject?.name || 'Mata Pelajaran'}
-                </Text>
-                <Text
-                  style={[
-                    styles.statusLabel,
-                    { color: statusColor, fontWeight: isOngoing ? '600' : '500' },
-                  ]}
-                >
-                  {statusLabel}
-                </Text>
-              </View>
-              <Text style={[styles.timeRange, { color: theme.textMuted }]}>
-                {sch.startTime}–{sch.endTime || '09:00'}
-              </Text>
-            </View>
-          </TouchableOpacity>
-        );
-      })}
-    </View>
+    <TodaySubjectDeck
+      schedules={sorted}
+      currentMinutes={currentMinutes}
+      theme={theme}
+      onSelectSchedule={onSelectSchedule}
+      isToday={isToday}
+      dimCompleted={false}
+    />
   );
 };
 
