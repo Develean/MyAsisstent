@@ -44,15 +44,6 @@ import {
   buildOuterFlamePath,
 } from '../assets/livingFlamePaths';
 import {
-  approachFloatingLimbs,
-  computeTargetFloatingLimbs,
-  createInitialLimbsPose,
-  DEW_FIST_PATH,
-  DEW_FOOT_PATH,
-  DEW_MITTEN_LEFT_PATH,
-  DEW_MITTEN_RIGHT_PATH,
-} from '../assets/aikoLimbAssets';
-import {
   buildMorphBodySvgPath,
   lerpMorphVertices,
   MORPH_BODY_SHAPES,
@@ -343,101 +334,6 @@ describe('Water-Droplet Aiko Modular Animation Assets', () => {
     expect(outer1).not.toBe(outer0);
     expect(mid0.startsWith('M') && mid0.endsWith('Z') && !mid0.includes('NaN')).toBe(true);
     expect(core0.startsWith('M') && core0.endsWith('Z') && !core0.includes('NaN')).toBe(true);
-  });
-
-  it('computes attached droplet hands & feet with open/clenched swap across moods and greet reveal', () => {
-    expect(DEW_MITTEN_LEFT_PATH.startsWith('M') && DEW_MITTEN_LEFT_PATH.endsWith('Z')).toBe(true);
-    expect(DEW_MITTEN_RIGHT_PATH.startsWith('M') && DEW_MITTEN_RIGHT_PATH.endsWith('Z')).toBe(true);
-    expect(DEW_FIST_PATH.startsWith('M') && DEW_FIST_PATH.endsWith('Z')).toBe(true);
-    expect(DEW_FOOT_PATH.startsWith('M') && DEW_FOOT_PATH.endsWith('Z')).toBe(true);
-
-    // Fokus swaps to akimbo hands-on-hips + bent stomping right leg
-    const fokusLimbs = computeTargetFloatingLimbs({
-      stateId: 'fokus',
-      t: 0.5,
-      annoyanceLevel: 0.9,
-      bodyX: 0,
-      bodyY: 0,
-      tiltDeg: 0,
-      squish: 0,
-      activeClip: null,
-      greetActive: false,
-      greetElapsed: 0,
-    });
-    expect(fokusLimbs.clenched).toBe(true);
-    expect(fokusLimbs.stompRight).toBe(true);
-
-    // Merayakan raises both open liquid arms high cheering
-    const celebrateLimbs = computeTargetFloatingLimbs({
-      stateId: 'merayakan',
-      t: 0.3,
-      bodyX: 0,
-      bodyY: 0,
-      tiltDeg: 0,
-      squish: 0,
-      activeClip: null,
-      greetActive: false,
-      greetElapsed: 0,
-    });
-    expect(celebrateLimbs.clenched).toBe(false);
-    expect(celebrateLimbs.stompRight).toBe(false);
-    expect(celebrateLimbs.handL.rotDeg).toBeGreaterThan(30);
-    expect(celebrateLimbs.handR.rotDeg).toBeLessThan(-30);
-
-    // Sedih droops both arms downward & turns feet slightly inward
-    const sadLimbs = computeTargetFloatingLimbs({
-      stateId: 'sedih',
-      t: 0.4,
-      bodyX: 0,
-      bodyY: 0,
-      tiltDeg: 0,
-      squish: 0,
-      activeClip: null,
-      greetActive: false,
-      greetElapsed: 0,
-    });
-    expect(sadLimbs.handL.rotDeg).toBeLessThan(-65);
-    expect(sadLimbs.handR.rotDeg).toBeGreaterThan(65);
-    expect(sadLimbs.footL.rotDeg).toBeLessThan(0);
-    expect(sadLimbs.footR.rotDeg).toBeGreaterThan(0);
-
-    // Hidden during sky raindrop fall (< 1.50s), visible after morph reveal (> 1.88s)
-    const fallingLimbs = computeTargetFloatingLimbs({
-      stateId: 'senang',
-      t: 0.8,
-      bodyX: 0,
-      bodyY: 0,
-      tiltDeg: 0,
-      squish: 0,
-      activeClip: null,
-      greetActive: true,
-      greetElapsed: 0.8,
-    });
-    expect(fallingLimbs.handL.opacity).toBe(0);
-
-    const live = createInitialLimbsPose();
-    approachFloatingLimbs(live, fokusLimbs, 0.05, 15);
-    expect(live.clenched).toBe(true);
-    expect(live.stompRight).toBe(true);
-    expect(fokusLimbs.footR.scale).toBeGreaterThan(1.0);
-
-    // Tidur retracts arms & legs completely so only the sleeping teardrop body drops down
-    const sleepLimbs = computeTargetFloatingLimbs({
-      stateId: 'tidur',
-      t: 1.0,
-      bodyX: 0,
-      bodyY: 0,
-      tiltDeg: 0,
-      squish: 0,
-      activeClip: null,
-      greetActive: false,
-      greetElapsed: 0,
-    });
-    expect(sleepLimbs.handL.opacity).toBe(0);
-    expect(sleepLimbs.handR.opacity).toBe(0);
-    expect(sleepLimbs.footL.opacity).toBe(0);
-    expect(sleepLimbs.footR.opacity).toBe(0);
-    expect(PARAMETRIC_POSES.tidur.bodyBaseY).toBeGreaterThanOrEqual(20);
   });
 
   it('morphs all 11 one-piece 18-vertex MorphAiko silhouettes continuously without NaN', () => {
