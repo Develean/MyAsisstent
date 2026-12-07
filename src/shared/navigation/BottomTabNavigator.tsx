@@ -14,6 +14,7 @@ import {
 import { HomeScreen } from '../../features/home/HomeScreen';
 import { ScheduleScreen } from '../../features/schedule/ScheduleScreen';
 import { LearnHubScreen, LearnHubSection } from '../../features/learn/LearnHubScreen';
+import type { LearnCategoryId } from '../../features/learn/data/mockBooks';
 import { ProfileScreen } from '../../features/profile/ProfileScreen';
 import { FloatingAddButton } from '../components/FloatingAddButton';
 import { useAppTheme } from '../theme/appTheme';
@@ -26,7 +27,15 @@ export type RootTabParamList = {
   Beranda: undefined;
   Jadwal: undefined;
   TambahPlaceholder: undefined;
-  Fokus: { section?: LearnHubSection; nonce?: number } | undefined;
+  Fokus:
+    | {
+        section?: LearnHubSection;
+        searchQuery?: string;
+        category?: LearnCategoryId | 'all';
+        bookId?: string;
+        nonce?: number;
+      }
+    | undefined;
   Profil: undefined;
 };
 
@@ -112,11 +121,11 @@ const LiquidTabItem: React.FC<{
 
   const iconTranslateY = focusProgress.interpolate({
     inputRange: [0, 1],
-    outputRange: [5, -5],
+    outputRange: [6, -0.5],
   });
   const iconScale = focusProgress.interpolate({
     inputRange: [0, 1],
-    outputRange: [1, 1.08],
+    outputRange: [1, 1.06],
   });
   const labelOpacity = focusProgress.interpolate({
     inputRange: [0, 0.35, 1],
@@ -124,7 +133,7 @@ const LiquidTabItem: React.FC<{
   });
   const labelTranslateY = focusProgress.interpolate({
     inputRange: [0, 1],
-    outputRange: [6, 0],
+    outputRange: [5, 0],
   });
   const labelScale = focusProgress.interpolate({
     inputRange: [0, 1],
@@ -212,7 +221,7 @@ const LiquidSlidingTabBar: React.FC<BottomTabBarProps & LiquidTabBarExtraProps> 
   const reducedMotion = useReducedMotion();
   const layout = useScreenLayoutMetrics();
   const bottomInset = layout.tabBarBottomInset;
-  const surfaceHeight = 60 + bottomInset;
+  const surfaceHeight = 62 + bottomInset;
   const centerHeadroom = 22;
 
   const [barWidth, setBarWidth] = useState(0);
@@ -369,7 +378,7 @@ const LiquidSlidingTabBar: React.FC<BottomTabBarProps & LiquidTabBarExtraProps> 
                     isOffline={isOffline}
                     isListening={isPttListening}
                     centerMode={centerMode}
-                    haloColor={theme.canvas}
+                    haloColor={theme.tabBarBg}
                     isDark={theme.dark}
                     onOfflineMicPress={onOfflineMicPress}
                     onPushToTalkPressIn={onPushToTalkPressIn}
@@ -520,66 +529,70 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     right: 0,
-    borderTopLeftRadius: 22,
-    borderTopRightRadius: 22,
+    borderTopLeftRadius: 18,
+    borderTopRightRadius: 18,
     borderTopWidth: 1,
     shadowColor: '#0E1B33',
     shadowOffset: { width: 0, height: -3 },
     shadowOpacity: 0.06,
     shadowRadius: 12,
-    elevation: 10,
+    elevation: 6,
+    zIndex: 1,
   },
   tabBarInner: {
     width: '100%',
     maxWidth: 480,
     position: 'relative',
+    zIndex: 4,
+    elevation: 8,
   },
   slidingTrack: {
     position: 'absolute',
     left: 0,
-    height: 60,
+    height: 62,
     alignItems: 'center',
   },
   topAccentBar: {
-    width: 24,
+    width: 22,
     height: 3,
     borderBottomLeftRadius: 3,
     borderBottomRightRadius: 3,
   },
   slidingPill: {
-    marginTop: 5,
-    height: 32,
-    borderRadius: 16,
+    marginTop: 7,
+    height: 30,
+    borderRadius: 15,
   },
   slotsRow: {
     flexDirection: 'row',
-    height: 60,
+    height: 62,
     alignItems: 'center',
   },
   tabSlot: {
     flex: 1,
-    height: 60,
+    height: 62,
     alignItems: 'center',
-    justifyContent: 'center',
+    justifyContent: 'flex-start',
   },
   tabSlotInner: {
     alignItems: 'center',
-    justifyContent: 'center',
-    height: 50,
-    paddingTop: 4,
+    justifyContent: 'flex-start',
+    height: 62,
+    paddingTop: 15,
   },
   centerSlot: {
     flex: 1,
-    height: 82,
+    height: 84,
     marginTop: -22,
     alignItems: 'center',
     justifyContent: 'flex-start',
-    paddingTop: 4,
+    paddingTop: 3,
   },
   activeLabel: {
     fontSize: 10.5,
     fontWeight: '700',
-    marginTop: 2,
+    lineHeight: 13,
+    marginTop: 7,
     letterSpacing: -0.1,
     includeFontPadding: false,
   },

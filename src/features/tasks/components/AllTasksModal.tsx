@@ -4,11 +4,13 @@ import {
   View,
   Text,
   TouchableOpacity,
+  Pressable,
   ScrollView,
   StyleSheet,
-  TouchableWithoutFeedback,
 } from 'react-native';
-import { TaskWithSubtasks } from '../taskSlice';
+import { useAppDispatch } from '../../../store/store';
+import { TaskWithSubtasks, deleteTask } from '../taskSlice';
+import { LocalDataRepository } from '../../../db/repository';
 import { Subject } from '../../../db/schema';
 import { formatDeadlineDisplay } from '../../../shared/utils/dateUtils';
 import { triggerHaptic } from '../../../shared/utils/haptics';
@@ -19,8 +21,8 @@ import {
   Clock,
   ListTodo,
   CheckSquare,
-  AlertCircle,
   Plus,
+  Trash2,
 } from 'lucide-react-native';
 
 interface AllTasksModalProps {
@@ -44,8 +46,17 @@ export const AllTasksModal: React.FC<AllTasksModalProps> = ({
   onToggleTask,
   onOpenQuickAdd,
 }) => {
+  const dispatch = useAppDispatch();
   const theme = useAppTheme();
   const [filter, setFilter] = useState<'all' | 'pending' | 'completed'>('pending');
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+
+  const handleConfirmDeleteTask = (taskId: number) => {
+    triggerHaptic('medium');
+    dispatch(deleteTask(taskId));
+    LocalDataRepository.deleteTask(taskId, 'user');
+    setConfirmDeleteId(null);
+  };
 
   const filteredTasks = tasks.filter((t) => {
     if (filter === 'pending') return !t.isCompleted;
@@ -60,10 +71,13 @@ export const AllTasksModal: React.FC<AllTasksModalProps> = ({
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <TouchableWithoutFeedback onPress={onClose}>
-        <View style={[styles.overlay, { backgroundColor: theme.overlayBg }]}>
-          <TouchableWithoutFeedback>
-            <View style={[styles.modalContent, { backgroundColor: theme.surface }]}>
+      <View style={[styles.overlay, { backgroundColor: theme.overlayBg }]}>
+        <Pressable
+          style={StyleSheet.absoluteFill}
+          onPress={onClose}
+          accessibilityLabel="Tutup daftar tugas"
+        />
+        <View style={[styles.modalContent, { backgroundColor: theme.surface }]}>
               {/* Header */}
               <View style={styles.header}>
                 <View style={styles.headerLeft}>
@@ -123,76 +137,114 @@ export const AllTasksModal: React.FC<AllTasksModalProps> = ({
                     const initial = sub?.initial || t.title.charAt(0).toUpperCase() || 'T';
 
                     return (
-                      <TouchableOpacity
+                      <View
                         key={t.id}
                         style={[
                           styles.taskCard,
                           { backgroundColor: theme.canvas, borderColor: theme.border },
                           t.isCompleted && styles.taskCardCompleted,
                         ]}
-                        onPress={() => {
-                          onClose();
-                          onSelectTask(t);
-                        }}
-                        activeOpacity={0.75}
                       >
-                        <View style={[styles.subjectBox, { backgroundColor: theme.accentSoft }]}>
-                          <Text style={[styles.subjectInitial, { color: theme.accent }]}>
-                            {initial}
-                          </Text>
-                        </View>
-
-                        <View style={styles.taskMiddle}>
-                          <View style={styles.taskTitleRow}>
-                            <Text
-                              style={[
-                                styles.taskTitle,
-                                { color: t.isCompleted ? theme.textMuted : theme.text },
-                                t.isCompleted && styles.taskTitleCompleted,
-                              ]}
-                              numberOfLines={1}
-                            >
-                              {t.title}
+                        <TouchableOpacity
+                          style={styles.taskCardMain}
+                          onPress={() => {
+                            setConfirmDeleteId(null);
+                            onClose();
+                            setTimeout(() => onSelectTask(t), 180);
+                          }}
+                          activeOpacity={0.75}
+                        >
+                          <View style={[styles.subjectBox, { backgroundColor: theme.accentSoft }]}>
+                            <Text style={[styles.subjectInitial, { color: theme.accent }]}>
+                              {initial}
                             </Text>
-                            {t.priority === 'urgent' && !t.isCompleted && (
-                              <View style={[styles.urgentBadge, { backgroundColor: theme.dangerBg }]}>
-                                <Text style={[styles.urgentBadgeText, { color: theme.dangerText }]}>
-                                  Penting
-                                </Text>
-                              </View>
-                            )}
                           </View>
 
-                          <View style={styles.taskMetaRow}>
-                            <Clock size={11} color={theme.textMuted} />
-                            <Text style={[styles.deadlineText, { color: theme.textMuted }]}>
-                              {formatDeadlineDisplay(t.deadlineDate)}
-                            </Text>
-                            {t.subtasks.length > 0 && (
-                              <Text style={[styles.subtaskBadge, { color: theme.accent }]}>
-                                · {t.subtasks.filter((s) => s.isCompleted).length}/{t.subtasks.length} subtask
+                          <View style={styles.taskMiddle}>
+                            <View style={styles.taskTitleRow}>
+                              <Text
+                                style={[
+                                  styles.taskTitle,
+                                  { color: t.isCompleted ? theme.textMuted : theme.text },
+                                  t.isCompleted && styles.taskTitleCompleted,
+                                ]}
+                                numberOfLines={1}
+                              >
+                                {t.title}
                               </Text>
-                            )}
-                          </View>
-                        </View>
+                              {t.priority === 'urgent' && !t.isCompleted && (
+                                <View style={[styles.urgentBadge, { backgroundColor: theme.dangerBg }]}>
+                                  <Text style={[styles.urgentBadgeText, { color: theme.dangerText }]}>
+                                    Penting
+                                  </Text>
+                                </View>
+                              )}
+                            </View>
 
-                        {t.isCompleted ? (
-                          <CheckCircle2 size={20} color={theme.doneText} />
-                        ) : onToggleTask ? (
-                          <TouchableOpacity
-                            style={[styles.completeBtn, { backgroundColor: theme.doneBg }]}
-                            onPress={() => onToggleTask(t)}
-                            activeOpacity={0.8}
-                            accessibilityLabel={`Selesaikan ${t.title}`}
-                          >
-                            <Text style={[styles.completeBtnText, { color: theme.doneText }]}>
-                              Selesai
-                            </Text>
-                          </TouchableOpacity>
+                            <View style={styles.taskMetaRow}>
+                              <Clock size={11} color={theme.textMuted} />
+                              <Text style={[styles.deadlineText, { color: theme.textMuted }]}>
+                                {formatDeadlineDisplay(t.deadlineDate)}
+                              </Text>
+                              {t.subtasks.length > 0 && (
+                                <Text style={[styles.subtaskBadge, { color: theme.accent }]}>
+                                  · {t.subtasks.filter((s) => s.isCompleted).length}/{t.subtasks.length} subtask
+                                </Text>
+                              )}
+                            </View>
+                          </View>
+                        </TouchableOpacity>
+
+                        {confirmDeleteId === t.id ? (
+                          <View style={styles.inlineConfirmRow}>
+                            <TouchableOpacity
+                              style={[styles.inlineCancelBtn, { backgroundColor: theme.surfaceAlt }]}
+                              onPress={() => setConfirmDeleteId(null)}
+                            >
+                              <Text style={[styles.inlineCancelText, { color: theme.textSub }]}>Batal</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                              style={[styles.inlineDeleteBtn, { backgroundColor: theme.dangerText }]}
+                              onPress={() => handleConfirmDeleteTask(t.id)}
+                            >
+                              <Text style={styles.inlineDeleteText}>Hapus</Text>
+                            </TouchableOpacity>
+                          </View>
                         ) : (
-                          <View style={[styles.uncompletedCircle, { borderColor: theme.borderStrong }]} />
+                          <View style={styles.cardRightActions}>
+                            {t.isCompleted ? (
+                              <CheckCircle2 size={20} color={theme.doneText} />
+                            ) : onToggleTask ? (
+                              <TouchableOpacity
+                                style={[styles.completeBtn, { backgroundColor: theme.doneBg }]}
+                                onPress={() => onToggleTask(t)}
+                                activeOpacity={0.8}
+                                accessibilityLabel={`Selesaikan ${t.title}`}
+                              >
+                                <Text style={[styles.completeBtnText, { color: theme.doneText }]}>
+                                  Selesai
+                                </Text>
+                              </TouchableOpacity>
+                            ) : (
+                              <View style={[styles.uncompletedCircle, { borderColor: theme.borderStrong }]} />
+                            )}
+                            <TouchableOpacity
+                              style={[
+                                styles.rowDeleteBtn,
+                                { backgroundColor: theme.dangerBg, borderColor: theme.dangerBorder },
+                              ]}
+                              onPress={() => {
+                                triggerHaptic('light');
+                                setConfirmDeleteId(t.id);
+                              }}
+                              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                              accessibilityLabel={`Hapus tugas ${t.title}`}
+                            >
+                              <Trash2 size={14} color={theme.dangerText} />
+                            </TouchableOpacity>
+                          </View>
                         )}
-                      </TouchableOpacity>
+                      </View>
                     );
                   })
                 ) : (
@@ -220,7 +272,7 @@ export const AllTasksModal: React.FC<AllTasksModalProps> = ({
                   style={styles.addTaskBtn}
                   onPress={() => {
                     onClose();
-                    onOpenQuickAdd();
+                    setTimeout(() => onOpenQuickAdd(), 180);
                   }}
                   activeOpacity={0.85}
                 >
@@ -228,10 +280,8 @@ export const AllTasksModal: React.FC<AllTasksModalProps> = ({
                   <Text style={styles.addTaskBtnText}>Tambah Tugas Baru</Text>
                 </TouchableOpacity>
               ) : null}
-            </View>
-          </TouchableWithoutFeedback>
         </View>
-      </TouchableWithoutFeedback>
+      </View>
     </Modal>
   );
 };
@@ -436,5 +486,49 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 14,
     fontWeight: '700',
+  },
+  taskCardMain: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    minWidth: 0,
+  },
+  cardRightActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  rowDeleteBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 9,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  inlineConfirmRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  inlineCancelBtn: {
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderRadius: 7,
+  },
+  inlineCancelText: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  inlineDeleteBtn: {
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 7,
+  },
+  inlineDeleteText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
 });

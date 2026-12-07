@@ -3,6 +3,13 @@
  * Works 100% offline/locally AND validates structured actions returned by Gemini Cloud AI.
  */
 
+import {
+  detectLearnCategory,
+  isBookSearchRequestText,
+  normalizeBookSearchQuery,
+  wantsDirectOpenBook,
+} from '../../learn/services/bookSearch';
+
 export type AiVoiceToolName =
   | 'add_schedule'
   | 'update_schedule'
@@ -19,6 +26,7 @@ export type AiVoiceToolName =
   | 'delete_schedule'
   | 'delete_exam'
   | 'query_summary'
+  | 'search_books'
   | 'navigate_to';
 
 export interface ConversationTurn {
@@ -264,17 +272,19 @@ export const parseIndonesianVoiceCommand = (
   }
 
   // 1. Navigation commands
-  if (/^(?:buka|ke|pergi\s+ke|tampilkan)\s+(?:halaman\s+|tab\s+)?(beranda|home|jadwal|fokus|timer|profil|profile)\b/i.test(lower)) {
+  if (/^(?:buka|ke|pergi\s+ke|pindah\s+ke|tampilkan)\s+(?:halaman\s+|tab\s+|menu\s+)?(beranda|home|jadwal|belajar|pustaka|fokus|timer|profil|profile)\b/i.test(lower)) {
     const tabMap: Record<string, string> = {
       beranda: 'Beranda',
       home: 'Beranda',
       jadwal: 'Jadwal',
+      belajar: 'Belajar',
+      pustaka: 'Belajar',
       fokus: 'Fokus',
       timer: 'Fokus',
       profil: 'Profil',
       profile: 'Profil',
     };
-    const match = lower.match(/(beranda|home|jadwal|fokus|timer|profil|profile)/i);
+    const match = lower.match(/(beranda|home|jadwal|belajar|pustaka|fokus|timer|profil|profile)/i);
     const targetTab = match ? tabMap[match[1].toLowerCase()] : 'Beranda';
     return {
       replyText: `Membuka halaman ${targetTab}.`,
@@ -284,6 +294,30 @@ export const parseIndonesianVoiceCommand = (
           args: { tab: targetTab },
           riskLevel: 'low',
           label: `Buka tab ${targetTab}`,
+        },
+      ],
+    };
+  }
+
+  // 1b. Belajar book search / recommendation / open book commands
+  if (isBookSearchRequestText(raw)) {
+    const cleanQuery = normalizeBookSearchQuery(raw);
+    const category = detectLearnCategory(raw);
+    const openBook = wantsDirectOpenBook(raw);
+    return {
+      replyText: cleanQuery
+        ? `Sebentar, aku carikan buku "${cleanQuery}" di menu Belajar ya.`
+        : 'Oke! Aku bukakan koleksi buku di menu Belajar ya.',
+      toolCalls: [
+        {
+          tool: 'search_books',
+          args: {
+            query: raw,
+            ...(category ? { category } : {}),
+            ...(openBook ? { openBook: true } : {}),
+          },
+          riskLevel: 'low',
+          label: cleanQuery ? `Cari Buku: ${cleanQuery}` : 'Buka Pustaka Belajar',
         },
       ],
     };

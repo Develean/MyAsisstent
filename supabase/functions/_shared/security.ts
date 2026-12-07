@@ -162,6 +162,7 @@ const ALLOWED_VOICE_TOOLS = new Set([
   'delete_schedule',
   'delete_exam',
   'query_summary',
+  'search_books',
   'navigate_to',
 ]);
 

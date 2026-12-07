@@ -1,9 +1,11 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
   AppState,
   Easing,
-  ScrollView,
+  FlatList,
+  ListRenderItem,
+  Platform,
   StyleSheet,
   Text,
   TextInput,
@@ -53,6 +55,9 @@ interface LearnHubScreenProps {
   route?: {
     params?: {
       section?: LearnHubSection;
+      searchQuery?: string;
+      category?: LearnCategoryId | 'all';
+      bookId?: string;
       nonce?: number;
     };
   };
@@ -135,10 +140,32 @@ export const LearnHubScreen: React.FC<LearnHubScreenProps> = ({ route }) => {
   }, []);
 
   useEffect(() => {
-    if (route?.params?.section) {
-      setSection(route.params.section);
+    const params = route?.params;
+    if (!params) return;
+    if (params.section) {
+      setSection(params.section);
     }
-  }, [route?.params?.section, route?.params?.nonce]);
+    if (params.category !== undefined) {
+      setSelectedCategory(params.category);
+      setSelectedStatus('all');
+    }
+    if (params.searchQuery !== undefined) {
+      setSearchQuery(params.searchQuery);
+    }
+    if (params.bookId) {
+      const targetBook = MOCK_MICRO_BOOKS.find((b) => b.id === params.bookId) || null;
+      if (targetBook) {
+        setSection('pustaka');
+        setActiveBook(targetBook);
+      }
+    }
+  }, [
+    route?.params?.section,
+    route?.params?.category,
+    route?.params?.searchQuery,
+    route?.params?.bookId,
+    route?.params?.nonce,
+  ]);
 
   // Keep the Focus wall-clock timer ticking live even while browsing Pustaka or reading a micro-book
   useEffect(() => {
@@ -188,14 +215,37 @@ export const LearnHubScreen: React.FC<LearnHubScreenProps> = ({ route }) => {
     [categoryFilteredBooks, progressMap, selectedStatus]
   );
 
-  // Pair books into balanced 2-column rows for crisp RN + Web layout parity
-  const bookRows = useMemo(() => {
-    const rows: Array<[MicroBook, MicroBook | null]> = [];
-    for (let i = 0; i < filteredBooks.length; i += 2) {
-      rows.push([filteredBooks[i], filteredBooks[i + 1] ?? null]);
-    }
-    return rows;
-  }, [filteredBooks]);
+  const keyExtractor = useCallback((book: MicroBook) => book.id, []);
+
+  const renderBookItem = useCallback<ListRenderItem<MicroBook>>(
+    ({ item, index }) => {
+      const status = getBookReadingStatus(progressMap, item.id);
+      const readCount =
+        status === 'reading'
+          ? (progressMap[item.id]?.lastChapterIdx ?? 0) + 1
+          : status === 'completed'
+            ? item.chapters.length
+            : 0;
+
+      return (
+        <View
+          style={[
+            styles.gridItemCell,
+            index % 2 === 0 ? styles.gridItemLeft : styles.gridItemRight,
+          ]}
+        >
+          <BookDiscoveryCard
+            book={item}
+            index={index}
+            readingStatus={status}
+            readChaptersCount={readCount}
+            onPress={setActiveBook}
+          />
+        </View>
+      );
+    },
+    [progressMap]
+  );
 
   const focusMinutes = Math.floor(focus.remainingSeconds / 60);
   const focusSeconds = focus.remainingSeconds % 60;
@@ -341,6 +391,305 @@ export const LearnHubScreen: React.FC<LearnHubScreenProps> = ({ route }) => {
     </View>
   );
 
+  const pustakaHeader = (
+    <View style={styles.listHeader}>
+      {/* 1. Editorial Masthead + Pustaka/Fokus Integrated Switcher */}
+      {renderMasthead()}
+
+      {/* 2. Soft Rounded Search Input (Discover Reference Style) */}
+      <View
+        style={[
+          styles.searchBar,
+          {
+            backgroundColor: theme.dark ? theme.surface : '#EEF2F7',
+            borderColor: theme.dark ? theme.border : 'rgba(14,27,51,0.04)',
+          },
+        ]}
+      >
+        <Search size={18} color={theme.textMuted} strokeWidth={2} />
+        <TextInput
+          value={searchQuery}
+          onChangeText={setSearchQuery}
+          placeholder="Cari buku, topik, atau materi..."
+          placeholderTextColor={theme.textMuted}
+          style={[styles.searchInput, { color: theme.text }]}
+          returnKeyType="search"
+        />
+        {searchQuery.length > 0 ? (
+          <TouchableOpacity
+            onPress={() => setSearchQuery('')}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            accessibilityLabel="Hapus pencarian"
+          >
+            <X size={16} color={theme.textMuted} />
+          </TouchableOpacity>
+        ) : null}
+      </View>
+
+      {/* 3. Minimalist 2-Button Filter Row ("Filter" dropdown + "Semua") */}
+      <View style={styles.unifiedFilterBlock}>
+        <View style={styles.minimalFilterRow}>
+          <TouchableOpacity
+            onPress={() => {
+              triggerHaptic('selection');
+              setShowFilterPanel((v) => !v);
+            }}
+            style={[
+              styles.filterChip,
+              {
+                backgroundColor:
+                  showFilterPanel || activeFilterCount > 0 ? theme.accent : theme.surface,
+                borderColor:
+                  showFilterPanel || activeFilterCount > 0 ? theme.accent : theme.borderStrong,
+              },
+            ]}
+            activeOpacity={0.85}
+            accessibilityRole="button"
+            accessibilityLabel="Buka menu filter kategori dan status baca"
+            accessibilityState={{ expanded: showFilterPanel }}
+          >
+            <SlidersHorizontal
+              size={13}
+              color={showFilterPanel || activeFilterCount > 0 ? '#FFFFFF' : theme.textSub}
+              strokeWidth={2.2}
+            />
+            <Text
+              style={[
+                styles.filterChipText,
+                {
+                  color: showFilterPanel || activeFilterCount > 0 ? '#FFFFFF' : theme.textSub,
+                },
+              ]}
+            >
+              {activeFilterCount > 0 ? `Filter (${activeFilterCount})` : 'Filter'}
+            </Text>
+            <Animated.View style={{ transform: [{ rotate: filterChevronRotate }] }}>
+              <ChevronDown
+                size={13.5}
+                color={showFilterPanel || activeFilterCount > 0 ? '#FFFFFF' : theme.textSub}
+                strokeWidth={2.3}
+              />
+            </Animated.View>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={() => {
+              triggerHaptic('selection');
+              setSelectedCategory('all');
+              setSelectedStatus('all');
+              setShowFilterPanel(false);
+            }}
+            style={[
+              styles.filterChip,
+              {
+                backgroundColor:
+                  activeFilterCount === 0 ? theme.text : theme.surface,
+                borderColor:
+                  activeFilterCount === 0 ? theme.text : theme.borderStrong,
+              },
+            ]}
+            activeOpacity={0.85}
+          >
+            <Text
+              style={[
+                styles.filterChipText,
+                {
+                  color:
+                    activeFilterCount === 0
+                      ? theme.dark
+                        ? '#0D1628'
+                        : '#FFFFFF'
+                      : theme.textSub,
+                },
+              ]}
+            >
+              Semua ({MOCK_MICRO_BOOKS.length})
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        {isFilterMounted ? (
+          <Animated.View
+            style={[
+              styles.filterPanel,
+              {
+                backgroundColor: theme.surface,
+                borderColor: theme.borderStrong,
+                opacity: filterAnim,
+                transform: [
+                  { translateY: filterPanelTranslateY },
+                  { scale: filterPanelScale },
+                ],
+              },
+            ]}
+          >
+            <View style={styles.filterPanelHeader}>
+              <Text style={[styles.filterPanelTitle, { color: theme.text }]}>
+                Filter Pustaka
+              </Text>
+              {activeFilterCount > 0 ? (
+                <TouchableOpacity
+                  onPress={() => {
+                    triggerHaptic('selection');
+                    setSelectedCategory('all');
+                    setSelectedStatus('all');
+                  }}
+                >
+                  <Text style={[styles.filterResetLink, { color: theme.accent }]}>
+                    Reset
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+
+            <Text style={[styles.filterGroupLabel, { color: theme.textMuted }]}>
+              STATUS BACA
+            </Text>
+            <View style={styles.filterWrapRow}>
+              {(
+                [
+                  { id: 'all', label: 'Semua', count: categoryFilteredBooks.length, dot: null },
+                  { id: 'reading', label: 'Sedang dibaca', count: statusCounts.reading, dot: '#2563EB' },
+                  { id: 'unread', label: 'Belum dibaca', count: statusCounts.unread, dot: '#94A3B8' },
+                  { id: 'completed', label: 'Selesai', count: statusCounts.completed, dot: '#22C55E' },
+                ] as const
+              ).map((st) => {
+                const active = selectedStatus === st.id;
+                return (
+                  <TouchableOpacity
+                    key={st.id}
+                    onPress={() => {
+                      triggerHaptic('selection');
+                      setSelectedStatus(st.id);
+                    }}
+                    style={[
+                      styles.panelChip,
+                      {
+                        backgroundColor: active ? theme.accentSoft : theme.canvas,
+                        borderColor: active ? theme.accent : theme.border,
+                      },
+                    ]}
+                    activeOpacity={0.85}
+                  >
+                    {st.dot ? (
+                      <View style={[styles.statusChipDot, { backgroundColor: st.dot }]} />
+                    ) : null}
+                    <Text
+                      style={[
+                        styles.panelChipText,
+                        { color: active ? theme.accentSoftText : theme.textSub },
+                      ]}
+                    >
+                      {st.label} ({st.count})
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <Text style={[styles.filterGroupLabel, { color: theme.textMuted, marginTop: 10 }]}>
+              KATEGORI MATERI
+            </Text>
+            <View style={styles.filterWrapRow}>
+              <TouchableOpacity
+                onPress={() => {
+                  triggerHaptic('selection');
+                  setSelectedCategory('all');
+                }}
+                style={[
+                  styles.panelChip,
+                  {
+                    backgroundColor: selectedCategory === 'all' ? theme.text : theme.canvas,
+                    borderColor: selectedCategory === 'all' ? theme.text : theme.border,
+                  },
+                ]}
+                activeOpacity={0.85}
+              >
+                <Text
+                  style={[
+                    styles.panelChipText,
+                    {
+                      color:
+                        selectedCategory === 'all'
+                          ? theme.dark
+                            ? '#0D1628'
+                            : '#FFFFFF'
+                          : theme.textSub,
+                    },
+                  ]}
+                >
+                  Semua
+                </Text>
+              </TouchableOpacity>
+
+              {LEARN_CATEGORIES.map((cat) => {
+                const active = selectedCategory === cat.id;
+                return (
+                  <TouchableOpacity
+                    key={cat.id}
+                    onPress={() => {
+                      triggerHaptic('selection');
+                      setSelectedCategory(cat.id);
+                    }}
+                    style={[
+                      styles.panelChip,
+                      {
+                        backgroundColor: active ? cat.accent : theme.canvas,
+                        borderColor: active ? cat.accent : theme.border,
+                      },
+                    ]}
+                    activeOpacity={0.85}
+                  >
+                    <View
+                      style={[
+                        styles.statusChipDot,
+                        { backgroundColor: active ? '#FFFFFF' : cat.accent },
+                      ]}
+                    />
+                    <Text
+                      style={[
+                        styles.panelChipText,
+                        { color: active ? '#FFFFFF' : theme.textSub },
+                      ]}
+                    >
+                      {cat.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </Animated.View>
+        ) : null}
+      </View>
+    </View>
+  );
+
+  const pustakaEmpty = (
+    <View
+      style={[
+        styles.emptyState,
+        { backgroundColor: theme.surface, borderColor: theme.border },
+      ]}
+    >
+      <Text style={[styles.emptyTitle, { color: theme.text }]}>
+        Buku belum ditemukan
+      </Text>
+      <Text style={[styles.emptySub, { color: theme.textSub }]}>
+        Coba kata kunci lain atau ubah filter kategori &amp; status baca.
+      </Text>
+      <TouchableOpacity
+        onPress={() => {
+          setSearchQuery('');
+          setSelectedCategory('all');
+          setSelectedStatus('all');
+        }}
+        style={[styles.resetBtn, { backgroundColor: theme.accent }]}
+      >
+        <Text style={styles.resetBtnText}>Tampilkan Semua</Text>
+      </TouchableOpacity>
+    </View>
+  );
+
   return (
     <View style={[styles.root, { backgroundColor: theme.canvas }]}>
       {section === 'fokus' ? (
@@ -356,7 +705,16 @@ export const LearnHubScreen: React.FC<LearnHubScreenProps> = ({ route }) => {
         />
       ) : (
         <View style={[styles.root, { paddingTop: topPadding }]}>
-          <ScrollView
+          {/* Signature 2-Column Offset-Wireframe Pastel Micro-Book Grid (Virtualized FlatList) */}
+          <FlatList
+            data={filteredBooks}
+            numColumns={2}
+            keyExtractor={keyExtractor}
+            renderItem={renderBookItem}
+            extraData={progressMap}
+            ListHeaderComponent={pustakaHeader}
+            ListEmptyComponent={pustakaEmpty}
+            columnWrapperStyle={styles.gridRow}
             contentContainerStyle={[
               styles.scrollContent,
               layout.contentFrameStyle,
@@ -367,348 +725,11 @@ export const LearnHubScreen: React.FC<LearnHubScreenProps> = ({ route }) => {
             ]}
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
-          >
-            {/* 1. Editorial Masthead + Pustaka/Fokus Integrated Switcher */}
-            {renderMasthead()}
-
-        {/* 2. Soft Rounded Search Input (Discover Reference Style) */}
-        <View
-          style={[
-            styles.searchBar,
-            {
-              backgroundColor: theme.dark ? theme.surface : '#EEF2F7',
-              borderColor: theme.dark ? theme.border : 'rgba(14,27,51,0.04)',
-            },
-          ]}
-        >
-          <Search size={18} color={theme.textMuted} strokeWidth={2} />
-          <TextInput
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-            placeholder="Cari buku, topik, atau materi..."
-            placeholderTextColor={theme.textMuted}
-            style={[styles.searchInput, { color: theme.text }]}
-            returnKeyType="search"
+            initialNumToRender={6}
+            maxToRenderPerBatch={6}
+            windowSize={5}
+            removeClippedSubviews={Platform.OS === 'android'}
           />
-          {searchQuery.length > 0 ? (
-            <TouchableOpacity
-              onPress={() => setSearchQuery('')}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              accessibilityLabel="Hapus pencarian"
-            >
-              <X size={16} color={theme.textMuted} />
-            </TouchableOpacity>
-          ) : null}
-        </View>
-
-        {/* 3. Minimalist 2-Button Filter Row ("Filter" dropdown + "Semua") */}
-        <View style={styles.unifiedFilterBlock}>
-          <View style={styles.minimalFilterRow}>
-            <TouchableOpacity
-              onPress={() => {
-                triggerHaptic('selection');
-                setShowFilterPanel((v) => !v);
-              }}
-              style={[
-                styles.filterChip,
-                {
-                  backgroundColor:
-                    showFilterPanel || activeFilterCount > 0 ? theme.accent : theme.surface,
-                  borderColor:
-                    showFilterPanel || activeFilterCount > 0 ? theme.accent : theme.borderStrong,
-                },
-              ]}
-              activeOpacity={0.85}
-              accessibilityRole="button"
-              accessibilityLabel="Buka menu filter kategori dan status baca"
-              accessibilityState={{ expanded: showFilterPanel }}
-            >
-              <SlidersHorizontal
-                size={13}
-                color={showFilterPanel || activeFilterCount > 0 ? '#FFFFFF' : theme.textSub}
-                strokeWidth={2.2}
-              />
-              <Text
-                style={[
-                  styles.filterChipText,
-                  {
-                    color: showFilterPanel || activeFilterCount > 0 ? '#FFFFFF' : theme.textSub,
-                  },
-                ]}
-              >
-                {activeFilterCount > 0 ? `Filter (${activeFilterCount})` : 'Filter'}
-              </Text>
-              <Animated.View style={{ transform: [{ rotate: filterChevronRotate }] }}>
-                <ChevronDown
-                  size={13.5}
-                  color={showFilterPanel || activeFilterCount > 0 ? '#FFFFFF' : theme.textSub}
-                  strokeWidth={2.3}
-                />
-              </Animated.View>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              onPress={() => {
-                triggerHaptic('selection');
-                setSelectedCategory('all');
-                setSelectedStatus('all');
-                setShowFilterPanel(false);
-              }}
-              style={[
-                styles.filterChip,
-                {
-                  backgroundColor:
-                    activeFilterCount === 0 ? theme.text : theme.surface,
-                  borderColor:
-                    activeFilterCount === 0 ? theme.text : theme.borderStrong,
-                },
-              ]}
-              activeOpacity={0.85}
-            >
-              <Text
-                style={[
-                  styles.filterChipText,
-                  {
-                    color:
-                      activeFilterCount === 0
-                        ? theme.dark
-                          ? '#0D1628'
-                          : '#FFFFFF'
-                        : theme.textSub,
-                  },
-                ]}
-              >
-                Semua ({MOCK_MICRO_BOOKS.length})
-              </Text>
-            </TouchableOpacity>
-          </View>
-
-          {isFilterMounted ? (
-            <Animated.View
-              style={[
-                styles.filterPanel,
-                {
-                  backgroundColor: theme.surface,
-                  borderColor: theme.borderStrong,
-                  opacity: filterAnim,
-                  transform: [
-                    { translateY: filterPanelTranslateY },
-                    { scale: filterPanelScale },
-                  ],
-                },
-              ]}
-            >
-              <View style={styles.filterPanelHeader}>
-                <Text style={[styles.filterPanelTitle, { color: theme.text }]}>
-                  Filter Pustaka
-                </Text>
-                {activeFilterCount > 0 ? (
-                  <TouchableOpacity
-                    onPress={() => {
-                      triggerHaptic('selection');
-                      setSelectedCategory('all');
-                      setSelectedStatus('all');
-                    }}
-                  >
-                    <Text style={[styles.filterResetLink, { color: theme.accent }]}>
-                      Reset
-                    </Text>
-                  </TouchableOpacity>
-                ) : null}
-              </View>
-
-              <Text style={[styles.filterGroupLabel, { color: theme.textMuted }]}>
-                STATUS BACA
-              </Text>
-              <View style={styles.filterWrapRow}>
-                {(
-                  [
-                    { id: 'all', label: 'Semua', count: categoryFilteredBooks.length, dot: null },
-                    { id: 'reading', label: 'Sedang dibaca', count: statusCounts.reading, dot: '#2563EB' },
-                    { id: 'unread', label: 'Belum dibaca', count: statusCounts.unread, dot: '#94A3B8' },
-                    { id: 'completed', label: 'Selesai', count: statusCounts.completed, dot: '#22C55E' },
-                  ] as const
-                ).map((st) => {
-                  const active = selectedStatus === st.id;
-                  return (
-                    <TouchableOpacity
-                      key={st.id}
-                      onPress={() => {
-                        triggerHaptic('selection');
-                        setSelectedStatus(st.id);
-                      }}
-                      style={[
-                        styles.panelChip,
-                        {
-                          backgroundColor: active ? theme.accentSoft : theme.canvas,
-                          borderColor: active ? theme.accent : theme.border,
-                        },
-                      ]}
-                      activeOpacity={0.85}
-                    >
-                      {st.dot ? (
-                        <View style={[styles.statusChipDot, { backgroundColor: st.dot }]} />
-                      ) : null}
-                      <Text
-                        style={[
-                          styles.panelChipText,
-                          { color: active ? theme.accentSoftText : theme.textSub },
-                        ]}
-                      >
-                        {st.label} ({st.count})
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-
-              <Text style={[styles.filterGroupLabel, { color: theme.textMuted, marginTop: 10 }]}>
-                KATEGORI MATERI
-              </Text>
-              <View style={styles.filterWrapRow}>
-                <TouchableOpacity
-                  onPress={() => {
-                    triggerHaptic('selection');
-                    setSelectedCategory('all');
-                  }}
-                  style={[
-                    styles.panelChip,
-                    {
-                      backgroundColor: selectedCategory === 'all' ? theme.text : theme.canvas,
-                      borderColor: selectedCategory === 'all' ? theme.text : theme.border,
-                    },
-                  ]}
-                  activeOpacity={0.85}
-                >
-                  <Text
-                    style={[
-                      styles.panelChipText,
-                      {
-                        color:
-                          selectedCategory === 'all'
-                            ? theme.dark
-                              ? '#0D1628'
-                              : '#FFFFFF'
-                            : theme.textSub,
-                      },
-                    ]}
-                  >
-                    Semua
-                  </Text>
-                </TouchableOpacity>
-
-                {LEARN_CATEGORIES.map((cat) => {
-                  const active = selectedCategory === cat.id;
-                  return (
-                    <TouchableOpacity
-                      key={cat.id}
-                      onPress={() => {
-                        triggerHaptic('selection');
-                        setSelectedCategory(cat.id);
-                      }}
-                      style={[
-                        styles.panelChip,
-                        {
-                          backgroundColor: active ? cat.accent : theme.canvas,
-                          borderColor: active ? cat.accent : theme.border,
-                        },
-                      ]}
-                      activeOpacity={0.85}
-                    >
-                      <View
-                        style={[
-                          styles.statusChipDot,
-                          { backgroundColor: active ? '#FFFFFF' : cat.accent },
-                        ]}
-                      />
-                      <Text
-                        style={[
-                          styles.panelChipText,
-                          { color: active ? '#FFFFFF' : theme.textSub },
-                        ]}
-                      >
-                        {cat.label}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-            </Animated.View>
-          ) : null}
-        </View>
-
-        {/* 4. Signature 2-Column Offset-Wireframe Pastel Micro-Book Grid */}
-        {bookRows.length > 0 ? (
-          <View style={styles.gridWrap}>
-            {bookRows.map(([leftBook, rightBook], rowIdx) => {
-              const leftStatus = getBookReadingStatus(progressMap, leftBook.id);
-              const leftReadCount =
-                leftStatus === 'reading'
-                  ? (progressMap[leftBook.id]?.lastChapterIdx ?? 0) + 1
-                  : leftStatus === 'completed'
-                    ? leftBook.chapters.length
-                    : 0;
-              const rightStatus = rightBook
-                ? getBookReadingStatus(progressMap, rightBook.id)
-                : 'unread';
-              const rightReadCount = rightBook
-                ? rightStatus === 'reading'
-                  ? (progressMap[rightBook.id]?.lastChapterIdx ?? 0) + 1
-                  : rightStatus === 'completed'
-                    ? rightBook.chapters.length
-                    : 0
-                : 0;
-
-              return (
-                <View key={leftBook.id} style={styles.gridRow}>
-                  <BookDiscoveryCard
-                    book={leftBook}
-                    index={rowIdx * 2}
-                    readingStatus={leftStatus}
-                    readChaptersCount={leftReadCount}
-                    onPress={setActiveBook}
-                  />
-                  {rightBook ? (
-                    <BookDiscoveryCard
-                      book={rightBook}
-                      index={rowIdx * 2 + 1}
-                      readingStatus={rightStatus}
-                      readChaptersCount={rightReadCount}
-                      onPress={setActiveBook}
-                    />
-                  ) : (
-                    <View style={{ flex: 1 }} />
-                  )}
-                </View>
-              );
-            })}
-          </View>
-        ) : (
-          <View
-            style={[
-              styles.emptyState,
-              { backgroundColor: theme.surface, borderColor: theme.border },
-            ]}
-          >
-            <Text style={[styles.emptyTitle, { color: theme.text }]}>
-              Buku belum ditemukan
-            </Text>
-            <Text style={[styles.emptySub, { color: theme.textSub }]}>
-              Coba kata kunci lain atau ubah filter kategori &amp; status baca.
-            </Text>
-            <TouchableOpacity
-              onPress={() => {
-                setSearchQuery('');
-                setSelectedCategory('all');
-                setSelectedStatus('all');
-              }}
-              style={[styles.resetBtn, { backgroundColor: theme.accent }]}
-            >
-              <Text style={styles.resetBtnText}>Tampilkan Semua</Text>
-            </TouchableOpacity>
-          </View>
-        )}
-      </ScrollView>
         </View>
       )}
 
@@ -737,7 +758,10 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     paddingTop: 6,
+  },
+  listHeader: {
     gap: 16,
+    marginBottom: 18,
   },
   mastheadRow: {
     flexDirection: 'row',
@@ -869,14 +893,19 @@ const styles = StyleSheet.create({
     height: 6,
     borderRadius: 3,
   },
-  gridWrap: {
-    gap: 14,
-    paddingHorizontal: 3,
-    paddingTop: 2,
-  },
   gridRow: {
-    flexDirection: 'row',
-    gap: 18,
+    paddingHorizontal: 3,
+    marginBottom: 14,
+  },
+  gridItemCell: {
+    flex: 1,
+    maxWidth: '50%',
+  },
+  gridItemLeft: {
+    paddingRight: 9,
+  },
+  gridItemRight: {
+    paddingLeft: 9,
   },
   emptyState: {
     borderRadius: 20,

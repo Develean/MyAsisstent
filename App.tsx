@@ -20,6 +20,8 @@ import { OnboardingScreen } from './src/features/onboarding/OnboardingScreen';
 import { BottomTabNavigator, RootTabParamList } from './src/shared/navigation/BottomTabNavigator';
 import { QuickAddModal } from './src/shared/components/QuickAddModal';
 import { AiVoiceAssistantModal } from './src/features/ai/components/AiVoiceAssistantModal';
+import type { NavigateTabParams } from './src/features/ai/services/aiCommandExecutor';
+import type { LearnCategoryId } from './src/features/learn/data/mockBooks';
 import { AikoLoadingOverlay } from './src/features/mascot/moments/AikoLoadingOverlay';
 import { StreakBirthOverlay } from './src/features/mascot/moments/StreakBirthOverlay';
 import {
@@ -58,10 +60,21 @@ const MainAppContent: React.FC = () => {
   );
   const isEffectiveOffline = useAppSelector(selectIsEffectiveOffline);
 
-  const handleNavigateTab = useCallback((tab: string) => {
+  const handleNavigateTab = useCallback((tab: string, params?: NavigateTabParams) => {
     if (navigationRef.isReady()) {
-      if (tab === 'Fokus') {
-        navigationRef.navigate('Fokus', { section: 'fokus', nonce: Date.now() });
+      if (tab === 'Belajar') {
+        navigationRef.navigate('Fokus', {
+          section: params?.section || 'pustaka',
+          searchQuery: params?.searchQuery,
+          category: (params?.category as LearnCategoryId | 'all' | undefined) || 'all',
+          bookId: params?.bookId,
+          nonce: params?.nonce ?? Date.now(),
+        });
+      } else if (tab === 'Fokus') {
+        navigationRef.navigate('Fokus', {
+          section: params?.section || 'fokus',
+          nonce: params?.nonce ?? Date.now(),
+        });
       } else {
         navigationRef.navigate(tab as any);
       }

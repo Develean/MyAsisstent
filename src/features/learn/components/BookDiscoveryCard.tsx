@@ -20,7 +20,7 @@ interface BookDiscoveryCardProps {
  * reading status pill (Selesai / Sedang dibaca / Belum dibaca), custom topic illustration,
  * rating stars, optional reading progress bar, and crisp white CTA pill.
  */
-export const BookDiscoveryCard: React.FC<BookDiscoveryCardProps> = ({
+const BookDiscoveryCardInner: React.FC<BookDiscoveryCardProps> = ({
   book,
   index,
   readingStatus = 'unread',
@@ -251,6 +251,8 @@ export const BookDiscoveryCard: React.FC<BookDiscoveryCardProps> = ({
     </Animated.View>
   );
 };
+
+export const BookDiscoveryCard = React.memo(BookDiscoveryCardInner);
 
 const styles = StyleSheet.create({
   slotWrap: {

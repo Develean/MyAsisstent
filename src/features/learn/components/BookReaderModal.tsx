@@ -1,5 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import {
+  LayoutChangeEvent,
   Linking,
   Modal,
   Platform,
@@ -126,6 +127,8 @@ export const BookReaderModal: React.FC<BookReaderModalProps> = ({
   const dispatch = useAppDispatch();
   const appTheme = useAppTheme();
   const layout = useScreenLayoutMetrics();
+  const fadeGradId = `readerFade_${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
+  const [fadeWidth, setFadeWidth] = useState(0);
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
 
   const [mode, setMode] = useState<ReaderMode>('baca');
@@ -989,17 +992,26 @@ export const BookReaderModal: React.FC<BookReaderModalProps> = ({
         ) : null}
 
         {/* Soft Bottom Fade Veil Behind Floating Reading Controls */}
-        <View style={styles.bottomFadeWrap} pointerEvents="none">
-          <Svg width="100%" height={98}>
-            <Defs>
-              <LinearGradient id="readerFade" x1="0" y1="0" x2="0" y2="1">
-                <Stop offset="0%" stopColor={pal.bg} stopOpacity={0} />
-                <Stop offset="58%" stopColor={pal.bg} stopOpacity={0.9} />
-                <Stop offset="100%" stopColor={pal.bg} stopOpacity={1} />
-              </LinearGradient>
-            </Defs>
-            <Rect x={0} y={0} width="100%" height={98} fill="url(#readerFade)" />
-          </Svg>
+        <View
+          style={styles.bottomFadeWrap}
+          pointerEvents="none"
+          onLayout={(e: LayoutChangeEvent) => {
+            const w = Math.ceil(e.nativeEvent.layout.width);
+            if (w > 0 && w !== fadeWidth) setFadeWidth(w);
+          }}
+        >
+          {fadeWidth > 0 ? (
+            <Svg width={fadeWidth} height={98} viewBox={`0 0 ${fadeWidth} 98`}>
+              <Defs>
+                <LinearGradient id={fadeGradId} x1="0" y1="0" x2="0" y2="1">
+                  <Stop offset="0%" stopColor={pal.bg} stopOpacity={0} />
+                  <Stop offset="58%" stopColor={pal.bg} stopOpacity={0.9} />
+                  <Stop offset="100%" stopColor={pal.bg} stopOpacity={1} />
+                </LinearGradient>
+              </Defs>
+              <Rect x={0} y={0} width={fadeWidth} height={98} fill={`url(#${fadeGradId})`} />
+            </Svg>
+          ) : null}
         </View>
 
         {/* Minimalist Floating Center Page Indicator Pill */}

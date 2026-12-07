@@ -39,7 +39,7 @@ export const AikoGreetIntroAnimator: React.FC<AikoGreetIntroAnimatorProps> = ({
 
   // Layer 1: Sculpted concave-neck liquid raindrop (`TetesPolos`)
   const dropOpacity = useRef(new Animated.Value(0)).current;
-  const dropY = useRef(new Animated.Value(active ? -Math.round(height * 0.56) : 0)).current;
+  const dropY = useRef(new Animated.Value(active ? -Math.round(height * 0.78) : 0)).current;
   const dropScaleX = useRef(new Animated.Value(0)).current;
   const dropScaleY = useRef(new Animated.Value(0)).current;
   const dropTilt = useRef(new Animated.Value(0)).current;
@@ -68,7 +68,7 @@ export const AikoGreetIntroAnimator: React.FC<AikoGreetIntroAnimatorProps> = ({
     }
 
     setIntroLayersVisible(true);
-    const startY = -Math.round(height * 0.56);
+    const startY = -Math.round(height * 0.78);
 
     dropOpacity.setValue(0);
     dropY.setValue(startY);
@@ -109,7 +109,7 @@ export const AikoGreetIntroAnimator: React.FC<AikoGreetIntroAnimatorProps> = ({
             useNativeDriver: true,
           }),
         ]),
-        // 0.22-0.70s: accelerating gravity fall (ease-in) with aerodynamic stretch (Y115->125 / X88->82) + +-3deg tilt
+        // 0.22-0.70s: accelerating gravity fall (ease-in) with organic capillary stretch & S-sway tilt
         Animated.parallel([
           Animated.timing(dropY, {
             toValue: 6,
@@ -118,17 +118,19 @@ export const AikoGreetIntroAnimator: React.FC<AikoGreetIntroAnimatorProps> = ({
             useNativeDriver: true,
           }),
           Animated.sequence([
-            Animated.timing(dropScaleX, { toValue: 0.88, duration: 200, useNativeDriver: true }),
-            Animated.timing(dropScaleX, { toValue: 0.82, duration: 280, useNativeDriver: true }),
+            Animated.timing(dropScaleX, { toValue: 0.9, duration: 150, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+            Animated.timing(dropScaleX, { toValue: 0.78, duration: 170, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+            Animated.timing(dropScaleX, { toValue: 0.85, duration: 160, easing: Easing.in(Easing.quad), useNativeDriver: true }),
           ]),
           Animated.sequence([
-            Animated.timing(dropScaleY, { toValue: 1.15, duration: 200, useNativeDriver: true }),
-            Animated.timing(dropScaleY, { toValue: 1.25, duration: 280, useNativeDriver: true }),
+            Animated.timing(dropScaleY, { toValue: 1.12, duration: 150, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+            Animated.timing(dropScaleY, { toValue: 1.3, duration: 170, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+            Animated.timing(dropScaleY, { toValue: 1.22, duration: 160, easing: Easing.in(Easing.quad), useNativeDriver: true }),
           ]),
           Animated.sequence([
-            Animated.timing(dropTilt, { toValue: 3, duration: 160, useNativeDriver: true }),
-            Animated.timing(dropTilt, { toValue: -3, duration: 170, useNativeDriver: true }),
-            Animated.timing(dropTilt, { toValue: 0, duration: 150, useNativeDriver: true }),
+            Animated.timing(dropTilt, { toValue: 3.8, duration: 150, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+            Animated.timing(dropTilt, { toValue: -3.2, duration: 170, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
+            Animated.timing(dropTilt, { toValue: 0, duration: 160, easing: Easing.out(Easing.quad), useNativeDriver: true }),
           ]),
         ]),
         // 0.70-0.83s: hard impact squash X128/Y72

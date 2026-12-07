@@ -49,6 +49,7 @@ import { CompleteCredentialsModal } from '../auth/components/CompleteCredentials
 import { AutonomousController } from '../ai/services/autonomousController';
 import { PendingProposalModal } from '../ai/components/PendingProposalModal';
 import { ActivityLogModal } from '../ai/components/ActivityLogModal';
+import { TodaySubjectDeck } from './components/TodaySubjectDeck';
 
 interface HomeScreenProps {
   onOpenAddModal?: (mode?: 'task' | 'exam' | 'subject') => void;
@@ -399,88 +400,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             </View>
 
             {todaySchedules.length > 0 ? (
-              <View style={styles.cardsStack}>
-                {todaySchedules.map((sch) => {
-                  const startM = parseMins(sch.startTime);
-                  const endM = parseMins(sch.endTime || '09:00');
-                  const isDone = curMins >= endM;
-                  const isNow = curMins >= startM && curMins < endM;
-
-                  const iconBg = isDone
-                    ? theme.doneBg
-                    : isNow
-                      ? theme.accentSoft
-                      : theme.nextBg;
-                  const iconColor = isDone
-                    ? theme.doneText
-                    : isNow
-                      ? theme.accent
-                      : theme.nextText;
-                  const statusLabel = isDone ? 'Selesai' : isNow ? 'Berjalan' : 'Berikutnya';
-                  const statusColor = iconColor;
-
-                  return (
-                    <TouchableOpacity
-                      key={sch.id}
-                      style={[
-                        styles.itemRowCard,
-                        {
-                          backgroundColor: theme.surface,
-                          borderColor: isNow ? theme.borderActive : theme.border,
-                        },
-                      ]}
-                      onPress={() => {
-                        triggerHaptic('light');
-                        setSelectedSchedule(sch);
-                      }}
-                      activeOpacity={0.78}
-                    >
-                      <View style={[styles.stateIconBox, { backgroundColor: iconBg }]}>
-                        {isDone ? (
-                          <CheckCircle2 size={18} color={iconColor} strokeWidth={1.85} />
-                        ) : isNow ? (
-                          <PlayCircle size={18} color={iconColor} strokeWidth={1.85} />
-                        ) : (
-                          <Clock size={18} color={iconColor} strokeWidth={1.8} />
-                        )}
-                      </View>
-
-                      <View style={styles.itemMiddle}>
-                        <Text
-                          style={[
-                            styles.itemTitle,
-                            { color: isDone ? theme.textSub : theme.text },
-                          ]}
-                          numberOfLines={1}
-                        >
-                          {sch.subject?.name || 'Mata Pelajaran'}
-                        </Text>
-                        <Text
-                          style={[
-                            styles.itemStatusText,
-                            { color: statusColor, fontWeight: isNow ? '600' : '500' },
-                          ]}
-                          numberOfLines={1}
-                        >
-                          {statusLabel}
-                        </Text>
-                      </View>
-
-                      <Text
-                        style={[
-                          styles.itemTimeText,
-                          {
-                            color: isNow ? theme.accent : theme.textMuted,
-                            fontWeight: isNow ? '700' : '500',
-                          },
-                        ]}
-                      >
-                        {sch.startTime}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
+              <TodaySubjectDeck
+                schedules={todaySchedules}
+                currentMinutes={curMins}
+                theme={theme}
+                onSelectSchedule={(sch) => setSelectedSchedule(sch)}
+              />
             ) : (
               <View
                 style={[
@@ -541,17 +466,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     .join(' · ');
 
                   return (
-                    <TouchableOpacity
+                    <View
                       key={t.id}
                       style={[
                         styles.itemRowCard,
                         { backgroundColor: theme.surface, borderColor: theme.border },
                       ]}
-                      onPress={() => {
-                        triggerHaptic('light');
-                        setSelectedTask(t);
-                      }}
-                      activeOpacity={0.78}
                     >
                       <TouchableOpacity
                         style={[
@@ -568,7 +488,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                         {t.isCompleted ? <Check size={12} color="#FFFFFF" strokeWidth={2.5} /> : null}
                       </TouchableOpacity>
 
-                      <View style={styles.itemMiddle}>
+                      <TouchableOpacity
+                        style={styles.itemMiddle}
+                        onPress={() => {
+                          triggerHaptic('light');
+                          setSelectedTask(t);
+                        }}
+                        activeOpacity={0.72}
+                        accessibilityLabel={`Lihat detail tugas ${t.title}`}
+                      >
                         <Text
                           style={[styles.itemTitle, { color: theme.text }]}
                           numberOfLines={1}
@@ -581,7 +509,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                         >
                           {metaLine || 'Tugas belajar'}
                         </Text>
-                      </View>
+                      </TouchableOpacity>
 
                       <TouchableOpacity
                         style={[styles.focusMiniPill, { backgroundColor: theme.doneBg }]}
@@ -594,7 +522,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                           Selesai
                         </Text>
                       </TouchableOpacity>
-                    </TouchableOpacity>
+                    </View>
                   );
                 })}
               </View>

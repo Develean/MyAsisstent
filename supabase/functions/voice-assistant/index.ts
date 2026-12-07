@@ -425,7 +425,7 @@ Balas HANYA dalam format JSON valid dengan struktur:
   "replyText": "balasan luwes, hangat, dan bersahabat bergaya Aiko dalam bahasa Indonesia (2-4 kalimat ringkas yang langsung membantu — kalau ditanya materi pelajaran seperti Fisika/Matematika/Kimia, jelaskan konsep atau langkah belajar konkret dengan jelas; tanpa emoji, tanpa markdown)",
   "toolCalls": [
     {
-      "tool": "add_schedule | update_schedule | create_task | update_task | complete_task | create_exam | update_exam | add_note | start_focus | pause_focus | reset_focus | delete_task | delete_schedule | delete_exam | query_summary | navigate_to",
+      "tool": "add_schedule | update_schedule | create_task | update_task | complete_task | create_exam | update_exam | add_note | start_focus | pause_focus | reset_focus | delete_task | delete_schedule | delete_exam | query_summary | search_books | navigate_to",
       "args": { ... },
       "riskLevel": "low | medium | high",
       "label": "label singkat aksi"
@@ -457,7 +457,8 @@ Panduan args:
 - pause_focus / reset_focus: {} (riskLevel: "low")
 - delete_task / delete_schedule / delete_exam: { query, dayOfWeek? } (riskLevel: "high" WAJIB)
 - query_summary: { topic ("all"|"schedules"|"tasks"|"exams"), dayOfWeek? } (riskLevel: "low")
-- navigate_to: { tab ("Beranda"|"Jadwal"|"Fokus"|"Profil") } (riskLevel: "low")
+- search_books: { query, category? ("basic_knowledge"|"life_skill"|"math"|"informatika"|"bahasa"), openBook? (boolean, true jika pengguna minta langsung buka/baca buku) } (riskLevel: "low"). Kamu PUNYA akses penuh ke menu Belajar (daftar 25 buku ada di contextSnapshot.learnBooks)! Setiap kali pengguna minta cari, rekomendasikan, atau buka buku/materi belajar, WAJIB panggil tool search_books agar aplikasi langsung membuka menu Belajar dan menampilkan/membuka buku yang cocok.
+- navigate_to: { tab ("Beranda"|"Jadwal"|"Belajar"|"Fokus"|"Profil") } (riskLevel: "low")
 - Untuk obrolan santai atau pertanyaan belajar biasa (tutor Q&A), jawab langsung dengan gaya Aiko di replyText dan toolCalls: [].`;
 
     // Stage 1: If audio was sent, transcribe it BLIND first (zero app context / tool bias)

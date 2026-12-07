@@ -5,12 +5,11 @@ import {
   Text,
   TextInput,
   TouchableOpacity,
+  Pressable,
   ScrollView,
   StyleSheet,
-  TouchableWithoutFeedback,
   KeyboardAvoidingView,
   Platform,
-  Alert,
 } from 'react-native';
 import { useAppDispatch, useAppSelector } from '../../../store/store';
 import { addNote, deleteNote, NoteWithSubject } from '../noteSlice';
@@ -54,6 +53,7 @@ export const NotesModal: React.FC<NotesModalProps> = ({
   const [filterMode, setFilterMode] = useState<'currentDate' | 'all'>(
     defaultDate ? 'currentDate' : 'all'
   );
+  const [confirmDeleteNoteId, setConfirmDeleteNoteId] = useState<number | null>(null);
 
   const activeDate = defaultDate || new Date().toISOString().split('T')[0];
   const displayedNotes = filterMode === 'currentDate'
@@ -99,35 +99,26 @@ export const NotesModal: React.FC<NotesModalProps> = ({
     showToast('Catatan Disimpan', 'Rangkuman materi berhasil dicatat', 'success');
   };
 
-  const handleDeleteNote = (noteId: number) => {
-    Alert.alert(
-      'Hapus Catatan',
-      'Apakah Anda yakin ingin menghapus catatan materi ini?',
-      [
-        { text: 'Batal', style: 'cancel' },
-        {
-          text: 'Hapus',
-          style: 'destructive',
-          onPress: () => {
-            triggerHaptic('medium');
-            dispatch(deleteNote(noteId));
-            LocalDataRepository.deleteNote(noteId);
-            showToast('Catatan Dihapus', 'Catatan materi telah dihapus', 'info');
-          },
-        },
-      ]
-    );
+  const handleConfirmDeleteNote = (noteId: number) => {
+    triggerHaptic('medium');
+    dispatch(deleteNote(noteId));
+    LocalDataRepository.deleteNote(noteId, 'user');
+    setConfirmDeleteNoteId(null);
+    showToast('Catatan Dihapus', 'Catatan materi telah dihapus', 'info');
   };
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <TouchableWithoutFeedback onPress={onClose}>
-        <View style={[styles.overlay, { backgroundColor: theme.overlayBg }]}>
-          <TouchableWithoutFeedback>
-            <KeyboardAvoidingView
-              behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-              style={[styles.modalContent, { backgroundColor: theme.surface }]}
-            >
+      <View style={[styles.overlay, { backgroundColor: theme.overlayBg }]}>
+        <Pressable
+          style={StyleSheet.absoluteFill}
+          onPress={onClose}
+          accessibilityLabel="Tutup modal catatan"
+        />
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={[styles.modalContent, { backgroundColor: theme.surface }]}
+        >
               {/* Header */}
               <View style={styles.header}>
                 <View style={styles.headerTitleRow}>
@@ -302,13 +293,36 @@ export const NotesModal: React.FC<NotesModalProps> = ({
                               </Text>
                             </View>
                           </View>
-                          <TouchableOpacity
-                            onPress={() => handleDeleteNote(n.id)}
-                            style={styles.deleteNoteBtn}
-                            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                          >
-                            <Trash2 size={15} color={theme.textMuted} />
-                          </TouchableOpacity>
+                          {confirmDeleteNoteId === n.id ? (
+                            <View style={styles.inlineConfirmRow}>
+                              <TouchableOpacity
+                                onPress={() => setConfirmDeleteNoteId(null)}
+                                style={[styles.inlineCancelBtn, { backgroundColor: theme.surfaceAlt }]}
+                              >
+                                <Text style={[styles.inlineCancelText, { color: theme.textSub }]}>
+                                  Batal
+                                </Text>
+                              </TouchableOpacity>
+                              <TouchableOpacity
+                                onPress={() => handleConfirmDeleteNote(n.id)}
+                                style={[styles.inlineDeleteBtn, { backgroundColor: theme.dangerText }]}
+                              >
+                                <Text style={styles.inlineDeleteText}>Hapus</Text>
+                              </TouchableOpacity>
+                            </View>
+                          ) : (
+                            <TouchableOpacity
+                              onPress={() => {
+                                triggerHaptic('light');
+                                setConfirmDeleteNoteId(n.id);
+                              }}
+                              style={styles.deleteNoteBtn}
+                              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                              accessibilityLabel="Hapus catatan"
+                            >
+                              <Trash2 size={15} color={theme.dangerText} />
+                            </TouchableOpacity>
+                          )}
                         </View>
                         <Text style={[styles.noteContentText, { color: theme.text }]}>{n.content}</Text>
                       </View>
@@ -326,10 +340,8 @@ export const NotesModal: React.FC<NotesModalProps> = ({
                 onDismiss={() => setToast((prev) => ({ ...prev, visible: false }))}
                 topOffset={20}
               />
-            </KeyboardAvoidingView>
-          </TouchableWithoutFeedback>
-        </View>
-      </TouchableWithoutFeedback>
+        </KeyboardAvoidingView>
+      </View>
     </Modal>
   );
 };
@@ -546,6 +558,30 @@ const styles = StyleSheet.create({
   },
   deleteNoteBtn: {
     padding: 4,
+  },
+  inlineConfirmRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  inlineCancelBtn: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 7,
+  },
+  inlineCancelText: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  inlineDeleteBtn: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 7,
+  },
+  inlineDeleteText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
   noteContentText: {
     fontSize: 13,

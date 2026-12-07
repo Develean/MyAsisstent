@@ -333,8 +333,14 @@ const NativeRiveDropletView: React.FC<{
     props.onPress?.();
   };
 
+  const isGreetStage = props.momentTrigger === 'greet';
+  const skyExtraPx = isGreetStage ? Math.round(width * (190 / 240)) : 0;
+
   const content = (
-    <View style={{ width, height }} pointerEvents="none">
+    <View
+      style={{ width, height, overflow: isGreetStage ? 'visible' : 'hidden' }}
+      pointerEvents="none"
+    >
       <RiveView
         hybridRef={setHybridRef}
         file={riveFile}
@@ -342,10 +348,14 @@ const NativeRiveDropletView: React.FC<{
         stateMachineName={AIKO_RIVE_STATE_MACHINE}
         dataBind={vmi}
         fit={Fit.Contain}
-        alignment={Alignment.Center}
+        alignment={isGreetStage ? Alignment.BottomCenter : Alignment.Center}
         autoPlay={true}
         paused={isPaused}
-        style={{ width, height }}
+        style={
+          isGreetStage
+            ? { width, height: height + skyExtraPx, position: 'absolute', bottom: 0, left: 0 }
+            : { width, height }
+        }
         onError={() => setRenderFailed(true)}
       />
     </View>

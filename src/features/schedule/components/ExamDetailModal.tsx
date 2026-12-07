@@ -5,12 +5,11 @@ import {
   Text,
   TextInput,
   TouchableOpacity,
+  Pressable,
   StyleSheet,
-  TouchableWithoutFeedback,
-  Alert,
   Platform,
 } from 'react-native';
-import { useAppDispatch } from '../../../store/store';
+import { useAppDispatch, useAppSelector } from '../../../store/store';
 import { ExamWithSubject, deleteExam, updateExam } from '../scheduleSlice';
 import { LocalDataRepository } from '../../../db/repository';
 import {
@@ -45,36 +44,43 @@ export const ExamDetailModal: React.FC<ExamDetailModalProps> = ({
 }) => {
   const dispatch = useAppDispatch();
   const theme = useAppTheme();
+  const exams = useAppSelector((state) => state.schedule.exams);
+  const liveExam = exam ? exams.find((e) => e.id === exam.id) || exam : null;
   const [isEditing, setIsEditing] = useState(false);
+  const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
+  const [editError, setEditError] = useState('');
   const [editTitle, setEditTitle] = useState('');
   const [editDate, setEditDate] = useState('');
 
   useEffect(() => {
-    if (exam && visible) {
+    if (liveExam && visible) {
       setIsEditing(false);
-      setEditTitle(exam.title);
-      setEditDate(exam.examDate);
+      setIsConfirmingDelete(false);
+      setEditError('');
+      setEditTitle(liveExam.title);
+      setEditDate(liveExam.examDate);
     }
-  }, [exam, visible]);
+  }, [liveExam?.id, visible]);
 
-  if (!exam) return null;
+  if (!liveExam) return null;
 
-  const isPassed = exam.daysLeft < 0;
-  const urgencyConfig = !isPassed ? getExamUrgencyConfig(exam.daysLeft) : null;
+  const isPassed = liveExam.daysLeft < 0;
+  const urgencyConfig = !isPassed ? getExamUrgencyConfig(liveExam.daysLeft) : null;
 
   const handleSaveEdit = () => {
     const cleanTitle = editTitle.trim();
     if (!cleanTitle) {
-      Alert.alert('Judul Kosong', 'Judul ujian tidak boleh kosong.');
+      setEditError('Judul ujian tidak boleh kosong.');
       return;
     }
     if (!isValidDateString(editDate.trim())) {
-      Alert.alert('Tanggal Tidak Valid', 'Gunakan format YYYY-MM-DD (mis. 2026-12-10).');
+      setEditError('Gunakan format YYYY-MM-DD (mis. 2026-12-10).');
       return;
     }
+    setEditError('');
     const nextDate = editDate.trim();
     const updated: ExamWithSubject = {
-      ...exam,
+      ...liveExam,
       title: cleanTitle.slice(0, 100),
       examDate: nextDate,
       daysLeft: calculateDaysLeft(nextDate),
@@ -86,58 +92,60 @@ export const ExamDetailModal: React.FC<ExamDetailModalProps> = ({
     onClose();
   };
 
-  const handleDelete = () => {
-    Alert.alert('Hapus Jadwal Ujian', `Hapus jadwal "${exam.title}"?`, [
-      { text: 'Batal', style: 'cancel' },
-      {
-        text: 'Hapus',
-        style: 'destructive',
-        onPress: () => {
-          triggerHaptic('medium');
-          dispatch(deleteExam(exam.id));
-          LocalDataRepository.deleteExam(exam.id);
-          onClose();
-        },
-      },
-    ]);
+  const handleConfirmDelete = () => {
+    triggerHaptic('medium');
+    dispatch(deleteExam(liveExam.id));
+    LocalDataRepository.deleteExam(liveExam.id, 'user');
+    setIsConfirmingDelete(false);
+    onClose();
   };
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <TouchableWithoutFeedback onPress={onClose}>
-        <View style={[styles.overlay, { backgroundColor: theme.overlayBg }]}>
-          <TouchableWithoutFeedback>
-            <View style={[styles.modalContent, { backgroundColor: theme.surface }]}>
-              <View style={[styles.handleBar, { backgroundColor: theme.borderStrong }]} />
+      <View style={[styles.overlay, { backgroundColor: theme.overlayBg }]}>
+        <Pressable
+          style={StyleSheet.absoluteFill}
+          onPress={onClose}
+          accessibilityLabel="Tutup modal ujian"
+        />
+        <View style={[styles.modalContent, { backgroundColor: theme.surface }]}>
+          <View style={[styles.handleBar, { backgroundColor: theme.borderStrong }]} />
 
-              {/* Header */}
-              <View style={styles.header}>
-                <Text style={[styles.headerEyebrow, { color: theme.accent }]}>
-                  Ujian terdekat
+          {/* Header */}
+          <View style={styles.header}>
+            <Text style={[styles.headerEyebrow, { color: theme.accent }]}>
+              Ujian terdekat
+            </Text>
+            <View style={styles.headerRight}>
+              <TouchableOpacity
+                onPress={() => {
+                  setIsConfirmingDelete(false);
+                  setEditError('');
+                  setIsEditing((prev) => !prev);
+                }}
+                style={[styles.editBtnSmall, { backgroundColor: theme.accentSoft }]}
+                accessibilityLabel="Edit ujian"
+              >
+                <Pencil size={13} color={theme.accent} />
+                <Text style={[styles.editBtnSmallText, { color: theme.accent }]}>
+                  {isEditing ? 'Batal' : 'Edit'}
                 </Text>
-                <View style={styles.headerRight}>
-                  <TouchableOpacity
-                    onPress={() => setIsEditing((prev) => !prev)}
-                    style={[styles.editBtnSmall, { backgroundColor: theme.accentSoft }]}
-                    accessibilityLabel="Edit ujian"
-                  >
-                    <Pencil size={13} color={theme.accent} />
-                    <Text style={[styles.editBtnSmallText, { color: theme.accent }]}>
-                      {isEditing ? 'Batal' : 'Edit'}
-                    </Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    onPress={onClose}
-                    style={[styles.closeBtn, { backgroundColor: theme.surfaceAlt }]}
-                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                  >
-                    <X size={17} color={theme.textSub} />
-                  </TouchableOpacity>
-                </View>
-              </View>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={onClose}
+                style={[styles.closeBtn, { backgroundColor: theme.surfaceAlt }]}
+                hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              >
+                <X size={17} color={theme.textSub} />
+              </TouchableOpacity>
+            </View>
+          </View>
 
-              {isEditing ? (
-                <View style={{ gap: 10 }}>
+          {isEditing ? (
+            <View style={{ gap: 10 }}>
+              {editError ? (
+                <Text style={[styles.errorText, { color: theme.dangerText }]}>{editError}</Text>
+              ) : null}
                   <Text style={[styles.editLabel, { color: theme.textMuted }]}>Judul ujian</Text>
                   <TextInput
                     style={[
@@ -175,8 +183,8 @@ export const ExamDetailModal: React.FC<ExamDetailModalProps> = ({
                 </View>
               ) : (
                 <>
-                  <Text style={[styles.examTitle, { color: theme.text }]}>{exam.title}</Text>
-                  {exam.subject ? (
+                  <Text style={[styles.examTitle, { color: theme.text }]}>{liveExam.title}</Text>
+                  {liveExam.subject ? (
                     <View style={[styles.subjectBadge, { backgroundColor: theme.surfaceAlt }]}>
                       <View
                         style={[
@@ -185,7 +193,7 @@ export const ExamDetailModal: React.FC<ExamDetailModalProps> = ({
                         ]}
                       />
                       <Text style={[styles.subjectText, { color: theme.textSub }]}>
-                        {exam.subject.name}
+                        {liveExam.subject.name}
                       </Text>
                     </View>
                   ) : null}
@@ -199,7 +207,7 @@ export const ExamDetailModal: React.FC<ExamDetailModalProps> = ({
                     <View style={styles.dateRow}>
                       <Calendar size={16} color={theme.accent} />
                       <Text style={[styles.dateText, { color: theme.text }]}>
-                        {formatIndonesianFullDate(exam.examDate)}
+                        {formatIndonesianFullDate(liveExam.examDate)}
                       </Text>
                     </View>
                     <View
@@ -218,46 +226,84 @@ export const ExamDetailModal: React.FC<ExamDetailModalProps> = ({
                           ? 'Telah lewat'
                           : urgencyConfig
                             ? urgencyConfig.urgencyLabel
-                            : `H-${exam.daysLeft}`}
+                            : `H-${liveExam.daysLeft}`}
                       </Text>
                     </View>
                   </View>
 
-                  <View style={styles.actionsRow}>
-                    {onStartFocus && !isPassed ? (
-                      <TouchableOpacity
-                        style={[styles.focusBtn, { backgroundColor: theme.ctaBg }]}
-                        onPress={() => {
-                          triggerHaptic('medium');
-                          onClose();
-                          onStartFocus();
-                        }}
-                        activeOpacity={0.85}
-                      >
-                        <Play size={15} color={theme.ctaText} fill={theme.ctaText} />
-                        <Text style={[styles.focusBtnText, { color: theme.ctaText }]}>Riview</Text>
-                      </TouchableOpacity>
-                    ) : null}
-
-                    <TouchableOpacity
+                  {isConfirmingDelete ? (
+                    <View
                       style={[
-                        styles.deleteBtn,
+                        styles.confirmDeleteBox,
                         { backgroundColor: theme.dangerBg, borderColor: theme.dangerBorder },
-                        (isPassed || !onStartFocus) && { flex: 1 },
                       ]}
-                      onPress={handleDelete}
-                      activeOpacity={0.8}
                     >
-                      <Trash2 size={15} color={theme.dangerText} />
-                      <Text style={[styles.deleteBtnText, { color: theme.dangerText }]}>Hapus</Text>
-                    </TouchableOpacity>
-                  </View>
+                      <Text style={[styles.confirmDeleteTitle, { color: theme.dangerText }]}>
+                        Hapus jadwal ujian "{liveExam.title}"?
+                      </Text>
+                      <View style={styles.confirmActionsRow}>
+                        <TouchableOpacity
+                          style={[
+                            styles.confirmCancelBtn,
+                            { backgroundColor: theme.surface, borderColor: theme.border },
+                          ]}
+                          onPress={() => setIsConfirmingDelete(false)}
+                          activeOpacity={0.8}
+                        >
+                          <Text style={[styles.confirmCancelText, { color: theme.textSub }]}>
+                            Batal
+                          </Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={[styles.confirmDangerBtn, { backgroundColor: theme.dangerText }]}
+                          onPress={handleConfirmDelete}
+                          activeOpacity={0.85}
+                        >
+                          <Trash2 size={15} color="#FFFFFF" />
+                          <Text style={styles.confirmDangerText}>Ya, Hapus</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  ) : (
+                    <View style={styles.actionsRow}>
+                      {onStartFocus && !isPassed ? (
+                        <TouchableOpacity
+                          style={[styles.focusBtn, { backgroundColor: theme.ctaBg }]}
+                          onPress={() => {
+                            triggerHaptic('medium');
+                            onClose();
+                            onStartFocus();
+                          }}
+                          activeOpacity={0.85}
+                        >
+                          <Play size={15} color={theme.ctaText} fill={theme.ctaText} />
+                          <Text style={[styles.focusBtnText, { color: theme.ctaText }]}>Riview</Text>
+                        </TouchableOpacity>
+                      ) : null}
+
+                      <TouchableOpacity
+                        style={[
+                          styles.deleteBtn,
+                          { backgroundColor: theme.dangerBg, borderColor: theme.dangerBorder },
+                          (isPassed || !onStartFocus) && { flex: 1 },
+                        ]}
+                        onPress={() => {
+                          triggerHaptic('light');
+                          setIsConfirmingDelete(true);
+                        }}
+                        activeOpacity={0.8}
+                        accessibilityRole="button"
+                        accessibilityLabel="Hapus jadwal ujian"
+                      >
+                        <Trash2 size={15} color={theme.dangerText} />
+                        <Text style={[styles.deleteBtnText, { color: theme.dangerText }]}>Hapus</Text>
+                      </TouchableOpacity>
+                    </View>
+                  )}
                 </>
               )}
-            </View>
-          </TouchableWithoutFeedback>
         </View>
-      </TouchableWithoutFeedback>
+      </View>
     </Modal>
   );
 };
@@ -421,5 +467,50 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 8,
     marginTop: 4,
+  },
+  errorText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  confirmDeleteBox: {
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 12,
+    gap: 10,
+  },
+  confirmDeleteTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    lineHeight: 18,
+  },
+  confirmActionsRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  confirmCancelBtn: {
+    flex: 1,
+    height: 44,
+    borderRadius: 11,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  confirmCancelText: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  confirmDangerBtn: {
+    flex: 1.3,
+    height: 44,
+    borderRadius: 11,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  confirmDangerText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
 });

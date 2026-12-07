@@ -194,7 +194,7 @@ export const ScheduleScreen: React.FC<ScheduleScreenProps> = ({
   };
 
   const layout = useScreenLayoutMetrics();
-  const topPadding = layout.getTopPadding(8);
+  const topPadding = layout.getTopPadding(10);
   const bottomScrollPadding = layout.bottomScrollPadding;
 
   const taskAndNotesCount = activeTasksForSection.length + notesForDay.length;

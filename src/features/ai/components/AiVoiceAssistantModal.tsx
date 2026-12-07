@@ -23,6 +23,7 @@ import {
   Volume2,
   VolumeX,
   WifiOff,
+  BookOpen,
 } from 'lucide-react-native';
 import { store, useAppDispatch, useAppSelector } from '../../../store/store';
 import { useAppTheme } from '../../../shared/theme/appTheme';
@@ -54,9 +55,16 @@ import {
   executeAiToolCall,
   interpretVoiceCommand,
   interpretVoiceAudio,
+  NavigateTabParams,
   shouldRequestVoiceConfirmation,
   synthesizeGeminiVoiceReply,
 } from '../services/aiCommandExecutor';
+import {
+  AiChatMessage,
+  AiChatNavAction,
+  appendAiChatMessage,
+  resolveAiChatConfirmation,
+} from '../aiChatSlice';
 import { SpeechRecognitionService, MicMode } from '../services/speechRecognitionService';
 
 export interface IncomingVoiceCommand {
@@ -68,37 +76,27 @@ export interface IncomingVoiceCommand {
   hintMessage?: string;
 }
 
-interface ChatItem {
-  id: string;
-  role: 'user' | 'assistant';
-  text: string;
-  badges?: string[];
-  engineLabel?: string;
-  pendingConfirmation?: AiVoiceToolCall[];
-  confirmationKind?: 'danger' | 'clarify';
-  confirmationResolved?: 'confirmed' | 'cancelled';
-}
-
 interface AiVoiceAssistantModalProps {
   visible: boolean;
   inputMode?: 'voice' | 'chat';
   onSwitchInputMode?: (mode: 'voice' | 'chat') => void;
   onClose: () => void;
-  onNavigateTab?: (tab: string) => void;
+  onNavigateTab?: (tab: string, params?: NavigateTabParams) => void;
   incomingCommand?: IncomingVoiceCommand | null;
   onConsumeIncomingCommand?: () => void;
 }
 
 const VOICE_EXAMPLES = [
   'Jadwal hari ini apa saja?',
+  'Carikan buku matematika',
   'Tambah tugas PR Fisika deadline besok',
-  'Set ujian UTS Kimia 3 hari lagi',
   'Mulai fokus 25 menit',
 ];
 
 const CHAT_QUICK_PROMPTS = [
-  'Tambah tugas Kimia',
+  'Carikan buku matematika',
   'Jadwal hari ini apa?',
+  'Tambah tugas Kimia',
   'Mulai fokus 25 menit',
 ];
 
@@ -120,7 +118,7 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
   const voicePreset = useAppSelector((state) => state.settings.voicePreset);
   const voiceReplyEnabled = useAppSelector((state) => state.settings.voiceEnabled);
 
-  const [messages, setMessages] = useState<ChatItem[]>([]);
+  const messages = useAppSelector((state) => state.aiChat.messages);
   const [chatText, setChatText] = useState('');
   const [interimText, setInterimText] = useState('');
   const [isListening, setIsListening] = useState(false);
@@ -132,7 +130,7 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
   const [micHint, setMicHint] = useState<string | null>(null);
 
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
-  const messagesRef = useRef<ChatItem[]>([]);
+  const messagesRef = useRef<AiChatMessage[]>([]);
   const pttPressStartRef = useRef<number>(0);
   const pttHoldingRef = useRef<boolean>(false);
   const lastConsumedCommandIdRef = useRef<string | null>(null);
@@ -140,6 +138,13 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
   useEffect(() => {
     messagesRef.current = messages;
   }, [messages]);
+
+  useEffect(() => {
+    if (visible && messages.length > 0) {
+      const timer = setTimeout(() => scrollRef.current?.scrollToEnd({ animated: false }), 80);
+      return () => clearTimeout(timer);
+    }
+  }, [visible, messages.length]);
 
   // Recording elapsed seconds timer
   useEffect(() => {
@@ -192,16 +197,17 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
       if (shouldRequestVoiceConfirmation(intent)) {
         const pendingCalls = intent.toolCalls;
         const feedbackText = buildConfirmationFeedbackText(intent, pendingCalls);
-        const assistantMsg: ChatItem = {
+        const assistantMsg: AiChatMessage = {
           id: `a_${Date.now()}`,
           role: 'assistant',
           text: feedbackText,
+          source: inputMode === 'chat' ? 'chat' : 'voice_modal',
           badges: [pendingCalls.length > 0 ? 'Pastikan Perintah' : 'Perlu Klarifikasi'],
           engineLabel: intent.usedCloudAi ? `Aiko · ${intent.model || 'gemini-3.8-flash'}` : 'Aiko · Lokal',
           pendingConfirmation: pendingCalls.length > 0 ? pendingCalls : undefined,
           confirmationKind: pendingCalls.length > 0 ? 'clarify' : undefined,
         };
-        setMessages((prev) => [...prev, assistantMsg]);
+        dispatch(appendAiChatMessage(assistantMsg));
         setAikoMood('surprised');
         triggerHaptic('medium');
 
@@ -243,13 +249,14 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
       const summaries: string[] = [];
       let hadConflict = false;
       let hadFailure = false;
+      let navAction: AiChatNavAction | undefined;
 
       for (const call of safeCalls) {
         const outcome = executeAiToolCall(call, {
           dispatch,
           getState: store.getState,
-          onNavigateTab: (tab) => {
-            onNavigateTab?.(tab);
+          onNavigateTab: (tab, params) => {
+            onNavigateTab?.(tab, params);
           },
           onScheduleTaskNotification: (taskId, title, deadlineISO) => {
             LocalNotificationService.scheduleTaskDeadlineReminder(taskId, title, deadlineISO);
@@ -260,9 +267,21 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
         if (outcome.summary) summaries.push(outcome.summary);
         if (outcome.hasConflict) hadConflict = true;
         if (!outcome.ok) hadFailure = true;
+        if (outcome.navigatedTab) {
+          navAction = {
+            tab: outcome.navigatedTab,
+            params: outcome.navigatedParams,
+            label:
+              outcome.navigatedTab === 'Belajar'
+                ? 'Buka di Menu Belajar'
+                : `Buka ${outcome.navigatedTab}`,
+          };
+        }
       }
 
-      const hasDataQuery = safeCalls.some((c) => c.tool === 'query_summary');
+      const hasDataQuery = safeCalls.some(
+        (c) => c.tool === 'query_summary' || c.tool === 'search_books'
+      );
       const finalReply =
         intent.usedCloudAi && intent.replyText && !hasDataQuery && !hadConflict && !hadFailure
           ? intent.replyText
@@ -270,17 +289,19 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
             ? summaries.join('\n\n')
             : intent.replyText;
 
-      const assistantMsg: ChatItem = {
+      const assistantMsg: AiChatMessage = {
         id: `a_${Date.now()}`,
         role: 'assistant',
         text: finalReply,
+        source: inputMode === 'chat' ? 'chat' : 'voice_modal',
         badges: badges.length > 0 ? badges : undefined,
         engineLabel: intent.usedCloudAi ? `Aiko · ${intent.model || 'gemini-3.8-flash'}` : 'Aiko · Lokal',
         pendingConfirmation: highRiskCalls.length > 0 ? highRiskCalls : undefined,
         confirmationKind: highRiskCalls.length > 0 ? 'danger' : undefined,
+        navAction,
       };
 
-      setMessages((prev) => [...prev, assistantMsg]);
+      dispatch(appendAiChatMessage(assistantMsg));
       setAikoMood(hadFailure ? 'sad' : hadConflict ? 'surprised' : safeCalls.length > 0 ? 'sparkle' : 'happy');
       triggerHaptic(hadFailure ? 'warning' : 'success');
 
@@ -314,7 +335,7 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
           });
       }
     },
-    [dispatch, onNavigateTab, triggerBackgroundDriveSync, voiceReplyEnabled, voicePreset]
+    [dispatch, inputMode, onNavigateTab, triggerBackgroundDriveSync, voiceReplyEnabled, voicePreset]
   );
 
   const runCommand = useCallback(
@@ -330,7 +351,14 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
       setIsProcessing(true);
 
       const userMsgId = `u_${Date.now()}`;
-      setMessages((prev) => [...prev, { id: userMsgId, role: 'user', text: command }]);
+      dispatch(
+        appendAiChatMessage({
+          id: userMsgId,
+          role: 'user',
+          text: command,
+          source: inputMode === 'chat' ? 'chat' : 'voice_modal',
+        })
+      );
       setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 60);
 
       try {
@@ -354,20 +382,20 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
         applyParsedIntent(intent);
       } catch {
         setAikoMood('sad');
-        setMessages((prev) => [
-          ...prev,
-          {
+        dispatch(
+          appendAiChatMessage({
             id: `e_${Date.now()}`,
             role: 'assistant',
             text: 'Waduh, aku lagi agak tersendat nih. Coba tahan mikrofon dan ucapkan ulang ya!',
-          },
-        ]);
+            source: inputMode === 'chat' ? 'chat' : 'voice_modal',
+          })
+        );
       } finally {
         setIsProcessing(false);
         setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 80);
       }
     },
-    [applyParsedIntent, buildRecentHistory, isProcessing]
+    [applyParsedIntent, buildRecentHistory, dispatch, inputMode, isProcessing]
   );
 
   const runAudioCommand = useCallback(
@@ -403,10 +431,14 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
 
         const spokenText = (res.intent.transcript || '').trim();
         if (spokenText) {
-          setMessages((prev) => [
-            ...prev,
-            { id: `u_${Date.now()}`, role: 'user', text: spokenText },
-          ]);
+          dispatch(
+            appendAiChatMessage({
+              id: `u_${Date.now()}`,
+              role: 'user',
+              text: spokenText,
+              source: 'voice_modal',
+            })
+          );
         }
         applyParsedIntent(res.intent);
       } catch {
@@ -417,7 +449,7 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
         setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 80);
       }
     },
-    [applyParsedIntent, buildRecentHistory, isProcessing]
+    [applyParsedIntent, buildRecentHistory, dispatch, isProcessing]
   );
 
   // Consume Push-to-Talk payload recorded directly from the center tab-bar Mic button
@@ -458,11 +490,9 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
         if (!outcome.ok) hadFailure = true;
       }
 
-      setMessages((prev) => [
-        ...prev.map((m) =>
-          m.id === msgId ? { ...m, confirmationResolved: 'confirmed' as const } : m
-        ),
-        {
+      dispatch(resolveAiChatConfirmation({ id: msgId, status: 'confirmed' }));
+      dispatch(
+        appendAiChatMessage({
           id: `c_${Date.now()}`,
           role: 'assistant',
           text:
@@ -471,8 +501,8 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
               ? 'Sip, perintahnya sudah aku jalankan ya!'
               : 'Beres, sudah aku hapus ya!'),
           badges,
-        },
-      ]);
+        })
+      );
       setAikoMood(hadFailure ? 'sad' : 'happy');
       triggerHaptic(hadFailure ? 'warning' : 'success');
     },
@@ -481,22 +511,20 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
 
   const handleCancelHighRisk = useCallback(
     (msgId: string, kind: 'danger' | 'clarify' = 'danger') => {
-      setMessages((prev) => [
-        ...prev.map((m) =>
-          m.id === msgId ? { ...m, confirmationResolved: 'cancelled' as const } : m
-        ),
-        {
+      dispatch(resolveAiChatConfirmation({ id: msgId, status: 'cancelled' }));
+      dispatch(
+        appendAiChatMessage({
           id: `x_${Date.now()}`,
           role: 'assistant',
           text:
             kind === 'clarify'
               ? 'Oke sip, batal dijalankan ya. Kasih tahu aja perintah yang kamu mau!'
               : 'Oke sip, batal dihapus ya. Datamu tetap aman!',
-        },
-      ]);
+        })
+      );
       setAikoMood('normal');
     },
-    []
+    [dispatch]
   );
 
   const handlePttPressIn = useCallback(async () => {
@@ -741,6 +769,13 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
                       : [styles.aiBubble, { backgroundColor: theme.canvas, borderColor: theme.border }],
                   ]}
                 >
+                  {msg.role === 'user' && msg.source === 'voice_ptt' ? (
+                    <View style={styles.voiceSourceRow}>
+                      <Mic size={10} color="rgba(255,255,255,0.9)" />
+                      <Text style={styles.voiceSourceText}>Perintah suara</Text>
+                    </View>
+                  ) : null}
+
                   {msg.badges && msg.badges.length > 0 && (
                     <View style={styles.badgesRow}>
                       {msg.badges.map((b, i) => (
@@ -762,6 +797,26 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
                   >
                     {msg.text}
                   </Text>
+
+                  {msg.role === 'assistant' && msg.navAction ? (
+                    <TouchableOpacity
+                      style={[
+                        styles.navActionBtn,
+                        { backgroundColor: theme.accentSoft, borderColor: theme.borderActive },
+                      ]}
+                      onPress={() => {
+                        triggerHaptic('light');
+                        onNavigateTab?.(msg.navAction!.tab, msg.navAction!.params);
+                        onClose();
+                      }}
+                      activeOpacity={0.82}
+                    >
+                      <BookOpen size={13} color={theme.accent} />
+                      <Text style={[styles.navActionBtnText, { color: theme.accent }]}>
+                        {msg.navAction.label}
+                      </Text>
+                    </TouchableOpacity>
+                  ) : null}
 
                   {msg.role === 'assistant' && msg.engineLabel ? (
                     <Text style={[styles.engineLabelText, { color: theme.textMuted }]}>
@@ -1429,5 +1484,32 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: '#475569',
     lineHeight: 17,
+  },
+  voiceSourceRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginBottom: 4,
+    opacity: 0.88,
+  },
+  voiceSourceText: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    color: 'rgba(255,255,255,0.92)',
+  },
+  navActionBtn: {
+    marginTop: 8,
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  navActionBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
   },
 });

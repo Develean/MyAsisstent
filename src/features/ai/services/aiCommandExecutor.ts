@@ -36,6 +36,22 @@ import {
   ParsedVoiceIntent,
   parseIndonesianVoiceCommand,
 } from './voiceCommandParser';
+import { CATEGORY_MAP, MOCK_MICRO_BOOKS } from '../../learn/data/mockBooks';
+import {
+  detectLearnCategory,
+  isBookSearchRequestText,
+  normalizeBookSearchQuery,
+  searchMicroBooksForAi,
+  wantsDirectOpenBook,
+} from '../../learn/services/bookSearch';
+
+export interface NavigateTabParams {
+  section?: 'pustaka' | 'fokus';
+  searchQuery?: string;
+  category?: string;
+  bookId?: string;
+  nonce?: number;
+}
 
 export interface CommandExecutionOutcome {
   ok: boolean;
@@ -44,6 +60,7 @@ export interface CommandExecutionOutcome {
   mutatedData?: boolean;
   hasConflict?: boolean;
   navigatedTab?: string;
+  navigatedParams?: NavigateTabParams;
 }
 
 const detectScheduleOverlapWarning = (state: RootState): string | null => {
@@ -84,7 +101,7 @@ const normalizeTime = (t?: string, fallback = '08:00'): string => {
 export interface CommandContextDeps {
   dispatch: AppDispatch;
   getState: () => RootState;
-  onNavigateTab?: (tab: string) => void;
+  onNavigateTab?: (tab: string, params?: NavigateTabParams) => void;
   onScheduleTaskNotification?: (taskId: number, title: string, deadlineISO: string) => void;
   onBackgroundDriveSync?: () => void;
 }
@@ -610,14 +627,90 @@ export const executeAiToolCall = (
       };
     }
 
-    case 'navigate_to': {
-      const tab = String(args.tab || 'Beranda');
-      deps.onNavigateTab?.(tab);
+    case 'search_books': {
+      const rawQuery = String(args.query || args.topic || args.title || '').trim();
+      const explicitCategory = typeof args.category === 'string' ? args.category.trim() : undefined;
+      const openBook = args.openBook === true || wantsDirectOpenBook(rawQuery);
+      const { books, matchedCategory, cleanQuery } = searchMicroBooksForAi(
+        rawQuery,
+        explicitCategory
+      );
+
+      const shouldAutoOpen =
+        books.length > 0 && (openBook || (books.length === 1 && cleanQuery.length > 0));
+      const navParams: NavigateTabParams = {
+        section: 'pustaka',
+        searchQuery: cleanQuery,
+        category: matchedCategory || 'all',
+        bookId: shouldAutoOpen ? books[0].id : undefined,
+        nonce: Date.now(),
+      };
+
+      deps.onNavigateTab?.('Belajar', navParams);
+
+      if (books.length === 0) {
+        return {
+          ok: true,
+          navigatedTab: 'Belajar',
+          navigatedParams: navParams,
+          badge: 'Menu Belajar',
+          summary: `Aku sudah bukakan menu Belajar. Belum ada buku yang persis cocok dengan "${cleanQuery || rawQuery}", tapi kamu bisa jelajahi 25 buku di kategori Basic Knowledge, Life Skill, Math, Informatika, dan Bahasa!`,
+        };
+      }
+
+      const topList = books
+        .slice(0, 3)
+        .map((b) => `"${b.title}" (${CATEGORY_MAP[b.category].label}, ${b.chapters.length} bab)`)
+        .join(', ');
+
+      const catLabel = matchedCategory ? CATEGORY_MAP[matchedCategory].label : null;
+      const intro = shouldAutoOpen
+        ? `Ketemu! Aku langsung bukakan buku "${books[0].title}" di menu Belajar ya.`
+        : catLabel && !cleanQuery
+          ? `Sip! Aku bukakan ${books.length} buku kategori ${catLabel} di menu Belajar: ${topList}.`
+          : `Ketemu ${books.length} buku yang cocok di menu Belajar: ${topList}.`;
+
       return {
         ok: true,
-        navigatedTab: tab,
-        badge: `Tab ${tab}`,
-        summary: `Berpindah ke halaman ${tab}.`,
+        navigatedTab: 'Belajar',
+        navigatedParams: navParams,
+        badge: shouldAutoOpen ? 'Buku Dibuka' : `Belajar · ${books.length} Buku`,
+        summary: intro,
+      };
+    }
+
+    case 'navigate_to': {
+      const rawTab = String(args.tab || 'Beranda').trim();
+      const lowerTab = rawTab.toLowerCase();
+      const normalizedTab =
+        lowerTab === 'belajar' || lowerTab === 'pustaka' || lowerTab === 'buku'
+          ? 'Belajar'
+          : lowerTab === 'fokus' || lowerTab === 'timer'
+            ? 'Fokus'
+            : lowerTab === 'jadwal'
+              ? 'Jadwal'
+              : lowerTab === 'profil' || lowerTab === 'profile'
+                ? 'Profil'
+                : 'Beranda';
+      const navParams: NavigateTabParams | undefined =
+        normalizedTab === 'Belajar'
+          ? {
+              section: 'pustaka',
+              searchQuery: typeof args.searchQuery === 'string' ? args.searchQuery : undefined,
+              category: typeof args.category === 'string' ? args.category : undefined,
+              bookId: typeof args.bookId === 'string' ? args.bookId : undefined,
+              nonce: Date.now(),
+            }
+          : normalizedTab === 'Fokus'
+            ? { section: 'fokus', nonce: Date.now() }
+            : undefined;
+      deps.onNavigateTab?.(normalizedTab, navParams);
+      return {
+        ok: true,
+        navigatedTab: normalizedTab,
+        navigatedParams: navParams,
+        badge: `Tab ${normalizedTab}`,
+        summary: `Berpindah ke halaman ${normalizedTab}.`,
       };
     }
 
@@ -664,6 +757,65 @@ export const buildVoiceContextSnapshot = (state: RootState) => {
     todaySchedulesCount: state.schedule.schedules.filter(
       (s) => s.dayOfWeek === days[now.getDay()]
     ).length,
+    learnBooks: MOCK_MICRO_BOOKS.map((b) => ({
+      id: b.id,
+      title: b.title,
+      category: b.category,
+    })),
+  };
+};
+
+/**
+ * Ensures requests to search/find/open books or visit the Belajar catalog ALWAYS
+ * trigger `search_books` / `navigate_to('Belajar')` even if the cloud model answered text-only
+ * or an older Edge Function deployment stripped the `search_books` tool.
+ */
+export const enrichIntentWithLearnAccess = (
+  intent: ParsedVoiceIntent,
+  fallbackTranscript?: string
+): ParsedVoiceIntent => {
+  if (intent.needsConfirmation) return intent;
+  const transcript = (intent.transcript || fallbackTranscript || '').trim();
+  if (!transcript || !isBookSearchRequestText(transcript)) return intent;
+
+  const alreadyHandlesLearn = intent.toolCalls.some(
+    (c) =>
+      c.tool === 'search_books' ||
+      (c.tool === 'navigate_to' &&
+        ['belajar', 'pustaka', 'buku'].includes(String(c.args?.tab || '').toLowerCase()))
+  );
+  if (alreadyHandlesLearn) return intent;
+
+  const cleanQuery = normalizeBookSearchQuery(transcript);
+  const category = detectLearnCategory(transcript);
+  const openBook = wantsDirectOpenBook(transcript);
+
+  const filteredCalls = intent.toolCalls.filter(
+    (c) => !(c.tool === 'navigate_to' && String(c.args?.tab || '').toLowerCase() === 'fokus')
+  );
+
+  const learnCall: AiVoiceToolCall =
+    !cleanQuery && !category && /\b(buka|ke|pergi|pindah|tampilkan)\b.*\bbelajar\b/i.test(transcript)
+      ? {
+          tool: 'navigate_to',
+          args: { tab: 'Belajar' },
+          riskLevel: 'low',
+          label: 'Buka Menu Belajar',
+        }
+      : {
+          tool: 'search_books',
+          args: {
+            query: transcript,
+            ...(category ? { category } : {}),
+            ...(openBook ? { openBook: true } : {}),
+          },
+          riskLevel: 'low',
+          label: cleanQuery ? `Cari Buku: ${cleanQuery}` : 'Cari Buku di Belajar',
+        };
+
+  return {
+    ...intent,
+    toolCalls: [...filteredCalls, learnCall],
   };
 };
 
@@ -804,14 +956,17 @@ export const interpretVoiceCommand = async (
     if (res.ok) {
       const data = await res.json();
       if (typeof data?.replyText === 'string' && Array.isArray(data?.toolCalls)) {
-        return {
-          transcript: typeof data.transcript === 'string' ? data.transcript : trimmed,
-          replyText: data.replyText,
-          toolCalls: data.toolCalls,
-          needsConfirmation: data.needsConfirmation === true,
-          usedCloudAi: true,
-          model: typeof data.model === 'string' ? data.model : 'gemini-3.8-flash',
-        };
+        return enrichIntentWithLearnAccess(
+          {
+            transcript: typeof data.transcript === 'string' ? data.transcript : trimmed,
+            replyText: data.replyText,
+            toolCalls: data.toolCalls,
+            needsConfirmation: data.needsConfirmation === true,
+            usedCloudAi: true,
+            model: typeof data.model === 'string' ? data.model : 'gemini-3.8-flash',
+          },
+          trimmed
+        );
       }
     }
 
@@ -964,14 +1119,17 @@ export const interpretVoiceAudio = async (
         : '';
       return {
         ok: true,
-        intent: {
-          transcript: cleanTranscript,
-          replyText: data.replyText,
-          toolCalls: data.toolCalls,
-          needsConfirmation: data.needsConfirmation === true,
-          usedCloudAi: true,
-          model: typeof data.model === 'string' ? data.model : 'gemini-3.8-flash',
-        },
+        intent: enrichIntentWithLearnAccess(
+          {
+            transcript: cleanTranscript,
+            replyText: data.replyText,
+            toolCalls: data.toolCalls,
+            needsConfirmation: data.needsConfirmation === true,
+            usedCloudAi: true,
+            model: typeof data.model === 'string' ? data.model : 'gemini-3.8-flash',
+          },
+          cleanTranscript
+        ),
       };
     }
 
@@ -989,7 +1147,13 @@ export const interpretVoiceAudio = async (
   }
 };
 
-const READ_ONLY_TOOLS = new Set(['query_summary', 'navigate_to', 'pause_focus', 'reset_focus']);
+const READ_ONLY_TOOLS = new Set([
+  'query_summary',
+  'search_books',
+  'navigate_to',
+  'pause_focus',
+  'reset_focus',
+]);
 
 /**
  * Determines whether Aiko should pause and ask the user to confirm before running tool calls

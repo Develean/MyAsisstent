@@ -179,7 +179,7 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
   const simRef = useRef({
     live: cloneParametricValues(initialTarget),
     morphVerts: Array.from(
-      momentTrigger === 'greet' ? MORPH_BODY_SHAPES.raindrop : MORPH_BODY_SHAPES[initialMorphKey]
+      momentTrigger === 'greet' ? MORPH_BODY_SHAPES.dropBead : MORPH_BODY_SHAPES[initialMorphKey]
     ),
     greetMorphScratch: Array.from(MORPH_BODY_SHAPES.rest),
     squishPos: 0,
@@ -699,13 +699,14 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
         };
 
         if (gt < 0.22) {
-          // Beat 1a: Pure glossy raindrop condenses high in the sky
+          // Beat 1a: Plump surface-tension liquid bead condenses higher in the sky
           const u = easeOutCubic(gt / 0.22);
-          activeMorphVerts = MORPH_BODY_SHAPES.raindrop;
+          activeMorphVerts = MORPH_BODY_SHAPES.dropBead;
           greetBodyOpacity = u;
-          greetScaleX = 0.08 + u * 0.52;
-          greetScaleY = 0.08 + u * 0.54;
-          greetOffsetY = -228 + u * 24;
+          greetScaleX = 0.16 + u * 0.56;
+          greetScaleY = 0.16 + u * 0.52;
+          greetOffsetY = -270 + u * 30;
+          greetTiltDeg = Math.sin(u * Math.PI) * 1.8;
           greetFaceOpacity = 0;
           greetMouthMult = 0;
           greetBlushMult = 0;
@@ -714,17 +715,23 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
           greetCausticMult = 0;
           greetShadowOpMult = 0;
           greetSuppressAmbient = true;
-          haloOp = Math.sin(u * Math.PI) * 0.52;
-          haloScale = 0.35 + u * 0.85;
-        } else if (gt < 0.34) {
-          // Beat 1b: Surface-tension hang swell before detaching
-          const u = (gt - 0.22) / 0.12;
+          haloOp = Math.sin(u * Math.PI) * 0.56;
+          haloScale = 0.35 + u * 0.9;
+        } else if (gt < 0.38) {
+          // Beat 1b: Surface-tension hang swell & concave S-neck pinch-off (`dropBead` -> `dropStretch`)
+          const u = (gt - 0.22) / 0.16;
           const swell = easeInCubic(u);
-          activeMorphVerts = MORPH_BODY_SHAPES.raindrop;
-          greetScaleX = 0.6 - swell * 0.05;
-          greetScaleY = 0.62 + swell * 0.16;
-          greetOffsetY = -204 + swell * 12;
-          greetTiltDeg = Math.sin(u * Math.PI) * 2.0;
+          lerpMorphVertices(
+            MORPH_BODY_SHAPES.dropBead,
+            MORPH_BODY_SHAPES.dropStretch,
+            easeOutCubic(u),
+            s.greetMorphScratch
+          );
+          activeMorphVerts = s.greetMorphScratch;
+          greetScaleX = 0.72 - swell * 0.05;
+          greetScaleY = 0.68 + swell * 0.12;
+          greetOffsetY = -240 + swell * 16;
+          greetTiltDeg = Math.sin(u * Math.PI * 1.35) * 3.2;
           greetFaceOpacity = 0;
           greetMouthMult = 0;
           greetBlushMult = 0;
@@ -734,49 +741,61 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
           greetShadowOpMult = u * 0.18;
           greetShadowScaleX = 0.22;
           greetSuppressAmbient = true;
-          haloOp = (1 - u) * 0.3;
-          haloScale = 1.2 + u * 0.25;
-        } else if (gt < 0.88) {
-          // Beat 2: Smooth gravity-accelerated plunge with wake & 3 trailing beads
-          const u = (gt - 0.34) / 0.54;
-          const fall = easeInCubic(u);
-          activeMorphVerts = MORPH_BODY_SHAPES.raindrop;
-          greetScaleX = 0.55 + u * 0.11;
-          greetScaleY = 0.78 + u * 0.28;
-          greetOffsetY = -192 + fall * 196;
-          greetTiltDeg = Math.sin(u * Math.PI * 2) * 2.6;
+          haloOp = (1 - u) * 0.32;
+          haloScale = 1.25 + u * 0.25;
+        } else if (gt < 0.92) {
+          // Beat 2: Continuous gravity plunge (`dropStretch` -> `raindrop`) with volume-preserving capillary wobble & S-sway
+          const u = (gt - 0.38) / 0.54;
+          const fall = Math.pow(clamp(u, 0, 1), 2.55);
+          const shapeBlend = clamp(
+            easeOutCubic(u * 1.15) + Math.sin(u * Math.PI * 3.0) * 0.14 * (1 - u * 0.5),
+            0,
+            1
+          );
+          lerpMorphVertices(
+            MORPH_BODY_SHAPES.dropStretch,
+            MORPH_BODY_SHAPES.raindrop,
+            shapeBlend,
+            s.greetMorphScratch
+          );
+          activeMorphVerts = s.greetMorphScratch;
+          const capillary = Math.sin(u * Math.PI * 3.2) * (1 - u * 0.4);
+          greetScaleX = 0.69 + u * 0.06 + capillary * 0.055;
+          greetScaleY = 0.8 + Math.pow(u, 1.35) * 0.12 - capillary * 0.06;
+          greetOffsetY = -224 + fall * 228;
+          greetTiltDeg = Math.sin(u * Math.PI * 2.4) * (1 - u * 0.45) * 3.8;
           greetFaceOpacity = 0;
           greetMouthMult = 0;
           greetBlushMult = 0;
           greetLegVis = 0;
           greetOvHangMult = 0;
           greetCausticMult = 0;
-          greetShadowOpMult = clamp(0.18 + u * 0.88, 0, 1);
-          greetShadowScaleX = 0.22 + fall * 0.72;
+          greetShadowOpMult = clamp(0.18 + Math.pow(u, 1.35) * 0.88, 0, 1);
+          greetShadowScaleX = 0.22 + fall * 0.74;
           greetSuppressAmbient = true;
 
-          const wakeU = clamp((u - 0.08) / 0.88, 0, 1);
-          wakeOp = Math.sin(wakeU * Math.PI) * 0.68;
-          wakeY = greetOffsetY + 100 - wakeU * 14;
-          wakeScaleY = 0.25 + Math.pow(wakeU, 0.8) * 1.15;
+          const wakeU = clamp((u - 0.06) / 0.9, 0, 1);
+          wakeOp = Math.sin(wakeU * Math.PI) * 0.72;
+          wakeY = greetOffsetY + 96 - wakeU * 16;
+          wakeScaleY = 0.3 + Math.pow(wakeU, 0.8) * 1.25;
 
-          const b1u = clamp((u - 0.1) / 0.85, 0, 1);
-          beadStates[0] = { x: 112 - b1u * 12, y: -140 + easeInCubic(b1u) * 230, op: Math.sin(b1u * Math.PI) * 0.92, sc: 0.88 - b1u * 0.18 };
-          const b2u = clamp((u - 0.22) / 0.75, 0, 1);
-          beadStates[1] = { x: 127 + b2u * 13, y: -152 + easeInCubic(b2u) * 215, op: Math.sin(b2u * Math.PI) * 0.88, sc: 0.76 - b2u * 0.16 };
-          const b3u = clamp((u - 0.34) / 0.64, 0, 1);
-          beadStates[2] = { x: 116 - b3u * 6, y: -166 + easeInCubic(b3u) * 190, op: Math.sin(b3u * Math.PI) * 0.82, sc: 0.64 - b3u * 0.14 };
-        } else if (gt < 1.06) {
+          const b1u = clamp((u - 0.08) / 0.86, 0, 1);
+          beadStates[0] = { x: 112 - b1u * 13, y: -194 + easeInCubic(b1u) * 282, op: Math.sin(b1u * Math.PI) * 0.92, sc: 0.9 - b1u * 0.2 };
+          const b2u = clamp((u - 0.2) / 0.76, 0, 1);
+          beadStates[1] = { x: 128 + b2u * 14, y: -208 + easeInCubic(b2u) * 268, op: Math.sin(b2u * Math.PI) * 0.88, sc: 0.78 - b2u * 0.18 };
+          const b3u = clamp((u - 0.32) / 0.65, 0, 1);
+          beadStates[2] = { x: 115 - b3u * 7, y: -222 + easeInCubic(b3u) * 244, op: Math.sin(b3u * Math.PI) * 0.82, sc: 0.66 - b3u * 0.16 };
+        } else if (gt < 1.1) {
           // Beat 3: Impact pancake morph + full 4-layer liquid splash!
           if (!s.greetSplashFired) {
             s.greetSplashFired = true;
-            triggerManualSplash(1.38, SPLASH_CENTER_X);
+            triggerManualSplash(1.42, SPLASH_CENTER_X);
           }
-          const u = easeOutCubic((gt - 0.88) / 0.18);
+          const u = easeOutCubic((gt - 0.92) / 0.18);
           lerpMorphVertices(MORPH_BODY_SHAPES.raindrop, MORPH_BODY_SHAPES.pancake, u, s.greetMorphScratch);
           activeMorphVerts = s.greetMorphScratch;
-          greetScaleX = 0.74 + u * 0.46;
-          greetScaleY = 1.02 - u * 0.28;
+          greetScaleX = 0.72 + u * 0.5;
+          greetScaleY = 1.04 - u * 0.32;
           greetOffsetY = 4 + u * 13;
           greetFaceOpacity = 0;
           greetMouthMult = 0;
@@ -784,18 +803,18 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
           greetLegVis = 0;
           greetOvHangMult = 0;
           greetCausticMult = 0;
-          greetShadowScaleX = 0.94 + u * 0.4;
+          greetShadowScaleX = 0.94 + u * 0.42;
           greetSuppressAmbient = true;
-        } else if (gt < 1.66) {
+        } else if (gt < 1.7) {
           // Beat 4: Lush elastic rise -> armless teardrop -> seamless blooming arms & stubby feet!
           const greetSettleKey = resolveMorphBodyPoseKey(pr.resolvedId, null);
           const settleVerts = MORPH_BODY_SHAPES[greetSettleKey] ?? MORPH_BODY_SHAPES.rest;
-          const u = (gt - 1.06) / 0.6;
-          if (gt < 1.32) {
-            const m1 = easeOutCubic((gt - 1.06) / 0.26);
+          const u = (gt - 1.1) / 0.6;
+          if (gt < 1.36) {
+            const m1 = easeOutCubic((gt - 1.1) / 0.26);
             lerpMorphVertices(MORPH_BODY_SHAPES.pancake, MORPH_BODY_SHAPES.armless, m1, s.greetMorphScratch);
           } else {
-            const m2 = easeOutCubic((gt - 1.32) / 0.3);
+            const m2 = easeOutCubic((gt - 1.36) / 0.3);
             lerpMorphVertices(MORPH_BODY_SHAPES.armless, settleVerts, m2, s.greetMorphScratch);
           }
           activeMorphVerts = s.greetMorphScratch;
@@ -808,24 +827,24 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
           greetShadowScaleX = 1 + 0.28 * damp * osc;
 
           // Staggered organic bloom: caustic -> face -> legs -> arm sheen
-          greetCausticMult = clamp((gt - 1.12) / 0.24, 0, 1);
-          greetFaceOpacity = clamp((gt - 1.16) / 0.14, 0, 1);
-          greetEyeScaleL = gt < 1.18 ? 0.01 : Math.max(0.01, easeOutBack((gt - 1.18) / 0.2, 1.55));
-          greetEyeScaleR = gt < 1.22 ? 0.01 : Math.max(0.01, easeOutBack((gt - 1.22) / 0.2, 1.55));
-          greetMouthMult = clamp((gt - 1.26) / 0.18, 0, 1);
-          greetBlushMult = clamp((gt - 1.3) / 0.2, 0, 1);
+          greetCausticMult = clamp((gt - 1.16) / 0.24, 0, 1);
+          greetFaceOpacity = clamp((gt - 1.2) / 0.14, 0, 1);
+          greetEyeScaleL = gt < 1.22 ? 0.01 : Math.max(0.01, easeOutBack((gt - 1.22) / 0.2, 1.55));
+          greetEyeScaleR = gt < 1.26 ? 0.01 : Math.max(0.01, easeOutBack((gt - 1.26) / 0.2, 1.55));
+          greetMouthMult = clamp((gt - 1.3) / 0.18, 0, 1);
+          greetBlushMult = clamp((gt - 1.34) / 0.2, 0, 1);
 
-          const legU = clamp((gt - 1.32) / 0.28, 0, 1);
+          const legU = clamp((gt - 1.36) / 0.28, 0, 1);
           greetLegVis = clamp(legU * 2.4, 0, 1);
           greetLegScaleY = legU <= 0 ? 0.05 : Math.max(0.05, easeOutBack(legU, 1.35));
           greetLegRetractY = (1 - easeOutCubic(legU)) * -18;
-          greetOvHangMult = greetSettleKey === 'rest' ? clamp((gt - 1.42) / 0.2, 0, 1) : 0;
-          greetSuppressAmbient = gt < 1.42;
-        } else if (gt < 2.3) {
+          greetOvHangMult = greetSettleKey === 'rest' ? clamp((gt - 1.46) / 0.2, 0, 1) : 0;
+          greetSuppressAmbient = gt < 1.46;
+        } else if (gt < 2.34) {
           // Beat 5: Cheerful greeting wave + playful wink settling seamlessly into target pose!
           const greetSettleKey = resolveMorphBodyPoseKey(pr.resolvedId, null);
           const settleVerts = MORPH_BODY_SHAPES[greetSettleKey] ?? MORPH_BODY_SHAPES.rest;
-          const u = (gt - 1.66) / 0.64;
+          const u = (gt - 1.7) / 0.64;
           activeMorphVerts = settleVerts;
           for (let i = 0; i < settleVerts.length; i++) {
             s.morphVerts[i] = settleVerts[i];
@@ -833,7 +852,7 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
           greetOvHangMult = greetSettleKey === 'rest' ? 1 : 0;
           greetTiltDeg = Math.sin(u * Math.PI * 3.2) * (1 - u * 0.25) * 6.8;
           greetOffsetY = -Math.abs(Math.sin(u * Math.PI * 2)) * 5.2;
-          greetWinkL = gt >= 1.78 && gt <= 2.12 ? 1 : 0;
+          greetWinkL = gt >= 1.82 && gt <= 2.16 ? 1 : 0;
         } else {
           const greetSettleKey = resolveMorphBodyPoseKey(pr.resolvedId, null);
           const settleVerts = MORPH_BODY_SHAPES[greetSettleKey] ?? MORPH_BODY_SHAPES.rest;
@@ -854,7 +873,7 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
       patchSvgTransform(fallWakeRef.current, 120, wakeY, 0, 1, wakeScaleY, 0, 0, {
         opacity: Number(wakeOp.toFixed(2)),
       });
-      patchSvgTransform(fallHaloRef.current, 120, -142, 0, haloScale, haloScale, 0, 0, {
+      patchSvgTransform(fallHaloRef.current, 120, -196, 0, haloScale, haloScale, 0, 0, {
         opacity: Number(haloOp.toFixed(2)),
       });
       for (let i = 0; i < fallBeadRefs.length; i++) {
@@ -1313,7 +1332,7 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
 
   const initialPaths = useMemo(() => {
     const bodyD = buildMorphBodySvgPath(
-      momentTrigger === 'greet' ? MORPH_BODY_SHAPES.raindrop : MORPH_BODY_SHAPES[initialMorphKey]
+      momentTrigger === 'greet' ? MORPH_BODY_SHAPES.dropBead : MORPH_BODY_SHAPES[initialMorphKey]
     );
     const brows = buildMorphBrows(initialTarget);
     const mouth = buildParametricMouth({
@@ -1328,7 +1347,7 @@ export const AikoVectorRig: React.FC<AikoVectorRigProps> = ({
 
   const renderedHeight = Math.round(size * (VB_H / VB_W));
   const isGreetStage = momentTrigger === 'greet';
-  const skyExtraVb = isGreetStage ? 260 : 0;
+  const skyExtraVb = isGreetStage ? 320 : 0;
   const skyExtraPx = isGreetStage ? Math.round(size * (skyExtraVb / VB_W)) : 0;
 
   const handlePress = () => {

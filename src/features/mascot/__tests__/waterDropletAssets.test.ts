@@ -440,9 +440,9 @@ describe('Water-Droplet Aiko Modular Animation Assets', () => {
     expect(PARAMETRIC_POSES.tidur.bodyBaseY).toBeGreaterThanOrEqual(20);
   });
 
-  it('morphs all 9 one-piece 18-vertex MorphAiko silhouettes continuously without NaN', () => {
+  it('morphs all 11 one-piece 18-vertex MorphAiko silhouettes continuously without NaN', () => {
     const keys = Object.keys(MORPH_BODY_SHAPES) as Array<keyof typeof MORPH_BODY_SHAPES>;
-    expect(keys.length).toBe(9);
+    expect(keys.length).toBe(11);
     for (const k of keys) {
       expect(MORPH_BODY_SHAPES[k].length).toBe(108);
       const d = buildMorphBodySvgPath(MORPH_BODY_SHAPES[k], {
@@ -455,6 +455,15 @@ describe('Water-Droplet Aiko Modular Animation Assets', () => {
       expect(d.endsWith('Z')).toBe(true);
       expect(d.includes('NaN')).toBe(false);
     }
+
+    // Liquid sky-drop sequence: dropBead -> dropStretch -> raindrop morphs cleanly without NaN
+    const dropMid = new Array<number>(108);
+    lerpMorphVertices(MORPH_BODY_SHAPES.dropBead, MORPH_BODY_SHAPES.dropStretch, 0.5, dropMid);
+    const dropStretchPath = buildMorphBodySvgPath(dropMid);
+    expect(dropStretchPath.startsWith('M') && dropStretchPath.endsWith('Z') && !dropStretchPath.includes('NaN')).toBe(true);
+    lerpMorphVertices(MORPH_BODY_SHAPES.dropStretch, MORPH_BODY_SHAPES.raindrop, 0.5, dropMid);
+    const dropFallPath = buildMorphBodySvgPath(dropMid);
+    expect(dropFallPath.startsWith('M') && dropFallPath.endsWith('Z') && !dropFallPath.includes('NaN')).toBe(true);
 
     // Active waveSwing & climbPeek deform real one-piece arms cleanly without NaN
     const waveLeft = buildMorphBodySvgPath(MORPH_BODY_SHAPES.wave, { waveSwing: -1 });

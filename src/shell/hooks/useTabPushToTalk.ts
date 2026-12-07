@@ -9,9 +9,17 @@ import {
   executeAiToolCall,
   interpretVoiceAudio,
   interpretVoiceCommand,
+  NavigateTabParams,
   shouldRequestVoiceConfirmation,
   synthesizeGeminiVoiceReply,
 } from '../../features/ai/services/aiCommandExecutor';
+import {
+  AiChatMessage,
+  AiChatNavAction,
+  appendAiChatMessage,
+  appendAiChatMessages,
+  resolveAiChatConfirmation,
+} from '../../features/ai/aiChatSlice';
 import {
   AiVoiceToolCall,
   ConversationTurn,
@@ -47,7 +55,7 @@ export interface StatusPillState {
  */
 export function useTabPushToTalk(
   isEffectiveOffline: boolean,
-  onNavigateTab?: (tab: string) => void
+  onNavigateTab?: (tab: string, params?: NavigateTabParams) => void
 ) {
   const dispatch = useAppDispatch();
 
@@ -72,7 +80,14 @@ export function useTabPushToTalk(
   const singleTapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastTapAtRef = useRef(0);
   const statusPillTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const historyRef = useRef<ConversationTurn[]>([]);
+  const pendingChatMsgIdRef = useRef<string | null>(null);
+
+  const getRecentHistory = useCallback((): ConversationTurn[] => {
+    return store
+      .getState()
+      .aiChat.messages.slice(-6)
+      .map((m) => ({ role: m.role, text: m.text }));
+  }, []);
 
   const dismissStatusPill = useCallback(() => {
     if (statusPillTimerRef.current) clearTimeout(statusPillTimerRef.current);
@@ -191,16 +206,39 @@ export function useTabPushToTalk(
       const rawHeard = (intent.transcript || userUtterance || '').trim();
       const heardTranscript =
         rawHeard && rawHeard !== '(Perintah Suara)' ? rawHeard : undefined;
+      const nowMs = Date.now();
+      const engineLabel = intent.usedCloudAi
+        ? `Aiko · ${intent.model || 'gemini-3.8-flash'}`
+        : 'Aiko · Lokal';
 
       // If the command was unclear/ambiguous, pause and ask the user to verify before executing!
       if (shouldRequestVoiceConfirmation(intent, userUtterance)) {
         const pendingCalls = intent.toolCalls;
         const feedbackText = buildConfirmationFeedbackText(intent, pendingCalls);
-        historyRef.current = [
-          ...historyRef.current.slice(-4),
-          { role: 'user', text: heardTranscript || '(Perintah Suara)' },
-          { role: 'assistant', text: feedbackText },
-        ];
+        const assistantMsgId = `ptt_a_${nowMs}`;
+        pendingChatMsgIdRef.current = pendingCalls.length > 0 ? assistantMsgId : null;
+
+        const chatEntries: AiChatMessage[] = [];
+        if (heardTranscript) {
+          chatEntries.push({
+            id: `ptt_u_${nowMs}`,
+            role: 'user',
+            text: heardTranscript,
+            source: 'voice_ptt',
+          });
+        }
+        chatEntries.push({
+          id: assistantMsgId,
+          role: 'assistant',
+          text: feedbackText,
+          source: 'voice_ptt',
+          badges: [pendingCalls.length > 0 ? 'Pastikan Perintah' : 'Perlu Klarifikasi'],
+          engineLabel,
+          pendingConfirmation: pendingCalls.length > 0 ? pendingCalls : undefined,
+          confirmationKind: pendingCalls.length > 0 ? 'clarify' : undefined,
+        });
+        dispatch(appendAiChatMessages(chatEntries));
+
         triggerHaptic('medium');
 
         if (pendingCalls.length > 0) {
@@ -227,6 +265,7 @@ export function useTabPushToTalk(
       const summaries: string[] = [];
       let hadConflict = false;
       let hadFailure = false;
+      let navAction: AiChatNavAction | undefined;
 
       for (const call of safeCalls) {
         const outcome = executeAiToolCall(call, {
@@ -242,9 +281,21 @@ export function useTabPushToTalk(
         if (outcome.summary) summaries.push(outcome.summary);
         if (outcome.hasConflict) hadConflict = true;
         if (!outcome.ok) hadFailure = true;
+        if (outcome.navigatedTab) {
+          navAction = {
+            tab: outcome.navigatedTab,
+            params: outcome.navigatedParams,
+            label:
+              outcome.navigatedTab === 'Belajar'
+                ? 'Buka di Menu Belajar'
+                : `Buka ${outcome.navigatedTab}`,
+          };
+        }
       }
 
-      const hasDataQuery = safeCalls.some((c) => c.tool === 'query_summary');
+      const hasDataQuery = safeCalls.some(
+        (c) => c.tool === 'query_summary' || c.tool === 'search_books'
+      );
       const finalReply =
         intent.usedCloudAi && intent.replyText && !hasDataQuery && !hadConflict && !hadFailure
           ? intent.replyText
@@ -252,11 +303,29 @@ export function useTabPushToTalk(
             ? summaries.join(' · ')
             : intent.replyText;
 
-      historyRef.current = [
-        ...historyRef.current.slice(-4),
-        { role: 'user', text: heardTranscript || userUtterance || '(Perintah Suara)' },
-        { role: 'assistant', text: finalReply },
+      const assistantMsgId = `ptt_a_${nowMs}`;
+      pendingChatMsgIdRef.current = highRiskCalls.length > 0 ? assistantMsgId : null;
+
+      const chatEntries: AiChatMessage[] = [
+        {
+          id: `ptt_u_${nowMs}`,
+          role: 'user',
+          text: heardTranscript || userUtterance || '(Perintah Suara)',
+          source: 'voice_ptt',
+        },
+        {
+          id: assistantMsgId,
+          role: 'assistant',
+          text: finalReply,
+          source: 'voice_ptt',
+          badges: badges.length > 0 ? badges : undefined,
+          engineLabel,
+          pendingConfirmation: highRiskCalls.length > 0 ? highRiskCalls : undefined,
+          confirmationKind: highRiskCalls.length > 0 ? 'danger' : undefined,
+          navAction,
+        },
       ];
+      dispatch(appendAiChatMessages(chatEntries));
 
       triggerHaptic(hadFailure ? 'warning' : 'success');
 
@@ -307,10 +376,24 @@ export function useTabPushToTalk(
     }
     triggerHaptic(hadFailure ? 'warning' : 'success');
     const doneText = summaries.join(' · ') || 'Perintah berhasil dijalankan.';
-    historyRef.current = [
-      ...historyRef.current.slice(-4),
-      { role: 'assistant', text: doneText },
-    ];
+    if (pendingChatMsgIdRef.current) {
+      dispatch(
+        resolveAiChatConfirmation({
+          id: pendingChatMsgIdRef.current,
+          status: 'confirmed',
+        })
+      );
+      pendingChatMsgIdRef.current = null;
+    }
+    dispatch(
+      appendAiChatMessage({
+        id: `ptt_c_${Date.now()}`,
+        role: 'assistant',
+        text: doneText,
+        source: 'voice_ptt',
+        badges: badges.length > 0 ? badges : ['Selesai'],
+      })
+    );
     showStatusPill(doneText, hadFailure ? 'error' : 'reply', 4000, {
       badge: hadFailure ? 'Perlu Cek' : badges[0] || 'Selesai',
     });
@@ -349,7 +432,7 @@ export function useTabPushToTalk(
               supabaseUrl: SUPABASE_URL,
               supabaseAnonKey: SUPABASE_ANON_KEY,
               accessToken: token,
-              conversationHistory: historyRef.current,
+              conversationHistory: getRecentHistory(),
             };
           }
         }
@@ -362,7 +445,7 @@ export function useTabPushToTalk(
         setIsTabPttProcessing(false);
       }
     },
-    [showStatusPill, executeAndPresentIntent]
+    [showStatusPill, executeAndPresentIntent, getRecentHistory]
   );
 
   const processHeadlessAudio = useCallback(
@@ -388,7 +471,7 @@ export function useTabPushToTalk(
           supabaseUrl: SUPABASE_URL,
           supabaseAnonKey: SUPABASE_ANON_KEY,
           accessToken,
-          conversationHistory: historyRef.current,
+          conversationHistory: getRecentHistory(),
         });
         if (!audioRes.ok || !audioRes.intent) {
           showStatusPill(
@@ -408,7 +491,7 @@ export function useTabPushToTalk(
         setIsTabPttProcessing(false);
       }
     },
-    [showStatusPill, executeAndPresentIntent]
+    [showStatusPill, executeAndPresentIntent, getRecentHistory]
   );
 
   const handleOpenAikoModal = useCallback((mode: 'voice' | 'chat' = 'chat') => {

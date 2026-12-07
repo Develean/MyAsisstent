@@ -5,9 +5,9 @@ import {
   Text,
   TextInput,
   TouchableOpacity,
+  Pressable,
   ScrollView,
   StyleSheet,
-  TouchableWithoutFeedback,
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
@@ -45,7 +45,6 @@ import { ActionFeedbackToast, ToastType } from '../../../shared/components/Actio
 import { formatDeadlineDisplay, getCustomDeadlineISO } from '../../../shared/utils/dateUtils';
 import { generateId } from '../../../shared/utils/idGenerator';
 import { triggerHaptic } from '../../../shared/utils/haptics';
-import { Alert } from 'react-native';
 
 interface TaskDetailModalProps {
   task: TaskWithSubtasks | null;
@@ -63,20 +62,28 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
   const dispatch = useAppDispatch();
   const theme = useAppTheme();
   const subjects = useAppSelector((state) => state.schedule.subjects);
+  const allTasks = useAppSelector((state) => state.tasks.tasks);
+  const liveTask = task ? allTasks.find((t) => t.id === task.id) || task : null;
   const [newSubtaskTitle, setNewSubtaskTitle] = useState('');
   const [isEditingTask, setIsEditingTask] = useState(false);
+  const [isPickingDeadline, setIsPickingDeadline] = useState(false);
+  const [isConfirmingDelete, setIsConfirmingDelete] = useState(false);
+  const [editError, setEditError] = useState('');
   const [editTitle, setEditTitle] = useState('');
   const [editPriority, setEditPriority] = useState<'low' | 'normal' | 'urgent'>('normal');
 
   React.useEffect(() => {
-    if (task && visible) {
+    if (liveTask && visible) {
       setIsEditingTask(false);
-      setEditTitle(task.title);
+      setIsPickingDeadline(false);
+      setIsConfirmingDelete(false);
+      setEditError('');
+      setEditTitle(liveTask.title);
       setEditPriority(
-        task.priority === 'urgent' || task.priority === 'low' ? task.priority : 'normal'
+        liveTask.priority === 'urgent' || liveTask.priority === 'low' ? liveTask.priority : 'normal'
       );
     }
-  }, [task, visible]);
+  }, [liveTask?.id, visible]);
 
   // Toast Action Feedback State
   const [toast, setToast] = useState<{
@@ -95,28 +102,28 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
     setToast({ visible: true, message, subMessage, type });
   };
 
-  if (!task) return null;
+  if (!liveTask) return null;
 
-  const linkedSubject = task.subjectId
-    ? subjects.find((s) => s.id === task.subjectId) || null
+  const linkedSubject = liveTask.subjectId
+    ? subjects.find((s) => s.id === liveTask.subjectId) || null
     : null;
 
-  const totalSubtasks = task.subtasks.length;
-  const completedSubtasks = task.subtasks.filter((s) => s.isCompleted).length;
-  const progressPercent = totalSubtasks > 0 ? Math.round((completedSubtasks / totalSubtasks) * 100) : task.isCompleted ? 100 : 0;
+  const totalSubtasks = liveTask.subtasks.length;
+  const completedSubtasks = liveTask.subtasks.filter((s) => s.isCompleted).length;
+  const progressPercent = totalSubtasks > 0 ? Math.round((completedSubtasks / totalSubtasks) * 100) : liveTask.isCompleted ? 100 : 0;
 
   const handleToggleMainTask = () => {
-    const willComplete = !task.isCompleted;
+    const willComplete = !liveTask.isCompleted;
     if (willComplete) {
       triggerHaptic('success');
     } else {
       triggerHaptic('light');
     }
-    dispatch(toggleTaskCompletion(task.id));
+    dispatch(toggleTaskCompletion(liveTask.id));
     const updated = {
-      ...task,
+      ...liveTask,
       isCompleted: willComplete,
-      subtasks: task.subtasks.map((s) => ({ ...s, isCompleted: willComplete })),
+      subtasks: liveTask.subtasks.map((s) => ({ ...s, isCompleted: willComplete })),
     };
     LocalDataRepository.saveTask(updated);
 
@@ -136,7 +143,7 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
     } else {
       triggerHaptic('light');
     }
-    dispatch(toggleSubtaskCompletion({ taskId: task.id, subtaskId: subId }));
+    dispatch(toggleSubtaskCompletion({ taskId: liveTask.id, subtaskId: subId }));
     LocalDataRepository.updateSubtaskCompletion(subId, !currentCompleted);
 
     if (!currentCompleted) {
@@ -156,12 +163,12 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
     const subtaskId = generateId();
     const newSubtask = {
       id: subtaskId,
-      taskId: task.id,
+      taskId: liveTask.id,
       title,
       isCompleted: false,
-      orderIdx: task.subtasks.length,
+      orderIdx: liveTask.subtasks.length,
     };
-    dispatch(addSubtask({ taskId: task.id, title, id: subtaskId }));
+    dispatch(addSubtask({ taskId: liveTask.id, title, id: subtaskId }));
     LocalDataRepository.saveSubtask(newSubtask);
     showToast('Langkah Ditambahkan', title, 'info');
     setNewSubtaskTitle('');
@@ -169,17 +176,17 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
 
   const handleAutoBreakdown = () => {
     triggerHaptic('medium');
-    const generated = autoGenerateSubtasks(task.title);
+    const generated = autoGenerateSubtasks(liveTask.title);
     const newSubtasks = generated.map((g) => ({
       id: generateId(),
-      taskId: task.id,
+      taskId: liveTask.id,
       title: g.title,
       isCompleted: false,
       orderIdx: g.orderIdx,
     }));
-    dispatch(setTaskSubtasks({ taskId: task.id, subtasks: newSubtasks }));
+    dispatch(setTaskSubtasks({ taskId: liveTask.id, subtasks: newSubtasks }));
     LocalDataRepository.saveTask({
-      ...task,
+      ...liveTask,
       subtasks: newSubtasks,
       isCompleted: false,
     });
@@ -187,70 +194,51 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
   };
 
   const handleDeleteSubtask = (subId: number) => {
-    dispatch(deleteSubtask({ taskId: task.id, subtaskId: subId }));
+    dispatch(deleteSubtask({ taskId: liveTask.id, subtaskId: subId }));
     LocalDataRepository.deleteSubtask(subId);
     showToast('Subtask Dihapus', 'Langkah pengerjaan telah dihapus', 'info');
   };
 
   const handleStartFocus = () => {
-    dispatch(setActiveTask({ taskId: task.id }));
+    dispatch(setActiveTask({ taskId: liveTask.id }));
     onClose();
-    if (onStartFocus) onStartFocus(task.id);
+    if (onStartFocus) onStartFocus(liveTask.id);
   };
 
   const handleChangeDeadline = () => {
-    Alert.alert(
-      'Ubah Tenggat Waktu',
-      'Pilih batas waktu baru untuk tugas ini:',
-      [
-        { text: 'Batal', style: 'cancel' },
-        {
-          text: 'Hari Ini (23:59)',
-          onPress: () => applyNewDeadline(0),
-        },
-        {
-          text: 'Besok (23:59)',
-          onPress: () => applyNewDeadline(1),
-        },
-        {
-          text: '3 Hari Lagi',
-          onPress: () => applyNewDeadline(3),
-        },
-        {
-          text: '1 Minggu Lagi',
-          onPress: () => applyNewDeadline(7),
-        },
-      ]
-    );
+    triggerHaptic('light');
+    setIsPickingDeadline((prev) => !prev);
   };
 
   const applyNewDeadline = (daysOffset: number) => {
     triggerHaptic('selection');
     const newDeadlineISO = getCustomDeadlineISO(daysOffset, 23, 59);
     const updated = {
-      ...task,
+      ...liveTask,
       deadlineDate: newDeadlineISO,
     };
     dispatch(updateTask(updated));
     LocalDataRepository.saveTask(updated);
 
     LocalNotificationService.scheduleTaskDeadlineReminder(
-      task.id,
-      task.title,
+      liveTask.id,
+      liveTask.title,
       newDeadlineISO
     );
+    setIsPickingDeadline(false);
     showToast('Tenggat Diperbarui', `Batas waktu diubah ke ${formatDeadlineDisplay(newDeadlineISO)}`, 'info');
   };
 
   const handleSaveTaskEdit = () => {
     const clean = editTitle.trim();
     if (!clean) {
-      Alert.alert('Judul Kosong', 'Judul tugas tidak boleh kosong.');
+      setEditError('Judul tugas tidak boleh kosong.');
       return;
     }
+    setEditError('');
     triggerHaptic('success');
     const updated = {
-      ...task,
+      ...liveTask,
       title: clean.slice(0, 120),
       priority: editPriority,
     };
@@ -260,92 +248,134 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
     showToast('Tugas Diperbarui', updated.title, 'success');
   };
 
-  const handleDelete = () => {
-    dispatch(deleteTask(task.id));
-    LocalDataRepository.deleteTask(task.id);
+  const handleConfirmDelete = () => {
+    triggerHaptic('medium');
+    dispatch(deleteTask(liveTask.id));
+    LocalDataRepository.deleteTask(liveTask.id, 'user');
+    setIsConfirmingDelete(false);
     onClose();
   };
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <TouchableWithoutFeedback onPress={onClose}>
-        <View style={[styles.overlay, { backgroundColor: theme.overlayBg }]}>
-          <TouchableWithoutFeedback>
-            <KeyboardAvoidingView
-              behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-              style={[styles.modalContent, { backgroundColor: theme.surface }]}
-            >
-              {/* Header */}
-              <View style={styles.header}>
-                <View style={styles.headerLeft}>
-                  <View
-                    style={[
-                      styles.priorityBadge,
-                      {
-                        backgroundColor:
-                          task.priority === 'urgent' ? theme.dangerBg : theme.surfaceAlt,
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.priorityText,
-                        {
-                          color: task.priority === 'urgent' ? theme.dangerText : theme.textSub,
-                        },
-                      ]}
-                    >
-                      {task.priority === 'urgent' ? 'Penting' : 'Normal'}
-                    </Text>
-                  </View>
-                  {task.deadlineDate ? (
-                    <TouchableOpacity
-                      style={[
-                        styles.deadlineContainer,
-                        { backgroundColor: theme.accentSoft, borderColor: theme.borderActive },
-                      ]}
-                      onPress={handleChangeDeadline}
-                      activeOpacity={0.75}
-                      accessibilityLabel="Ubah tenggat waktu"
-                    >
-                      <Clock size={12} color={theme.accent} />
-                      <Text style={[styles.deadlineText, { color: theme.accentSoftText }]}>
-                        {formatDeadlineDisplay(task.deadlineDate)}
-                      </Text>
-                      <Text style={[styles.deadlineChangeHint, { color: theme.accent }]}>Ubah</Text>
-                    </TouchableOpacity>
-                  ) : null}
-                </View>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <TouchableOpacity
-                    onPress={() => setIsEditingTask((prev) => !prev)}
-                    style={[
-                      styles.editTaskHeaderBtn,
-                      { backgroundColor: theme.accentSoft, borderColor: theme.borderActive },
-                    ]}
-                    accessibilityLabel="Edit tugas"
-                  >
-                    <Pencil size={13} color={theme.accent} />
-                    <Text style={[styles.editTaskHeaderBtnText, { color: theme.accent }]}>
-                      {isEditingTask ? 'Batal' : 'Edit'}
-                    </Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    onPress={onClose}
-                    style={[styles.closeBtn, { backgroundColor: theme.surfaceAlt }]}
-                  >
-                    <X size={18} color={theme.textSub} />
-                  </TouchableOpacity>
-                </View>
-              </View>
-
-              {isEditingTask ? (
-                <View
+      <View style={[styles.overlay, { backgroundColor: theme.overlayBg }]}>
+        <Pressable
+          style={StyleSheet.absoluteFill}
+          onPress={onClose}
+          accessibilityLabel="Tutup modal tugas"
+        />
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          style={[styles.modalContent, { backgroundColor: theme.surface }]}
+        >
+          {/* Header */}
+          <View style={styles.header}>
+            <View style={styles.headerLeft}>
+              <View
+                style={[
+                  styles.priorityBadge,
+                  {
+                    backgroundColor:
+                      liveTask.priority === 'urgent' ? theme.dangerBg : theme.surfaceAlt,
+                  },
+                ]}
+              >
+                <Text
                   style={[
-                    styles.editTaskCard,
-                    { backgroundColor: theme.canvas, borderColor: theme.border },
+                    styles.priorityText,
+                    {
+                      color: liveTask.priority === 'urgent' ? theme.dangerText : theme.textSub,
+                    },
                   ]}
                 >
+                  {liveTask.priority === 'urgent' ? 'Penting' : 'Normal'}
+                </Text>
+              </View>
+              {liveTask.deadlineDate ? (
+                <TouchableOpacity
+                  style={[
+                    styles.deadlineContainer,
+                    { backgroundColor: theme.accentSoft, borderColor: theme.borderActive },
+                  ]}
+                  onPress={handleChangeDeadline}
+                  activeOpacity={0.75}
+                  accessibilityLabel="Ubah tenggat waktu"
+                >
+                  <Clock size={12} color={theme.accent} />
+                  <Text style={[styles.deadlineText, { color: theme.accentSoftText }]}>
+                    {formatDeadlineDisplay(liveTask.deadlineDate)}
+                  </Text>
+                  <Text style={[styles.deadlineChangeHint, { color: theme.accent }]}>Ubah</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <TouchableOpacity
+                onPress={() => {
+                  setIsConfirmingDelete(false);
+                  setEditError('');
+                  setIsEditingTask((prev) => !prev);
+                }}
+                style={[
+                  styles.editTaskHeaderBtn,
+                  { backgroundColor: theme.accentSoft, borderColor: theme.borderActive },
+                ]}
+                accessibilityLabel="Edit tugas"
+              >
+                <Pencil size={13} color={theme.accent} />
+                <Text style={[styles.editTaskHeaderBtnText, { color: theme.accent }]}>
+                  {isEditingTask ? 'Batal' : 'Edit'}
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={onClose}
+                style={[styles.closeBtn, { backgroundColor: theme.surfaceAlt }]}
+              >
+                <X size={18} color={theme.textSub} />
+              </TouchableOpacity>
+            </View>
+          </View>
+
+          {isPickingDeadline ? (
+            <View
+              style={[
+                styles.deadlinePickerRow,
+                { backgroundColor: theme.canvas, borderColor: theme.border },
+              ]}
+            >
+              {[
+                { label: 'Hari Ini', days: 0 },
+                { label: 'Besok', days: 1 },
+                { label: '3 Hari', days: 3 },
+                { label: '1 Minggu', days: 7 },
+              ].map((opt) => (
+                <TouchableOpacity
+                  key={opt.days}
+                  style={[
+                    styles.deadlineChipBtn,
+                    { backgroundColor: theme.accentSoft, borderColor: theme.borderActive },
+                  ]}
+                  onPress={() => applyNewDeadline(opt.days)}
+                  activeOpacity={0.8}
+                >
+                  <Text style={[styles.deadlineChipText, { color: theme.accent }]}>
+                    {opt.label}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+          ) : null}
+
+          {isEditingTask ? (
+            <View
+              style={[
+                styles.editTaskCard,
+                { backgroundColor: theme.canvas, borderColor: theme.border },
+              ]}
+            >
+              {editError ? (
+                <Text style={[styles.editErrorText, { color: theme.dangerText }]}>{editError}</Text>
+              ) : null}
                   <TextInput
                     style={[
                       styles.subtaskInput,
@@ -397,11 +427,11 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
                     <Text
                       style={[
                         styles.taskTitle,
-                        { color: task.isCompleted ? theme.textMuted : theme.text },
-                        task.isCompleted && styles.taskTitleCompleted,
+                        { color: liveTask.isCompleted ? theme.textMuted : theme.text },
+                        liveTask.isCompleted && styles.taskTitleCompleted,
                       ]}
                     >
-                      {task.title}
+                      {liveTask.title}
                     </Text>
                   </View>
 
@@ -506,7 +536,7 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
                     </TouchableOpacity>
                   </View>
                 ) : (
-                  task.subtasks.map((sub) => (
+                  liveTask.subtasks.map((sub) => (
                     <View
                       key={sub.id}
                       style={[
@@ -566,43 +596,85 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
                 </TouchableOpacity>
               </View>
 
-              {/* Action Buttons: Complete (+20 EXP) & Delete */}
-              <View style={styles.footerRow}>
-                <TouchableOpacity
+              {/* Action Buttons: Complete (+20 EXP) & Delete with Cross-Platform Inline Confirm */}
+              {isConfirmingDelete ? (
+                <View
                   style={[
-                    styles.focusActionBtn,
-                    {
-                      backgroundColor: task.isCompleted ? theme.doneBg : theme.ctaBg,
-                    },
+                    styles.confirmDeleteBox,
+                    { backgroundColor: theme.dangerBg, borderColor: theme.dangerBorder },
                   ]}
-                  onPress={handleToggleMainTask}
-                  activeOpacity={0.85}
                 >
-                  <Check
-                    size={16}
-                    color={task.isCompleted ? theme.doneText : theme.ctaText}
-                    strokeWidth={2.5}
-                  />
-                  <Text
-                    style={[
-                      styles.focusActionText,
-                      { color: task.isCompleted ? theme.doneText : theme.ctaText },
-                    ]}
-                  >
-                    {task.isCompleted ? 'Selesai · +20 EXP' : 'Selesai (+20 EXP)'}
+                  <Text style={[styles.confirmDeleteTitle, { color: theme.dangerText }]}>
+                    Hapus tugas "{liveTask.title}"?
                   </Text>
-                </TouchableOpacity>
+                  <View style={styles.confirmActionsRow}>
+                    <TouchableOpacity
+                      style={[
+                        styles.confirmCancelBtn,
+                        { backgroundColor: theme.surface, borderColor: theme.border },
+                      ]}
+                      onPress={() => setIsConfirmingDelete(false)}
+                      activeOpacity={0.8}
+                    >
+                      <Text style={[styles.confirmCancelText, { color: theme.textSub }]}>
+                        Batal
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.confirmDangerBtn, { backgroundColor: theme.dangerText }]}
+                      onPress={handleConfirmDelete}
+                      activeOpacity={0.85}
+                    >
+                      <Trash2 size={15} color="#FFFFFF" />
+                      <Text style={styles.confirmDangerText}>Ya, Hapus</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              ) : (
+                <View style={styles.footerRow}>
+                  <TouchableOpacity
+                    style={[
+                      styles.focusActionBtn,
+                      {
+                        backgroundColor: liveTask.isCompleted ? theme.doneBg : theme.ctaBg,
+                      },
+                    ]}
+                    onPress={handleToggleMainTask}
+                    activeOpacity={0.85}
+                  >
+                    <Check
+                      size={16}
+                      color={liveTask.isCompleted ? theme.doneText : theme.ctaText}
+                      strokeWidth={2.5}
+                    />
+                    <Text
+                      style={[
+                        styles.focusActionText,
+                        { color: liveTask.isCompleted ? theme.doneText : theme.ctaText },
+                      ]}
+                    >
+                      {liveTask.isCompleted ? 'Selesai · +20 EXP' : 'Selesai (+20 EXP)'}
+                    </Text>
+                  </TouchableOpacity>
 
-                <TouchableOpacity
-                  style={[
-                    styles.deleteBtn,
-                    { backgroundColor: theme.dangerBg, borderWidth: 1, borderColor: theme.dangerBorder },
-                  ]}
-                  onPress={handleDelete}
-                >
-                  <Trash2 size={18} color={theme.dangerText} />
-                </TouchableOpacity>
-              </View>
+                  <TouchableOpacity
+                    style={[
+                      styles.deleteBtn,
+                      { backgroundColor: theme.dangerBg, borderWidth: 1, borderColor: theme.dangerBorder },
+                    ]}
+                    onPress={() => {
+                      triggerHaptic('light');
+                      setIsConfirmingDelete(true);
+                    }}
+                    activeOpacity={0.8}
+                    accessibilityRole="button"
+                    accessibilityLabel="Hapus tugas"
+                  >
+                    <Trash2 size={16} color={theme.dangerText} />
+                    <Text style={[styles.deleteBtnText, { color: theme.dangerText }]}>Hapus</Text>
+                  </TouchableOpacity>
+                </View>
+              )}
 
               {/* Floating Action Feedback Toast */}
               <ActionFeedbackToast
@@ -613,10 +685,8 @@ export const TaskDetailModal: React.FC<TaskDetailModalProps> = ({
                 onDismiss={() => setToast((prev) => ({ ...prev, visible: false }))}
                 topOffset={20}
               />
-            </KeyboardAvoidingView>
-          </TouchableWithoutFeedback>
-        </View>
-      </TouchableWithoutFeedback>
+        </KeyboardAvoidingView>
+      </View>
     </Modal>
   );
 };
@@ -883,12 +953,82 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
   },
   deleteBtn: {
-    width: 46,
+    paddingHorizontal: 14,
     height: 46,
     borderRadius: 14,
     backgroundColor: '#FEE2E2',
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 6,
+  },
+  deleteBtnText: {
+    fontSize: 13.5,
+    fontWeight: '700',
+  },
+  deadlinePickerRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    padding: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+    marginBottom: 12,
+  },
+  deadlineChipBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 9,
+    borderWidth: 1,
+  },
+  deadlineChipText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  editErrorText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  confirmDeleteBox: {
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 12,
+    gap: 10,
+  },
+  confirmDeleteTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    lineHeight: 18,
+  },
+  confirmActionsRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  confirmCancelBtn: {
+    flex: 1,
+    height: 44,
+    borderRadius: 11,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  confirmCancelText: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  confirmDangerBtn: {
+    flex: 1.3,
+    height: 44,
+    borderRadius: 11,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  confirmDangerText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
   actionableEmptySubtasksCard: {
     padding: 16,

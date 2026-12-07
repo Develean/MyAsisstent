@@ -8,6 +8,7 @@ import noteReducer from '../features/notes/noteSlice';
 import authReducer, { clearSession } from '../features/auth/authSlice';
 import networkReducer from '../features/network/networkSlice';
 import settingsReducer from '../features/settings/settingsSlice';
+import aiChatReducer from '../features/ai/aiChatSlice';
 
 const appReducer = combineReducers({
   auth: authReducer,
@@ -18,6 +19,7 @@ const appReducer = combineReducers({
   notes: noteReducer,
   network: networkReducer,
   settings: settingsReducer,
+  aiChat: aiChatReducer,
 });
 
 const rootReducer = (state: ReturnType<typeof appReducer> | undefined, action: UnknownAction) => {
