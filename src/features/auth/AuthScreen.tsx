@@ -11,7 +11,7 @@ import {
 } from 'react-native';
 import { ShieldCheck, Info } from 'lucide-react-native';
 import { useScreenLayoutMetrics } from '../../shared/utils/layoutMetrics';
-import { AikoLiveAvatar } from '../mascot/components/AikoLiveAvatar';
+import { AikoVectorRig } from '../mascot/components/AikoVectorRig';
 import { AIKO_MOMENT_TEXTS } from '../mascot/services/aikoRiveMapper';
 import { AikoSpeechBubble } from '../mascot/moments/AikoSpeechBubble';
 import { useReducedMotion } from '../mascot/moments/useReducedMotion';
@@ -316,7 +316,8 @@ export const AuthScreen: React.FC = () => {
     setGoogleError(null);
   }, []);
 
-  const avatarSize = layout.isCompactHeight ? 136 : 156;
+  const { s, fs } = layout;
+  const avatarSize = s(layout.isCompactHeight ? 136 : 156);
 
   return (
     <View style={[styles.welcomeViewport, { backgroundColor: theme.canvas }]}>
@@ -326,14 +327,15 @@ export const AuthScreen: React.FC = () => {
         contentContainerStyle={[
           styles.welcomeRoot,
           {
-            paddingHorizontal: layout.isCompactWidth ? 20 : 24,
-            paddingTop: layout.getTopPadding(4),
-            paddingBottom: Math.max(layout.safeBottom + 20, 32),
+            maxWidth: layout.contentFrameStyle.maxWidth,
+            paddingHorizontal: s(layout.isCompactWidth ? 20 : 24),
+            paddingTop: layout.getTopPadding(s(4)),
+            paddingBottom: Math.max(layout.safeBottom + s(20), s(32)),
           },
         ]}
       >
         {/* Top breathing space */}
-        <View style={styles.welcomeTopSpacer} />
+        <View style={[styles.welcomeTopSpacer, { minHeight: s(16) }]} />
 
         {/* Center: Aiko sky-high raindrop -> splash -> morph -> wave + brand */}
         <View style={styles.welcomeCenter}>
@@ -348,10 +350,10 @@ export const AuthScreen: React.FC = () => {
             borderColor={theme.borderStrong}
             textColor={theme.text}
             reducedMotion={skipIntro}
-            style={{ marginBottom: 8 }}
+            style={{ marginBottom: s(8) }}
           />
 
-          <AikoLiveAvatar
+          <AikoVectorRig
             size={avatarSize}
             onDark={theme.dark}
             pose="senang"
@@ -360,7 +362,6 @@ export const AuthScreen: React.FC = () => {
             momentTrigger={skipIntro ? undefined : 'greet'}
             actionClip="waveHello"
             impulseNonce={welcomePokeNonce}
-            staticFallback={true}
             onPress={() => setWelcomePokeNonce((n) => n + 1)}
             accessibilityLabel="Aiko, Maskot MyAsisten"
           />
@@ -370,6 +371,8 @@ export const AuthScreen: React.FC = () => {
               styles.welcomeWordmark,
               {
                 color: theme.text,
+                fontSize: fs(30),
+                marginTop: s(12),
                 opacity: titleOpacity,
                 transform: [{ translateY: titleY }],
               },
@@ -383,6 +386,10 @@ export const AuthScreen: React.FC = () => {
               styles.welcomeTagline,
               {
                 color: theme.textSub,
+                fontSize: fs(15),
+                lineHeight: s(22),
+                marginTop: s(8),
+                maxWidth: s(300),
                 opacity: taglineOpacity,
                 transform: [{ translateY: taglineY }],
               },
@@ -397,6 +404,9 @@ export const AuthScreen: React.FC = () => {
           style={[
             styles.welcomeBottomActions,
             {
+              maxWidth: s(420),
+              gap: s(12),
+              paddingTop: s(12),
               opacity: ctaOpacity,
               transform: [{ translateY: ctaY }],
             },
@@ -406,23 +416,47 @@ export const AuthScreen: React.FC = () => {
             <View
               style={[
                 styles.errorCard,
-                { backgroundColor: theme.dangerBg, borderColor: theme.dangerBorder },
+                {
+                  backgroundColor: theme.dangerBg,
+                  borderColor: theme.dangerBorder,
+                  borderRadius: s(14),
+                  padding: s(12),
+                  gap: s(10),
+                },
               ]}
             >
-              <View style={styles.errorHeader}>
-                <Info size={15} color={theme.dangerText} />
-                <Text style={[styles.errorText, { color: theme.dangerText }]}>{googleError}</Text>
+              <View style={[styles.errorHeader, { gap: s(8) }]}>
+                <Info size={s(15)} color={theme.dangerText} />
+                <Text
+                  style={[
+                    styles.errorText,
+                    { color: theme.dangerText, fontSize: fs(12.5), lineHeight: s(18) },
+                  ]}
+                >
+                  {googleError}
+                </Text>
               </View>
               {showSwitchAccountAction ? (
                 <TouchableOpacity
                   style={[
                     styles.switchAccountBtn,
-                    { backgroundColor: theme.surface, borderColor: theme.borderStrong },
+                    {
+                      backgroundColor: theme.surface,
+                      borderColor: theme.borderStrong,
+                      borderRadius: s(10),
+                      paddingVertical: s(9),
+                      paddingHorizontal: s(12),
+                    },
                   ]}
                   onPress={handleResetDeviceAccount}
                   activeOpacity={0.82}
                 >
-                  <Text style={[styles.switchAccountBtnText, { color: theme.text }]}>
+                  <Text
+                    style={[
+                      styles.switchAccountBtnText,
+                      { color: theme.text, fontSize: fs(12) },
+                    ]}
+                  >
                     Lepas akun lama ({existingAccountEmail || 'lokal'}) &amp; ganti Google
                   </Text>
                 </TouchableOpacity>
@@ -437,9 +471,14 @@ export const AuthScreen: React.FC = () => {
             onPress={handleGoogleAuth}
           />
 
-          <View style={styles.footerSecurityBadge}>
-            <ShieldCheck size={14} color="#059669" style={{ marginRight: 6 }} />
-            <Text style={[styles.footerSecurityText, { color: theme.textMuted }]}>
+          <View style={[styles.footerSecurityBadge, { paddingTop: s(2) }]}>
+            <ShieldCheck size={s(14)} color="#059669" style={{ marginRight: s(6) }} />
+            <Text
+              style={[
+                styles.footerSecurityText,
+                { color: theme.textMuted, fontSize: fs(12) },
+              ]}
+            >
               Masuk aman khusus dengan Akun Google
             </Text>
           </View>

@@ -562,5 +562,89 @@ describe('aiCommandExecutor - Full App Command Layer', () => {
     expect(store.getState().schedule.exams[0].title).toBe('UAS Sejarah');
     expect(store.getState().schedule.exams[0].examDate).toBe('2026-12-15');
   });
+
+  it('resolveSynchronizedVoiceAudio reuses inline TTS immediately (0ms) and bounds fallback TTS wait cleanly', async () => {
+    const { resolveSynchronizedVoiceAudio, interpretVoiceAudio } = await import(
+      '../services/aiCommandExecutor'
+    );
+
+    // 1. Inline TTS matches finalReply -> zero extra TTS fetch!
+    let fallbackCalls = 0;
+    const inlineHit = await resolveSynchronizedVoiceAudio({
+      finalReply: 'Sip! Jadwal sudah aku simpan.',
+      voiceEnabled: true,
+      inlineReplyText: 'Sip! Jadwal sudah aku simpan.',
+      inlineAudioBase64: 'UklGRinlineAudio==',
+      inlineMimeType: 'audio/wav',
+      fetchTts: async () => {
+        fallbackCalls++;
+        return { ok: true, audioBase64: 'SHOULD_NOT_CALL' };
+      },
+    });
+    expect(inlineHit.usedInlineAudio).toBe(true);
+    expect(inlineHit.audioBase64).toBe('UklGRinlineAudio==');
+    expect(fallbackCalls).toBe(0);
+
+    // 2. When local summary overrides replyText -> fetches synced TTS for finalReply
+    const customReplyRes = await resolveSynchronizedVoiceAudio({
+      finalReply: 'Ringkasan jadwal hari ini: 3 kelas.',
+      voiceEnabled: true,
+      inlineReplyText: 'Ini jadwalmu ya!',
+      inlineAudioBase64: 'UklGRstaleAudio==',
+      fetchTts: async (txt) => {
+        fallbackCalls++;
+        return { ok: true, audioBase64: `TTS:${txt}`, mimeType: 'audio/wav' };
+      },
+    });
+    expect(customReplyRes.usedInlineAudio).toBe(false);
+    expect(customReplyRes.audioBase64).toBe('TTS:Ringkasan jadwal hari ini: 3 kelas.');
+    expect(fallbackCalls).toBe(1);
+
+    // 3. Slow TTS never blocks UI beyond maxSyncWaitMs
+    const timedOut = await resolveSynchronizedVoiceAudio({
+      finalReply: 'Halo!',
+      voiceEnabled: true,
+      maxSyncWaitMs: 30,
+      fetchTts: () =>
+        new Promise((resolve) =>
+          setTimeout(() => resolve({ ok: true, audioBase64: 'LATE' }), 200)
+        ),
+    });
+    expect(timedOut.audioBase64).toBeUndefined();
+
+    // 4. interpretVoiceAudio forwards includeTts & extracts inline ttsAudioBase64
+    const originalFetch = globalThis.fetch;
+    let sentBody: any = null;
+    globalThis.fetch = (async (_url: any, init: any) => {
+      sentBody = JSON.parse(String(init?.body || '{}'));
+      return new Response(
+        JSON.stringify({
+          transcript: 'Halo Aiko',
+          replyText: 'Hai! Ada yang bisa aku bantu?',
+          toolCalls: [],
+          model: 'gemini-3.5-flash-lite',
+          ttsAudioBase64: 'UklGRfastInline==',
+          ttsMimeType: 'audio/wav',
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    }) as any;
+    try {
+      const snapshot = buildVoiceContextSnapshot(store.getState());
+      const res = await interpretVoiceAudio('UklGRg==', 'audio/m4a', snapshot, {
+        supabaseUrl: 'https://example.supabase.co',
+        accessToken: 'tok',
+        includeTts: true,
+        voiceName: 'Aoede',
+      });
+      expect(sentBody?.includeTts).toBe(true);
+      expect(sentBody?.voiceName).toBe('Aoede');
+      expect(res.ok).toBe(true);
+      expect(res.intent?.ttsAudioBase64).toBe('UklGRfastInline==');
+      expect(res.intent?.ttsMimeType).toBe('audio/wav');
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
 });
 

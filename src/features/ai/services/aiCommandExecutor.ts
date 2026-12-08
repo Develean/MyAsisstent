@@ -844,6 +844,71 @@ export const sanitizeVoiceTranscript = (raw: unknown, fallback = '(Perintah Suar
   return trimmed.slice(0, 300);
 };
 
+export interface SyncedVoiceAudioResult {
+  audioBase64?: string;
+  mimeType?: string;
+  usedInlineAudio: boolean;
+}
+
+/**
+ * Resolves Aiko's spoken audio BEFORE revealing the text reply so voice & text appear in lockstep (0ms gap):
+ * 1. If inline TTS audio arrived in the same Edge Function response and matches `finalReply`, returns immediately (0ms).
+ * 2. Otherwise fetches TTS within a bounded `maxSyncWaitMs` window so UI & audio still start together without ever hanging.
+ */
+export const resolveSynchronizedVoiceAudio = async (params: {
+  finalReply: string;
+  voiceEnabled: boolean;
+  inlineReplyText?: string;
+  inlineAudioBase64?: string;
+  inlineMimeType?: string;
+  maxSyncWaitMs?: number;
+  fetchTts: (
+    text: string
+  ) => Promise<{ ok: boolean; audioBase64?: string; mimeType?: string }>;
+}): Promise<SyncedVoiceAudioResult> => {
+  const cleanReply = params.finalReply.trim();
+  if (!params.voiceEnabled || !cleanReply) {
+    return { usedInlineAudio: false };
+  }
+
+  if (
+    params.inlineAudioBase64 &&
+    params.inlineAudioBase64.length > 0 &&
+    (params.inlineReplyText || '').trim() === cleanReply
+  ) {
+    return {
+      audioBase64: params.inlineAudioBase64,
+      mimeType: params.inlineMimeType || 'audio/wav',
+      usedInlineAudio: true,
+    };
+  }
+
+  const maxWait = Math.max(0, params.maxSyncWaitMs ?? 3800);
+  if (maxWait === 0) {
+    return { usedInlineAudio: false };
+  }
+
+  let timeoutId: ReturnType<typeof setTimeout> | null = null;
+  try {
+    const res = await Promise.race([
+      params.fetchTts(cleanReply).catch(() => ({ ok: false as const })),
+      new Promise<{ ok: false }>((resolve) => {
+        timeoutId = setTimeout(() => resolve({ ok: false }), maxWait);
+      }),
+    ]);
+    if (res.ok && res.audioBase64) {
+      return {
+        audioBase64: res.audioBase64,
+        mimeType: res.mimeType || 'audio/wav',
+        usedInlineAudio: false,
+      };
+    }
+    return { usedInlineAudio: false };
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
+  }
+};
+
 /**
  * Generates natural human-like Indonesian speech audio (WAV base64) via Gemini 3.8 Flash-Lite TTS.
  */
@@ -862,7 +927,7 @@ export const synthesizeGeminiVoiceReply = async (
   }
 
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timer = controller ? setTimeout(() => controller.abort(), 14000) : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 11000) : null;
 
   try {
     const headers: Record<string, string> = {
@@ -911,6 +976,8 @@ export const interpretVoiceCommand = async (
     supabaseAnonKey?: string;
     accessToken?: string | null;
     conversationHistory?: ConversationTurn[];
+    includeTts?: boolean;
+    voiceName?: string;
   }
 ): Promise<ParsedVoiceIntent> => {
   const trimmed = transcript.trim();
@@ -934,7 +1001,7 @@ export const interpretVoiceCommand = async (
   }
 
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timer = controller ? setTimeout(() => controller.abort(), 15000) : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 18000) : null;
   try {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
@@ -949,6 +1016,9 @@ export const interpretVoiceCommand = async (
         transcript: trimmed,
         contextSnapshot,
         conversationHistory: (options.conversationHistory || []).slice(-6),
+        ...(options.includeTts
+          ? { includeTts: true, voiceName: options.voiceName || 'Leda' }
+          : {}),
       }),
       ...(controller ? { signal: controller.signal } : {}),
     });
@@ -964,6 +1034,13 @@ export const interpretVoiceCommand = async (
             needsConfirmation: data.needsConfirmation === true,
             usedCloudAi: true,
             model: typeof data.model === 'string' ? data.model : 'gemini-3.8-flash',
+            ...(typeof data.ttsAudioBase64 === 'string' && data.ttsAudioBase64.length > 0
+              ? {
+                  ttsAudioBase64: data.ttsAudioBase64,
+                  ttsMimeType:
+                    typeof data.ttsMimeType === 'string' ? data.ttsMimeType : 'audio/wav',
+                }
+              : {}),
           },
           trimmed
         );
@@ -1023,6 +1100,8 @@ export const interpretVoiceAudio = async (
     supabaseAnonKey?: string;
     accessToken?: string | null;
     conversationHistory?: ConversationTurn[];
+    includeTts?: boolean;
+    voiceName?: string;
   }
 ): Promise<{ ok: boolean; intent?: ParsedVoiceIntent; error?: string }> => {
   if (!options?.supabaseUrl || !options?.accessToken) {
@@ -1034,7 +1113,7 @@ export const interpretVoiceAudio = async (
   }
 
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timer = controller ? setTimeout(() => controller.abort(), 18000) : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 22000) : null;
 
   try {
     const headers: Record<string, string> = {
@@ -1051,6 +1130,9 @@ export const interpretVoiceAudio = async (
         audioMimeType,
         contextSnapshot,
         conversationHistory: (options.conversationHistory || []).slice(-6),
+        ...(options.includeTts
+          ? { includeTts: true, voiceName: options.voiceName || 'Leda' }
+          : {}),
       }),
       ...(controller ? { signal: controller.signal } : {}),
     });
@@ -1127,6 +1209,13 @@ export const interpretVoiceAudio = async (
             needsConfirmation: data.needsConfirmation === true,
             usedCloudAi: true,
             model: typeof data.model === 'string' ? data.model : 'gemini-3.8-flash',
+            ...(typeof data.ttsAudioBase64 === 'string' && data.ttsAudioBase64.length > 0
+              ? {
+                  ttsAudioBase64: data.ttsAudioBase64,
+                  ttsMimeType:
+                    typeof data.ttsMimeType === 'string' ? data.ttsMimeType : 'audio/wav',
+                }
+              : {}),
           },
           cleanTranscript
         ),

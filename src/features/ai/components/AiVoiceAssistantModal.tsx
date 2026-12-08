@@ -56,7 +56,9 @@ import {
   interpretVoiceCommand,
   interpretVoiceAudio,
   NavigateTabParams,
+  resolveSynchronizedVoiceAudio,
   shouldRequestVoiceConfirmation,
+  SyncedVoiceAudioResult,
   synthesizeGeminiVoiceReply,
 } from '../services/aiCommandExecutor';
 import {
@@ -134,6 +136,7 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
   const pttPressStartRef = useRef<number>(0);
   const pttHoldingRef = useRef<boolean>(false);
   const lastConsumedCommandIdRef = useRef<string | null>(null);
+  const modalReplySeqRef = useRef(0);
 
   useEffect(() => {
     messagesRef.current = messages;
@@ -161,6 +164,7 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
   // Clean up speech when modal closes
   useEffect(() => {
     if (!visible) {
+      modalReplySeqRef.current++;
       pttHoldingRef.current = false;
       SpeechRecognitionService.stopListening(true);
       SpeechRecognitionService.stopSpeaking();
@@ -192,11 +196,65 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
   }, []);
 
   const applyParsedIntent = useCallback(
-    (intent: ParsedVoiceIntent) => {
+    async (intent: ParsedVoiceIntent, cachedToken?: string | null) => {
+      const seq = ++modalReplySeqRef.current;
+
+      const prepareSyncedAudio = async (
+        textToSpeak: string
+      ): Promise<SyncedVoiceAudioResult> => {
+        if (
+          !voiceReplyEnabled ||
+          !textToSpeak ||
+          !isSupabaseConfigured ||
+          selectIsEffectiveOffline(store.getState())
+        ) {
+          return { usedInlineAudio: false };
+        }
+        return resolveSynchronizedVoiceAudio({
+          finalReply: textToSpeak,
+          voiceEnabled: true,
+          inlineReplyText: intent.replyText,
+          inlineAudioBase64: intent.ttsAudioBase64,
+          inlineMimeType: intent.ttsMimeType,
+          maxSyncWaitMs: 3800,
+          fetchTts: async (cleanText) => {
+            let token = cachedToken || '';
+            if (!token) {
+              const { data } = await supabase.auth.getSession();
+              token = data?.session?.access_token || '';
+            }
+            if (!token) return { ok: false };
+            return synthesizeGeminiVoiceReply(cleanText, {
+              supabaseUrl: SUPABASE_URL,
+              supabaseAnonKey: SUPABASE_ANON_KEY,
+              accessToken: token,
+              voiceName: voicePreset || 'Leda',
+            });
+          },
+        });
+      };
+
+      const startSyncedPlayback = (audioBase64?: string, mimeType?: string) => {
+        if (!audioBase64 || !voiceReplyEnabled || seq !== modalReplySeqRef.current) return;
+        SpeechRecognitionService.playAudioBase64(audioBase64, mimeType || 'audio/wav', {
+          onStart: () => {
+            if (seq === modalReplySeqRef.current) setIsSpeaking(true);
+          },
+          onEnd: () => {
+            if (seq === modalReplySeqRef.current) setIsSpeaking(false);
+          },
+        }).catch(() => {
+          if (seq === modalReplySeqRef.current) setIsSpeaking(false);
+        });
+      };
+
       // If the command was unclear/ambiguous, pause & ask for confirmation before running actions
       if (shouldRequestVoiceConfirmation(intent)) {
         const pendingCalls = intent.toolCalls;
         const feedbackText = buildConfirmationFeedbackText(intent, pendingCalls);
+        const syncedAudio = await prepareSyncedAudio(feedbackText);
+        if (seq !== modalReplySeqRef.current) return;
+
         const assistantMsg: AiChatMessage = {
           id: `a_${Date.now()}`,
           role: 'assistant',
@@ -210,35 +268,7 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
         dispatch(appendAiChatMessage(assistantMsg));
         setAikoMood('surprised');
         triggerHaptic('medium');
-
-        if (
-          voiceReplyEnabled &&
-          feedbackText &&
-          isSupabaseConfigured &&
-          !selectIsEffectiveOffline(store.getState())
-        ) {
-          supabase.auth
-            .getSession()
-            .then(async ({ data }) => {
-              const token = data?.session?.access_token;
-              if (!token) return;
-              const tts = await synthesizeGeminiVoiceReply(feedbackText, {
-                supabaseUrl: SUPABASE_URL,
-                supabaseAnonKey: SUPABASE_ANON_KEY,
-                accessToken: token,
-                voiceName: voicePreset || 'Leda',
-              });
-              if (tts.ok && tts.audioBase64) {
-                await SpeechRecognitionService.playAudioBase64(tts.audioBase64, tts.mimeType, {
-                  onStart: () => setIsSpeaking(true),
-                  onEnd: () => setIsSpeaking(false),
-                });
-              }
-            })
-            .catch(() => {
-              setIsSpeaking(false);
-            });
-        }
+        startSyncedPlayback(syncedAudio.audioBase64, syncedAudio.mimeType);
         return;
       }
 
@@ -289,6 +319,10 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
             ? summaries.join('\n\n')
             : intent.replyText;
 
+      // Resolve audio BEFORE revealing the bubble so suara & respon appear simultaneously!
+      const syncedAudio = await prepareSyncedAudio(finalReply);
+      if (seq !== modalReplySeqRef.current) return;
+
       const assistantMsg: AiChatMessage = {
         id: `a_${Date.now()}`,
         role: 'assistant',
@@ -305,35 +339,8 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
       setAikoMood(hadFailure ? 'sad' : hadConflict ? 'surprised' : safeCalls.length > 0 ? 'sparkle' : 'happy');
       triggerHaptic(hadFailure ? 'warning' : 'success');
 
-      // Speak reply using natural Gemini 3.8 Flash-Lite Neural TTS with live lip-sync
-      if (
-        voiceReplyEnabled &&
-        finalReply &&
-        isSupabaseConfigured &&
-        !selectIsEffectiveOffline(store.getState())
-      ) {
-        supabase.auth
-          .getSession()
-          .then(async ({ data }) => {
-            const token = data?.session?.access_token;
-            if (!token) return;
-            const tts = await synthesizeGeminiVoiceReply(finalReply, {
-              supabaseUrl: SUPABASE_URL,
-              supabaseAnonKey: SUPABASE_ANON_KEY,
-              accessToken: token,
-              voiceName: voicePreset || 'Leda',
-            });
-            if (tts.ok && tts.audioBase64) {
-              await SpeechRecognitionService.playAudioBase64(tts.audioBase64, tts.mimeType, {
-                onStart: () => setIsSpeaking(true),
-                onEnd: () => setIsSpeaking(false),
-              });
-            }
-          })
-          .catch(() => {
-            setIsSpeaking(false);
-          });
-      }
+      // Speak reply in lockstep with text arrival + live lip-sync
+      startSyncedPlayback(syncedAudio.audioBase64, syncedAudio.mimeType);
     },
     [dispatch, inputMode, onNavigateTab, triggerBackgroundDriveSync, voiceReplyEnabled, voicePreset]
   );
@@ -377,9 +384,11 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
           supabaseAnonKey: isSupabaseConfigured ? SUPABASE_ANON_KEY : undefined,
           accessToken,
           conversationHistory: history,
+          includeTts: voiceReplyEnabled,
+          voiceName: voicePreset || 'Leda',
         });
 
-        applyParsedIntent(intent);
+        await applyParsedIntent(intent, accessToken);
       } catch {
         setAikoMood('sad');
         dispatch(
@@ -395,7 +404,7 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
         setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 80);
       }
     },
-    [applyParsedIntent, buildRecentHistory, dispatch, inputMode, isProcessing]
+    [applyParsedIntent, buildRecentHistory, dispatch, inputMode, isProcessing, voicePreset, voiceReplyEnabled]
   );
 
   const runAudioCommand = useCallback(
@@ -421,6 +430,8 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
           supabaseAnonKey: isSupabaseConfigured ? SUPABASE_ANON_KEY : undefined,
           accessToken,
           conversationHistory: history,
+          includeTts: voiceReplyEnabled,
+          voiceName: voicePreset || 'Leda',
         });
 
         if (!res.ok || !res.intent) {
@@ -440,7 +451,7 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
             })
           );
         }
-        applyParsedIntent(res.intent);
+        await applyParsedIntent(res.intent, accessToken);
       } catch {
         setAikoMood('sad');
         setMicHint('Terjadi kendala saat mengirim audio ke Aiko.');
@@ -449,7 +460,7 @@ export const AiVoiceAssistantModal: React.FC<AiVoiceAssistantModalProps> = ({
         setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 80);
       }
     },
-    [applyParsedIntent, buildRecentHistory, dispatch, isProcessing]
+    [applyParsedIntent, buildRecentHistory, dispatch, isProcessing, voicePreset, voiceReplyEnabled]
   );
 
   // Consume Push-to-Talk payload recorded directly from the center tab-bar Mic button

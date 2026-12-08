@@ -194,6 +194,7 @@ export const ScheduleScreen: React.FC<ScheduleScreenProps> = ({
   };
 
   const layout = useScreenLayoutMetrics();
+  const { s, fs } = layout;
   const topPadding = layout.getHeaderTopPadding(10);
   const bottomScrollPadding = layout.bottomScrollPadding;
 
@@ -211,36 +212,47 @@ export const ScheduleScreen: React.FC<ScheduleScreenProps> = ({
           waveEnd={theme.waveEnd}
           canvasColor={theme.canvas}
           paddingTop={topPadding}
-          paddingBottom={44}
+          paddingBottom={s(44)}
           showRipples={false}
         >
-          <View style={styles.waveTopRow}>
+          <View style={[styles.waveTopRow, { gap: s(10) }]}>
             <TouchableOpacity
-              style={styles.monthTrigger}
+              style={[styles.monthTrigger, { gap: s(6) }]}
               onPress={() => setIsMonthPickerVisible(true)}
               activeOpacity={0.8}
               accessibilityLabel="Atur Bulan dan Tahun"
             >
-              <Text style={styles.monthTitle}>
+              <Text style={[styles.monthTitle, { fontSize: fs(20) }]}>
                 {INDONESIAN_MONTHS[selectedMonthIndex]} {selectedYear}
               </Text>
-              <ChevronDown size={17} color="rgba(255,255,255,0.88)" />
+              <ChevronDown size={s(17)} color="rgba(255,255,255,0.88)" />
             </TouchableOpacity>
 
-            <View style={styles.waveRightBtns}>
+            <View style={[styles.waveRightBtns, { gap: s(8) }]}>
               {!isTodaySelected ? (
                 <TouchableOpacity
-                  style={styles.todayChipBtn}
+                  style={[
+                    styles.todayChipBtn,
+                    {
+                      gap: s(4),
+                      paddingHorizontal: s(10),
+                      paddingVertical: s(7),
+                      borderRadius: s(10),
+                    },
+                  ]}
                   onPress={handleResetToCurrentMonth}
                   activeOpacity={0.8}
                 >
-                  <RotateCcw size={12} color="#FFFFFF" />
-                  <Text style={styles.todayChipText}>Hari ini</Text>
+                  <RotateCcw size={s(12)} color="#FFFFFF" />
+                  <Text style={[styles.todayChipText, { fontSize: fs(11.5) }]}>Hari ini</Text>
                 </TouchableOpacity>
               ) : null}
 
               <TouchableOpacity
-                style={styles.waveAddBtn}
+                style={[
+                  styles.waveAddBtn,
+                  { width: s(34), height: s(34), borderRadius: s(10) },
+                ]}
                 onPress={() => {
                   triggerHaptic('light');
                   setIsAddOptionsModalVisible(true);
@@ -248,7 +260,7 @@ export const ScheduleScreen: React.FC<ScheduleScreenProps> = ({
                 activeOpacity={0.82}
                 accessibilityLabel="Tambah jadwal, ujian, atau catatan"
               >
-                <Plus size={18} color="#FFFFFF" strokeWidth={2.2} />
+                <Plus size={s(18)} color="#FFFFFF" strokeWidth={2.2} />
               </TouchableOpacity>
             </View>
           </View>
@@ -268,7 +280,11 @@ export const ScheduleScreen: React.FC<ScheduleScreenProps> = ({
           style={[
             styles.bodyWrap,
             layout.contentFrameStyle,
-            { paddingHorizontal: layout.horizontalPadding },
+            {
+              paddingHorizontal: layout.horizontalPadding,
+              marginTop: -s(22),
+              gap: s(16),
+            },
           ]}
         >
           {/* 2. ENLARGED DEDICATED EXAM HERO CARD (100% Exam-Focused, Cleanly Separated from Class Count!) */}
@@ -280,6 +296,8 @@ export const ScheduleScreen: React.FC<ScheduleScreenProps> = ({
                   backgroundColor: theme.surface,
                   borderColor: theme.border,
                   shadowColor: theme.shadowColor,
+                  borderRadius: s(20),
+                  padding: s(18),
                 },
               ]}
               onPress={() => {
@@ -288,26 +306,40 @@ export const ScheduleScreen: React.FC<ScheduleScreenProps> = ({
               }}
               activeOpacity={0.85}
             >
-              <View style={styles.examTopRow}>
+              <View style={[styles.examTopRow, { gap: s(12) }]}>
                 <View style={styles.examTopText}>
-                  <Text style={[styles.examEyebrow, { color: theme.textMuted }]}>
+                  <Text
+                    style={[styles.examEyebrow, { color: theme.textMuted, fontSize: fs(11.5) }]}
+                  >
                     Ujian terdekat
                   </Text>
-                  <Text style={[styles.examHeadline, { color: theme.text }]} numberOfLines={1}>
+                  <Text
+                    style={[
+                      styles.examHeadline,
+                      { color: theme.text, fontSize: fs(18), marginTop: s(2) },
+                    ]}
+                    numberOfLines={1}
+                  >
                     {nearestExam.subject?.name
                       ? `${nearestExam.title} ${nearestExam.subject.name}`
                       : nearestExam.title}
                   </Text>
-                  <Text style={[styles.examSubtitle, { color: theme.textSub }]} numberOfLines={1}>
+                  <Text
+                    style={[
+                      styles.examSubtitle,
+                      { color: theme.textSub, fontSize: fs(12.5), marginTop: s(2) },
+                    ]}
+                    numberOfLines={1}
+                  >
                     {nearestExam.subject?.name
                       ? `${nearestExam.subject.name} · ${formatIndonesianFullDate(nearestExam.examDate)}`
                       : formatIndonesianFullDate(nearestExam.examDate)}
                   </Text>
                 </View>
 
-                <View style={styles.examAikoBox}>
+                <View style={[styles.examAikoBox, { width: s(96), height: s(100) }]}>
                   <AikoLiveAvatar
-                    size={92}
+                    size={s(92)}
                     pose={nearestExam.daysLeft <= 7 ? 'fokus' : 'diam'}
                     annoyanceLevel={computeDeadlineAnnoyance(nearestExam.daysLeft)}
                     onDark={theme.dark}
@@ -315,25 +347,61 @@ export const ScheduleScreen: React.FC<ScheduleScreenProps> = ({
                 </View>
               </View>
 
-              <View style={[styles.examMetricsRow, { borderTopColor: theme.border }]}>
+              <View
+                style={[
+                  styles.examMetricsRow,
+                  {
+                    borderTopColor: theme.border,
+                    marginTop: s(14),
+                    paddingTop: s(12),
+                  },
+                ]}
+              >
                 <View style={styles.examMetricCol}>
-                  <Text style={[styles.examCountdownValue, { color: theme.accent }]}>
+                  <Text
+                    style={[
+                      styles.examCountdownValue,
+                      { color: theme.accent, fontSize: fs(22) },
+                    ]}
+                  >
                     {examConfig.urgencyLabel}
                   </Text>
-                  <Text style={[styles.examMetricSub, { color: theme.textMuted }]} numberOfLines={1}>
+                  <Text
+                    style={[
+                      styles.examMetricSub,
+                      { color: theme.textMuted, fontSize: fs(11.5), marginTop: s(2) },
+                    ]}
+                    numberOfLines={1}
+                  >
                     {formatIndonesianFullDate(nearestExam.examDate)}
                   </Text>
                 </View>
 
-                <View style={[styles.examMetricCol, { borderLeftWidth: 1, borderLeftColor: theme.border }]}>
-                  <Text style={[styles.examSecondValue, { color: theme.text }]} numberOfLines={1}>
+                <View
+                  style={[
+                    styles.examMetricCol,
+                    { borderLeftWidth: 1, borderLeftColor: theme.border },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.examSecondValue,
+                      { color: theme.text, fontSize: fs(17), marginTop: s(2) },
+                    ]}
+                    numberOfLines={1}
+                  >
                     {nearestExam.daysLeft === 0
                       ? 'Hari ini'
                       : nearestExam.daysLeft === 1
                         ? 'Besok'
                         : `${nearestExam.daysLeft} hari lagi`}
                   </Text>
-                  <Text style={[styles.examMetricSub, { color: theme.textMuted }]}>
+                  <Text
+                    style={[
+                      styles.examMetricSub,
+                      { color: theme.textMuted, fontSize: fs(11.5), marginTop: s(2) },
+                    ]}
+                  >
                     Ketuk lihat detail
                   </Text>
                 </View>
@@ -343,31 +411,63 @@ export const ScheduleScreen: React.FC<ScheduleScreenProps> = ({
             <TouchableOpacity
               style={[
                 styles.emptyExamHero,
-                { backgroundColor: theme.surface, borderColor: theme.border },
+                {
+                  backgroundColor: theme.surface,
+                  borderColor: theme.border,
+                  borderRadius: s(20),
+                  padding: s(16),
+                  gap: s(12),
+                },
               ]}
               onPress={() => setIsExamModalVisible(true)}
               activeOpacity={0.85}
             >
               <View style={{ flex: 1 }}>
-                <Text style={[styles.examEyebrow, { color: theme.textMuted }]}>Ujian terdekat</Text>
-                <Text style={[styles.emptyExamTitle, { color: theme.text }]}>
+                <Text
+                  style={[styles.examEyebrow, { color: theme.textMuted, fontSize: fs(11.5) }]}
+                >
+                  Ujian terdekat
+                </Text>
+                <Text
+                  style={[
+                    styles.emptyExamTitle,
+                    { color: theme.text, fontSize: fs(15), marginTop: s(2) },
+                  ]}
+                >
                   Belum ada jadwal ujian
                 </Text>
-                <Text style={[styles.examSubtitle, { color: theme.textSub }]}>
+                <Text
+                  style={[
+                    styles.examSubtitle,
+                    { color: theme.textSub, fontSize: fs(12.5), marginTop: s(2) },
+                  ]}
+                >
                   Ketuk untuk catat jadwal UTS/UAS dan hitung mundur otomatis
                 </Text>
               </View>
-              <View style={[styles.emptyExamPlus, { backgroundColor: theme.accentSoft }]}>
-                <Plus size={18} color={theme.accent} />
+              <View
+                style={[
+                  styles.emptyExamPlus,
+                  {
+                    backgroundColor: theme.accentSoft,
+                    width: s(38),
+                    height: s(38),
+                    borderRadius: s(12),
+                  },
+                ]}
+              >
+                <Plus size={s(18)} color={theme.accent} />
               </View>
             </TouchableOpacity>
           )}
 
           {/* 3. SECTION 1: DAILY SUBJECTS (Room Hidden Until Clicked!) */}
-          <View style={styles.sectionBlock}>
+          <View style={[styles.sectionBlock, { gap: s(8) }]}>
             <View style={styles.sectionHeaderRow}>
-              <Text style={[styles.sectionTitle, { color: theme.text }]}>Jadwal pelajaran</Text>
-              <Text style={[styles.sectionCount, { color: theme.textMuted }]}>
+              <Text style={[styles.sectionTitle, { color: theme.text, fontSize: fs(13.5) }]}>
+                Jadwal pelajaran
+              </Text>
+              <Text style={[styles.sectionCount, { color: theme.textMuted, fontSize: fs(11.5) }]}>
                 {dbSchedulesForDay.length} kelas
               </Text>
             </View>
@@ -387,16 +487,18 @@ export const ScheduleScreen: React.FC<ScheduleScreenProps> = ({
           </View>
 
           {/* 4. SECTION 2: SEPARATED TASKS & NOTES (Room & Notes Hidden Until Clicked!) */}
-          <View style={styles.sectionBlock}>
+          <View style={[styles.sectionBlock, { gap: s(8) }]}>
             <View style={styles.sectionHeaderRow}>
-              <Text style={[styles.sectionTitle, { color: theme.text }]}>Tugas &amp; catatan</Text>
-              <Text style={[styles.sectionCount, { color: theme.textMuted }]}>
+              <Text style={[styles.sectionTitle, { color: theme.text, fontSize: fs(13.5) }]}>
+                Tugas &amp; catatan
+              </Text>
+              <Text style={[styles.sectionCount, { color: theme.textMuted, fontSize: fs(11.5) }]}>
                 {taskAndNotesCount} item
               </Text>
             </View>
 
             {taskAndNotesCount > 0 ? (
-              <View style={styles.tasksNotesStack}>
+              <View style={[styles.tasksNotesStack, { gap: s(8) }]}>
                 {activeTasksForSection.map((t) => {
                   const sub =
                     subjects.find((s) => s.id === t.subjectId) ||
@@ -406,7 +508,14 @@ export const ScheduleScreen: React.FC<ScheduleScreenProps> = ({
                       key={`t-${t.id}`}
                       style={[
                         styles.taskNoteCard,
-                        { backgroundColor: theme.surface, borderColor: theme.border },
+                        {
+                          backgroundColor: theme.surface,
+                          borderColor: theme.border,
+                          gap: s(12),
+                          paddingHorizontal: s(13),
+                          paddingVertical: s(11),
+                          borderRadius: s(15),
+                        },
                       ]}
                       onPress={() => {
                         triggerHaptic('light');
@@ -414,19 +523,43 @@ export const ScheduleScreen: React.FC<ScheduleScreenProps> = ({
                       }}
                       activeOpacity={0.78}
                     >
-                      <View style={[styles.taskIconBox, { backgroundColor: theme.cyanSoft }]}>
-                        <ClipboardCheck size={17} color={theme.cyan} strokeWidth={1.85} />
+                      <View
+                        style={[
+                          styles.taskIconBox,
+                          {
+                            backgroundColor: theme.cyanSoft,
+                            width: s(36),
+                            height: s(36),
+                            borderRadius: s(10),
+                          },
+                        ]}
+                      >
+                        <ClipboardCheck size={s(17)} color={theme.cyan} strokeWidth={1.85} />
                       </View>
                       <View style={styles.taskMiddle}>
-                        <View style={styles.taskTopRow}>
-                          <Text style={[styles.taskTitle, { color: theme.text }]} numberOfLines={1}>
+                        <View style={[styles.taskTopRow, { gap: s(8) }]}>
+                          <Text
+                            style={[styles.taskTitle, { color: theme.text, fontSize: fs(13.5) }]}
+                            numberOfLines={1}
+                          >
                             {t.title}
                           </Text>
-                          <Text style={[styles.taskDueBadge, { color: theme.cyan }]}>
+                          <Text
+                            style={[
+                              styles.taskDueBadge,
+                              { color: theme.cyan, fontSize: fs(11) },
+                            ]}
+                          >
                             {formatDeadlineDisplay(t.deadlineDate)}
                           </Text>
                         </View>
-                        <Text style={[styles.taskSubMeta, { color: theme.textMuted }]} numberOfLines={1}>
+                        <Text
+                          style={[
+                            styles.taskSubMeta,
+                            { color: theme.textMuted, fontSize: fs(11.5) },
+                          ]}
+                          numberOfLines={1}
+                        >
                           {sub?.name || 'Tugas belajar'}
                         </Text>
                       </View>
@@ -439,19 +572,45 @@ export const ScheduleScreen: React.FC<ScheduleScreenProps> = ({
                     key={`n-${note.id}`}
                     style={[
                       styles.taskNoteCard,
-                      { backgroundColor: theme.surface, borderColor: theme.border },
+                      {
+                        backgroundColor: theme.surface,
+                        borderColor: theme.border,
+                        gap: s(12),
+                        paddingHorizontal: s(13),
+                        paddingVertical: s(11),
+                        borderRadius: s(15),
+                      },
                     ]}
                     onPress={() => setIsNotesModalVisible(true)}
                     activeOpacity={0.78}
                   >
-                    <View style={[styles.taskIconBox, { backgroundColor: theme.accentSoft }]}>
-                      <FileText size={16} color={theme.accent} strokeWidth={1.85} />
+                    <View
+                      style={[
+                        styles.taskIconBox,
+                        {
+                          backgroundColor: theme.accentSoft,
+                          width: s(36),
+                          height: s(36),
+                          borderRadius: s(10),
+                        },
+                      ]}
+                    >
+                      <FileText size={s(16)} color={theme.accent} strokeWidth={1.85} />
                     </View>
                     <View style={styles.taskMiddle}>
-                      <Text style={[styles.taskTitle, { color: theme.text }]} numberOfLines={1}>
+                      <Text
+                        style={[styles.taskTitle, { color: theme.text, fontSize: fs(13.5) }]}
+                        numberOfLines={1}
+                      >
                         {note.subject?.name || 'Catatan belajar'}
                       </Text>
-                      <Text style={[styles.taskSubMeta, { color: theme.textMuted }]} numberOfLines={1}>
+                      <Text
+                        style={[
+                          styles.taskSubMeta,
+                          { color: theme.textMuted, fontSize: fs(11.5) },
+                        ]}
+                        numberOfLines={1}
+                      >
                         {note.content}
                       </Text>
                     </View>
@@ -462,13 +621,25 @@ export const ScheduleScreen: React.FC<ScheduleScreenProps> = ({
               <TouchableOpacity
                 style={[
                   styles.emptyNotesRow,
-                  { backgroundColor: theme.surface, borderColor: theme.border },
+                  {
+                    backgroundColor: theme.surface,
+                    borderColor: theme.border,
+                    gap: s(10),
+                    paddingHorizontal: s(14),
+                    paddingVertical: s(14),
+                    borderRadius: s(15),
+                  },
                 ]}
                 onPress={() => setIsNotesModalVisible(true)}
                 activeOpacity={0.8}
               >
-                <FileText size={16} color={theme.accent} strokeWidth={1.85} />
-                <Text style={[styles.emptyNotesRowText, { color: theme.textSub }]}>
+                <FileText size={s(16)} color={theme.accent} strokeWidth={1.85} />
+                <Text
+                  style={[
+                    styles.emptyNotesRowText,
+                    { color: theme.textSub, fontSize: fs(12.5) },
+                  ]}
+                >
                   Belum ada tugas atau catatan · Ketuk untuk tambah
                 </Text>
               </TouchableOpacity>

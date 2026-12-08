@@ -4,6 +4,7 @@ import { BookOpen, Plus } from 'lucide-react-native';
 import { ScheduleWithSubject } from '../scheduleSlice';
 import { useAppTheme } from '../../../shared/theme/appTheme';
 import { TodaySubjectDeck } from '../../home/components/TodaySubjectDeck';
+import { useScreenLayoutMetrics } from '../../../shared/utils/layoutMetrics';
 
 export const getSubjectPalette = (name: string) => {
   const n = name.toLowerCase();
@@ -46,6 +47,7 @@ export const ScheduleTimetableList: React.FC<ScheduleTimetableListProps> = ({
   onOpenAddOptions,
 }) => {
   const theme = useAppTheme();
+  const { s, fs } = useScreenLayoutMetrics();
   const currentMinutes = parseTimeToMinutes(currentTime);
 
   const sorted = [...schedules].sort(
@@ -57,26 +59,64 @@ export const ScheduleTimetableList: React.FC<ScheduleTimetableListProps> = ({
       <View
         style={[
           styles.emptyCard,
-          { backgroundColor: theme.surface, borderColor: theme.border },
+          {
+            backgroundColor: theme.surface,
+            borderColor: theme.border,
+            borderRadius: s(16),
+            padding: s(18),
+            gap: s(6),
+          },
         ]}
       >
-        <View style={[styles.emptyIconCircle, { backgroundColor: theme.accentSoft }]}>
-          <BookOpen size={18} color={theme.accent} strokeWidth={1.8} />
+        <View
+          style={[
+            styles.emptyIconCircle,
+            {
+              backgroundColor: theme.accentSoft,
+              width: s(38),
+              height: s(38),
+              borderRadius: s(11),
+              marginBottom: s(2),
+            },
+          ]}
+        >
+          <BookOpen size={s(18)} color={theme.accent} strokeWidth={1.8} />
         </View>
-        <Text style={[styles.emptyTitle, { color: theme.text }]}>
+        <Text style={[styles.emptyTitle, { color: theme.text, fontSize: fs(14) }]}>
           Belum ada jadwal di hari {activeDayName}
         </Text>
-        <Text style={[styles.emptySubtitle, { color: theme.textSub }]}>
+        <Text
+          style={[
+            styles.emptySubtitle,
+            {
+              color: theme.textSub,
+              fontSize: fs(12),
+              lineHeight: s(17),
+              paddingHorizontal: s(10),
+            },
+          ]}
+        >
           Atur mata pelajaran untuk hari {activeDayName} agar jadwal kelasmu tertata rapi.
         </Text>
         {isManualInputEnabled ? (
           <TouchableOpacity
-            style={styles.emptyCtaBtn}
+            style={[
+              styles.emptyCtaBtn,
+              {
+                marginTop: s(6),
+                gap: s(5),
+                paddingHorizontal: s(14),
+                paddingVertical: s(8),
+                borderRadius: s(10),
+              },
+            ]}
             onPress={onOpenAddOptions}
             activeOpacity={0.85}
           >
-            <Plus size={14} color="#FFFFFF" />
-            <Text style={styles.emptyCtaText}>Tambah jadwal atau ujian</Text>
+            <Plus size={s(14)} color="#FFFFFF" />
+            <Text style={[styles.emptyCtaText, { fontSize: fs(12.5) }]}>
+              Tambah jadwal atau ujian
+            </Text>
           </TouchableOpacity>
         ) : null}
       </View>

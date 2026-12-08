@@ -51,12 +51,13 @@ let webSpeechUnavailableAtRuntime = false;
 let activePttWebSpeechTranscript = '';
 let activePttDiscardRequested = false;
 let activeStartRequestId = 0;
+let activePlayRequestId = 0;
 
 const MAX_RECORDING_MS = 30000;
 const MIN_RECORDING_MS = 350;
 const MIN_AUDIO_BLOB_BYTES = 1200;
 const MIN_VOICE_PEAK_RMS = 0.012;
-const PTT_TRAILING_BUFFER_MS = 280;
+const PTT_TRAILING_BUFFER_MS = 120;
 
 const getWebSpeechConstructor = (): (new () => WebSpeechRecognitionInstance) | null => {
   if (webSpeechUnavailableAtRuntime) return null;
@@ -170,15 +171,15 @@ const buildSpeechRecordingOptions = (): Audio.RecordingOptions => {
     ...base,
     android: {
       ...base.android,
-      sampleRate: 44100,
+      sampleRate: 16000,
       numberOfChannels: 1,
-      bitRate: 64000,
+      bitRate: 24000,
     },
     ios: {
       ...base.ios,
-      sampleRate: 44100,
+      sampleRate: 16000,
       numberOfChannels: 1,
-      bitRate: 64000,
+      bitRate: 24000,
     },
   };
 };
@@ -325,7 +326,7 @@ export const SpeechRecognitionService = {
         try {
           recorder = new MediaRecorder(stream, {
             ...(chosenMime ? { mimeType: chosenMime } : {}),
-            audioBitsPerSecond: 48000,
+            audioBitsPerSecond: 24000,
           });
         } catch {
           recorder = chosenMime
@@ -543,13 +544,21 @@ export const SpeechRecognitionService = {
     callbacks?: { onStart?: () => void; onEnd?: () => void }
   ): Promise<void> {
     await this.stopSpeaking();
+    const playRequestId = ++activePlayRequestId;
     const dataUri = `data:${mimeType};base64,${audioBase64}`;
 
     if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof (window as any).Audio !== 'undefined') {
       try {
         const audio = new (window as any).Audio(dataUri) as HTMLAudioElement;
+        audio.preload = 'auto';
+        if (playRequestId !== activePlayRequestId) {
+          callbacks?.onEnd?.();
+          return;
+        }
         activeWebAudioPlayer = audio;
-        audio.onplay = () => callbacks?.onStart?.();
+        audio.onplay = () => {
+          if (playRequestId === activePlayRequestId) callbacks?.onStart?.();
+        };
         audio.onended = () => {
           if (activeWebAudioPlayer === audio) activeWebAudioPlayer = null;
           callbacks?.onEnd?.();
@@ -560,7 +569,7 @@ export const SpeechRecognitionService = {
         };
         await audio.play();
       } catch {
-        activeWebAudioPlayer = null;
+        if (playRequestId === activePlayRequestId) activeWebAudioPlayer = null;
         callbacks?.onEnd?.();
       }
       return;
@@ -572,10 +581,20 @@ export const SpeechRecognitionService = {
           allowsRecordingIOS: false,
           playsInSilentModeIOS: true,
         });
+        if (playRequestId !== activePlayRequestId) {
+          callbacks?.onEnd?.();
+          return;
+        }
         const { sound } = await Audio.Sound.createAsync(
           { uri: dataUri },
           { shouldPlay: true }
         );
+        if (playRequestId !== activePlayRequestId) {
+          sound.stopAsync().catch(() => {});
+          sound.unloadAsync().catch(() => {});
+          callbacks?.onEnd?.();
+          return;
+        }
         activeExpoSound = sound;
         callbacks?.onStart?.();
         sound.setOnPlaybackStatusUpdate((status) => {
@@ -586,13 +605,14 @@ export const SpeechRecognitionService = {
           }
         });
       } catch {
-        activeExpoSound = null;
+        if (playRequestId === activePlayRequestId) activeExpoSound = null;
         callbacks?.onEnd?.();
       }
     }
   },
 
   async stopSpeaking(): Promise<void> {
+    activePlayRequestId++;
     if (activeWebAudioPlayer) {
       try {
         activeWebAudioPlayer.pause();

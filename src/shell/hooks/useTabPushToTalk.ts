@@ -10,7 +10,9 @@ import {
   interpretVoiceAudio,
   interpretVoiceCommand,
   NavigateTabParams,
+  resolveSynchronizedVoiceAudio,
   shouldRequestVoiceConfirmation,
+  SyncedVoiceAudioResult,
   synthesizeGeminiVoiceReply,
 } from '../../features/ai/services/aiCommandExecutor';
 import {
@@ -36,7 +38,7 @@ import { GoogleDriveSyncOrchestrator } from '../../features/storage/services/goo
 import { LocalNotificationService } from '../../shared/notifications/notificationService';
 import { triggerHaptic } from '../../shared/utils/haptics';
 
-const HOLD_TO_SPEAK_DELAY_MS = 250;
+const HOLD_TO_SPEAK_DELAY_MS = 140;
 const DOUBLE_TAP_WINDOW_MS = 340;
 
 export interface StatusPillState {
@@ -65,6 +67,7 @@ export function useTabPushToTalk(
   const [isTabPttListening, setIsTabPttListening] = useState(false);
   const [isTabPttHolding, setIsTabPttHolding] = useState(false);
   const [isTabPttProcessing, setIsTabPttProcessing] = useState(false);
+  const [isTabPttSpeaking, setIsTabPttSpeaking] = useState(false);
   const [tabPttSeconds, setTabPttSeconds] = useState(0);
   const [tabPttInterim, setTabPttInterim] = useState('');
   const [tabPttMode, setTabPttMode] = useState<MicMode | null>(null);
@@ -81,6 +84,7 @@ export function useTabPushToTalk(
   const lastTapAtRef = useRef(0);
   const statusPillTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingChatMsgIdRef = useRef<string | null>(null);
+  const replySeqRef = useRef(0);
 
   const getRecentHistory = useCallback((): ConversationTurn[] => {
     return store
@@ -92,6 +96,8 @@ export function useTabPushToTalk(
   const dismissStatusPill = useCallback(() => {
     if (statusPillTimerRef.current) clearTimeout(statusPillTimerRef.current);
     setStatusPill(null);
+    setIsTabPttSpeaking(false);
+    SpeechRecognitionService.stopSpeaking();
   }, []);
 
   const showStatusPill = useCallback(
@@ -172,37 +178,88 @@ export function useTabPushToTalk(
       .catch(() => {});
   }, []);
 
-  const speakAikoReply = useCallback((replyText: string) => {
-    const state = store.getState();
-    if (
-      !replyText ||
-      !state.settings.voiceEnabled ||
-      !isSupabaseConfigured ||
-      selectIsEffectiveOffline(state)
-    ) {
-      return;
-    }
-    const voicePreset = state.settings.voicePreset || 'Leda';
-    supabase.auth
-      .getSession()
-      .then(async ({ data }) => {
-        const token = data?.session?.access_token;
-        if (!token || !store.getState().settings.voiceEnabled) return;
-        const tts = await synthesizeGeminiVoiceReply(replyText, {
-          supabaseUrl: SUPABASE_URL,
-          supabaseAnonKey: SUPABASE_ANON_KEY,
-          accessToken: token,
-          voiceName: voicePreset,
-        });
-        if (tts.ok && tts.audioBase64 && store.getState().settings.voiceEnabled) {
-          await SpeechRecognitionService.playAudioBase64(tts.audioBase64, tts.mimeType);
+  const playPreparedReplyAudio = useCallback(
+    (
+      audioBase64: string | undefined,
+      mimeType: string | undefined,
+      seq: number,
+      autoDismissAfterEndMs?: number
+    ) => {
+      if (!audioBase64 || !store.getState().settings.voiceEnabled) return;
+      SpeechRecognitionService.playAudioBase64(audioBase64, mimeType || 'audio/wav', {
+        onStart: () => {
+          if (seq === replySeqRef.current) {
+            setIsTabPttSpeaking(true);
+          }
+        },
+        onEnd: () => {
+          if (seq !== replySeqRef.current) return;
+          setIsTabPttSpeaking(false);
+          if (autoDismissAfterEndMs && autoDismissAfterEndMs > 0) {
+            if (statusPillTimerRef.current) clearTimeout(statusPillTimerRef.current);
+            statusPillTimerRef.current = setTimeout(() => {
+              if (seq === replySeqRef.current) {
+                setStatusPill(null);
+              }
+            }, autoDismissAfterEndMs);
+          }
+        },
+      }).catch(() => {
+        if (seq === replySeqRef.current) {
+          setIsTabPttSpeaking(false);
         }
-      })
-      .catch(() => {});
-  }, []);
+      });
+    },
+    []
+  );
+
+  const speakAikoReply = useCallback(
+    (replyText: string, cachedToken?: string | null) => {
+      const state = store.getState();
+      if (
+        !replyText ||
+        !state.settings.voiceEnabled ||
+        !isSupabaseConfigured ||
+        selectIsEffectiveOffline(state)
+      ) {
+        return;
+      }
+      const seq = replySeqRef.current;
+      const voicePreset = state.settings.voicePreset || 'Leda';
+      const resolveToken = cachedToken
+        ? Promise.resolve(cachedToken)
+        : supabase.auth.getSession().then(({ data }) => data?.session?.access_token || '');
+
+      resolveToken
+        .then(async (token) => {
+          if (!token || !store.getState().settings.voiceEnabled || seq !== replySeqRef.current) return;
+          const tts = await synthesizeGeminiVoiceReply(replyText, {
+            supabaseUrl: SUPABASE_URL,
+            supabaseAnonKey: SUPABASE_ANON_KEY,
+            accessToken: token,
+            voiceName: voicePreset,
+          });
+          if (
+            tts.ok &&
+            tts.audioBase64 &&
+            store.getState().settings.voiceEnabled &&
+            seq === replySeqRef.current
+          ) {
+            playPreparedReplyAudio(tts.audioBase64, tts.mimeType, seq);
+          }
+        })
+        .catch(() => {});
+    },
+    [playPreparedReplyAudio]
+  );
 
   const executeAndPresentIntent = useCallback(
-    (intent: ParsedVoiceIntent, userUtterance: string) => {
+    async (
+      intent: ParsedVoiceIntent,
+      userUtterance: string,
+      cachedToken?: string | null
+    ) => {
+      const seq = ++replySeqRef.current;
       const rawHeard = (intent.transcript || userUtterance || '').trim();
       const heardTranscript =
         rawHeard && rawHeard !== '(Perintah Suara)' ? rawHeard : undefined;
@@ -211,10 +268,49 @@ export function useTabPushToTalk(
         ? `Aiko · ${intent.model || 'gemini-3.8-flash'}`
         : 'Aiko · Lokal';
 
+      const prepareSyncedAudio = async (
+        textToSpeak: string
+      ): Promise<SyncedVoiceAudioResult> => {
+        const state = store.getState();
+        const canSpeak =
+          Boolean(textToSpeak) &&
+          state.settings.voiceEnabled &&
+          isSupabaseConfigured &&
+          !selectIsEffectiveOffline(state);
+        if (!canSpeak) return { usedInlineAudio: false };
+
+        const voicePreset = state.settings.voicePreset || 'Leda';
+        return resolveSynchronizedVoiceAudio({
+          finalReply: textToSpeak,
+          voiceEnabled: true,
+          inlineReplyText: intent.replyText,
+          inlineAudioBase64: intent.ttsAudioBase64,
+          inlineMimeType: intent.ttsMimeType,
+          maxSyncWaitMs: 3800,
+          fetchTts: async (cleanText) => {
+            let token = cachedToken || '';
+            if (!token) {
+              const { data } = await supabase.auth.getSession();
+              token = data?.session?.access_token || '';
+            }
+            if (!token) return { ok: false };
+            return synthesizeGeminiVoiceReply(cleanText, {
+              supabaseUrl: SUPABASE_URL,
+              supabaseAnonKey: SUPABASE_ANON_KEY,
+              accessToken: token,
+              voiceName: voicePreset,
+            });
+          },
+        });
+      };
+
       // If the command was unclear/ambiguous, pause and ask the user to verify before executing!
       if (shouldRequestVoiceConfirmation(intent, userUtterance)) {
         const pendingCalls = intent.toolCalls;
         const feedbackText = buildConfirmationFeedbackText(intent, pendingCalls);
+        const syncedAudio = await prepareSyncedAudio(feedbackText);
+        if (seq !== replySeqRef.current) return;
+
         const assistantMsgId = `ptt_a_${nowMs}`;
         pendingChatMsgIdRef.current = pendingCalls.length > 0 ? assistantMsgId : null;
 
@@ -241,6 +337,7 @@ export function useTabPushToTalk(
 
         triggerHaptic('medium');
 
+        const hasAudio = Boolean(syncedAudio.audioBase64);
         if (pendingCalls.length > 0) {
           showStatusPill(feedbackText, 'reply', 0, {
             badge: 'Pastikan Perintah',
@@ -248,13 +345,14 @@ export function useTabPushToTalk(
             pendingConfirmCalls: pendingCalls,
             confirmKind: 'clarify',
           });
+          playPreparedReplyAudio(syncedAudio.audioBase64, syncedAudio.mimeType, seq);
         } else {
-          showStatusPill(feedbackText, 'info', 7000, {
+          showStatusPill(feedbackText, 'info', hasAudio ? 0 : 7000, {
             badge: 'Perlu Klarifikasi',
             heardTranscript,
           });
+          playPreparedReplyAudio(syncedAudio.audioBase64, syncedAudio.mimeType, seq, 2500);
         }
-        speakAikoReply(feedbackText);
         return;
       }
 
@@ -303,6 +401,10 @@ export function useTabPushToTalk(
             ? summaries.join(' · ')
             : intent.replyText;
 
+      // Resolve audio BEFORE revealing the reply bubble so suara & respon start in exact lockstep (0ms gap!)
+      const syncedAudio = await prepareSyncedAudio(finalReply);
+      if (seq !== replySeqRef.current) return;
+
       const assistantMsgId = `ptt_a_${nowMs}`;
       pendingChatMsgIdRef.current = highRiskCalls.length > 0 ? assistantMsgId : null;
 
@@ -329,6 +431,7 @@ export function useTabPushToTalk(
 
       triggerHaptic(hadFailure ? 'warning' : 'success');
 
+      const hasAudio = Boolean(syncedAudio.audioBase64);
       if (highRiskCalls.length > 0) {
         const labels = highRiskCalls.map((c) => c.label || c.tool).join(', ');
         showStatusPill(
@@ -342,16 +445,22 @@ export function useTabPushToTalk(
             confirmKind: 'danger',
           }
         );
+        playPreparedReplyAudio(syncedAudio.audioBase64, syncedAudio.mimeType, seq);
       } else {
-        showStatusPill(finalReply, hadFailure ? 'error' : 'reply', 5200, {
+        showStatusPill(finalReply, hadFailure ? 'error' : 'reply', hasAudio ? 0 : 5200, {
           badge: hadFailure ? 'Perlu Cek' : badges[0],
           heardTranscript,
         });
+        playPreparedReplyAudio(syncedAudio.audioBase64, syncedAudio.mimeType, seq, 2200);
       }
-
-      speakAikoReply(finalReply);
     },
-    [dispatch, onNavigateTab, triggerBackgroundDriveSync, showStatusPill, speakAikoReply]
+    [
+      dispatch,
+      onNavigateTab,
+      triggerBackgroundDriveSync,
+      showStatusPill,
+      playPreparedReplyAudio,
+    ]
   );
 
   const confirmPendingHighRiskCalls = useCallback(() => {
@@ -414,31 +523,39 @@ export function useTabPushToTalk(
       });
 
       try {
-        const snapshot = buildVoiceContextSnapshot(store.getState());
+        const currentState = store.getState();
+        const snapshot = buildVoiceContextSnapshot(currentState);
+        const wantVoice = currentState.settings.voiceEnabled;
+        const voiceName = currentState.settings.voicePreset || 'Leda';
+        let accessToken = '';
         let cloudOptions:
           | {
               supabaseUrl: string;
               supabaseAnonKey: string;
               accessToken: string;
               conversationHistory?: ConversationTurn[];
+              includeTts?: boolean;
+              voiceName?: string;
             }
           | undefined;
 
-        if (isSupabaseConfigured && !selectIsEffectiveOffline(store.getState())) {
+        if (isSupabaseConfigured && !selectIsEffectiveOffline(currentState)) {
           const { data } = await supabase.auth.getSession();
-          const token = data?.session?.access_token;
-          if (token) {
+          accessToken = data?.session?.access_token || '';
+          if (accessToken) {
             cloudOptions = {
               supabaseUrl: SUPABASE_URL,
               supabaseAnonKey: SUPABASE_ANON_KEY,
-              accessToken: token,
+              accessToken,
               conversationHistory: getRecentHistory(),
+              includeTts: wantVoice,
+              voiceName,
             };
           }
         }
 
         const intent = await interpretVoiceCommand(cleaned, snapshot, cloudOptions);
-        executeAndPresentIntent(intent, cleaned);
+        await executeAndPresentIntent(intent, cleaned, accessToken);
       } catch {
         showStatusPill('Gagal memproses perintah suara. Coba lagi sebentar ya.', 'error', 3200);
       } finally {
@@ -460,9 +577,12 @@ export function useTabPushToTalk(
       });
 
       try {
-        const snapshot = buildVoiceContextSnapshot(store.getState());
+        const currentState = store.getState();
+        const snapshot = buildVoiceContextSnapshot(currentState);
+        const wantVoice = currentState.settings.voiceEnabled;
+        const voiceName = currentState.settings.voicePreset || 'Leda';
         let accessToken = '';
-        if (isSupabaseConfigured && !selectIsEffectiveOffline(store.getState())) {
+        if (isSupabaseConfigured && !selectIsEffectiveOffline(currentState)) {
           const { data } = await supabase.auth.getSession();
           accessToken = data?.session?.access_token || '';
         }
@@ -472,6 +592,8 @@ export function useTabPushToTalk(
           supabaseAnonKey: SUPABASE_ANON_KEY,
           accessToken,
           conversationHistory: getRecentHistory(),
+          includeTts: wantVoice,
+          voiceName,
         });
         if (!audioRes.ok || !audioRes.intent) {
           showStatusPill(
@@ -481,9 +603,10 @@ export function useTabPushToTalk(
           );
           return;
         }
-        executeAndPresentIntent(
+        await executeAndPresentIntent(
           audioRes.intent,
-          audioRes.intent.transcript || ''
+          audioRes.intent.transcript || '',
+          accessToken
         );
       } catch {
         showStatusPill('Gagal mengirim audio ke Aiko. Coba lagi sebentar ya.', 'error', 3200);
@@ -515,7 +638,9 @@ export function useTabPushToTalk(
       clearTimeout(pttEmptyResultTimerRef.current);
       pttEmptyResultTimerRef.current = null;
     }
+    replySeqRef.current++;
     setIsTabPttHolding(true);
+    setIsTabPttSpeaking(false);
     SpeechRecognitionService.stopSpeaking();
     setTabPttInterim('');
     showStatusPill('Menyiapkan mikrofon…', 'processing', 0);
@@ -714,6 +839,7 @@ export function useTabPushToTalk(
     isTabPttListening,
     isTabPttHolding,
     isTabPttProcessing,
+    isTabPttSpeaking,
     tabPttSeconds,
     tabPttInterim,
     tabPttMode,

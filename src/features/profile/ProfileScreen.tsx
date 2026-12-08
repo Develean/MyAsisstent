@@ -106,7 +106,7 @@ export const ProfileScreen: React.FC = () => {
     try {
       const conn = await GoogleIntegrationService.getConnectionStatus();
       setDriveConnected(conn.isConnected);
-    } catch {}
+    } catch { }
   }, []);
 
   useEffect(() => {
@@ -225,10 +225,10 @@ export const ProfileScreen: React.FC = () => {
       GoogleIntegrationService.getConnectionStatus()
         .then((conn) => {
           if (conn.isConnected) {
-            GoogleDriveSyncOrchestrator.syncNow().catch(() => {});
+            GoogleDriveSyncOrchestrator.syncNow().catch(() => { });
           }
         })
-        .catch(() => {});
+        .catch(() => { });
     }
   };
 
@@ -312,6 +312,7 @@ export const ProfileScreen: React.FC = () => {
     ]);
   };
 
+  const { s, fs } = layout;
   const topPadding = layout.getHeaderTopPadding(12);
   const bottomScrollPadding = layout.bottomScrollPadding;
 
@@ -497,11 +498,11 @@ export const ProfileScreen: React.FC = () => {
       title: string;
       desc: string;
     }> = [
-      { key: 'classes', title: 'Pengingat kelas', desc: '15 menit sebelum pelajaran mulai' },
-      { key: 'exams', title: 'Hitung mundur ujian', desc: 'Pengingat H-3, H-1 & hari H' },
-      { key: 'focus', title: 'Selesai sesi fokus', desc: 'Notifikasi klaim EXP & streak' },
-      { key: 'aiko', title: 'Sapaan proaktif Aiko', desc: 'Saran review singkat harian' },
-    ];
+        { key: 'classes', title: 'Pengingat kelas', desc: '15 menit sebelum pelajaran mulai' },
+        { key: 'exams', title: 'Hitung mundur ujian', desc: 'Pengingat H-3, H-1 & hari H' },
+        { key: 'focus', title: 'Selesai sesi fokus', desc: 'Notifikasi klaim EXP & streak' },
+        { key: 'aiko', title: 'Sapaan proaktif Aiko', desc: 'Saran review singkat harian' },
+      ];
 
     return (
       <View style={[styles.safeArea, { backgroundColor: theme.canvas }]}>
@@ -932,13 +933,13 @@ export const ProfileScreen: React.FC = () => {
           waveEnd={theme.waveEnd}
           canvasColor={theme.canvas}
           paddingTop={topPadding}
-          paddingBottom={44}
+          paddingBottom={s(44)}
           showRipples
           rippleAlign="center"
         >
           <View style={styles.hubWaveCenter}>
             <AikoLiveAvatar
-              size={92}
+              size={s(92)}
               onDark
               pose="senang"
               impulseNonce={aikoImpulse}
@@ -949,10 +950,16 @@ export const ProfileScreen: React.FC = () => {
               }}
               accessibilityLabel="Ketuk Aiko untuk melompat"
             />
-            <Text style={styles.hubName} numberOfLines={1}>
+            <Text
+              style={[styles.hubName, { fontSize: fs(19), marginTop: s(4) }]}
+              numberOfLines={1}
+            >
               {user.name || 'Teman Belajar'}
             </Text>
-            <Text style={styles.hubMeta} numberOfLines={1}>
+            <Text
+              style={[styles.hubMeta, { fontSize: fs(12), marginTop: s(2) }]}
+              numberOfLines={1}
+            >
               @{effectiveUsername}
               {user.school ? ` · ${user.school}` : ''} · Lv. {user.currentLevel || 1}
             </Text>
@@ -963,7 +970,11 @@ export const ProfileScreen: React.FC = () => {
           style={[
             styles.hubBody,
             layout.contentFrameStyle,
-            { paddingHorizontal: layout.horizontalPadding },
+            {
+              paddingHorizontal: layout.horizontalPadding,
+              marginTop: -s(22),
+              gap: s(16),
+            },
           ]}
         >
           {authUser?.needsCredentials ? (
@@ -975,6 +986,9 @@ export const ProfileScreen: React.FC = () => {
             style={[
               styles.metricsCard,
               {
+                borderRadius: s(18),
+                paddingVertical: s(14),
+                paddingHorizontal: s(8),
                 backgroundColor: theme.surface,
                 borderColor: theme.border,
                 shadowColor: theme.shadowColor,
@@ -982,13 +996,27 @@ export const ProfileScreen: React.FC = () => {
             ]}
           >
             <View style={styles.metricCol}>
-              <View style={styles.metricValRow}>
-                <Text style={[styles.metricNum, { color: theme.accent }]}>
+              <View style={[styles.metricValRow, { gap: s(3) }]}>
+                <Text style={[styles.metricNum, { color: theme.accent, fontSize: fs(19) }]}>
                   {user.streakDays || 0}
                 </Text>
-                <Text style={[styles.metricUnit, { color: theme.textMuted }]}>hari</Text>
+                <Text
+                  style={[
+                    styles.metricUnit,
+                    { color: theme.textMuted, fontSize: fs(11.5), paddingBottom: s(2) },
+                  ]}
+                >
+                  hari
+                </Text>
               </View>
-              <Text style={[styles.metricLabel, { color: theme.textSub }]}>Streak</Text>
+              <Text
+                style={[
+                  styles.metricLabel,
+                  { color: theme.textSub, fontSize: fs(11.5), marginTop: s(2) },
+                ]}
+              >
+                Streak
+              </Text>
             </View>
 
             <View
@@ -1001,103 +1029,193 @@ export const ProfileScreen: React.FC = () => {
                 },
               ]}
             >
-              <View style={styles.metricValRow}>
-                <Text style={[styles.metricNum, { color: theme.text }]}>
+              <View style={[styles.metricValRow, { gap: s(3) }]}>
+                <Text style={[styles.metricNum, { color: theme.text, fontSize: fs(19) }]}>
                   {focusSessionsCount}
                 </Text>
-                <Text style={[styles.metricUnit, { color: theme.textMuted }]}>sesi</Text>
+                <Text
+                  style={[
+                    styles.metricUnit,
+                    { color: theme.textMuted, fontSize: fs(11.5), paddingBottom: s(2) },
+                  ]}
+                >
+                  sesi
+                </Text>
               </View>
-              <Text style={[styles.metricLabel, { color: theme.textSub }]}>Fokus</Text>
+              <Text
+                style={[
+                  styles.metricLabel,
+                  { color: theme.textSub, fontSize: fs(11.5), marginTop: s(2) },
+                ]}
+              >
+                Fokus
+              </Text>
             </View>
 
             <View style={styles.metricCol}>
-              <View style={styles.metricValRow}>
-                <Text style={[styles.metricNum, { color: theme.text }]}>
+              <View style={[styles.metricValRow, { gap: s(3) }]}>
+                <Text style={[styles.metricNum, { color: theme.text, fontSize: fs(19) }]}>
                   {completedTasksCount}
                 </Text>
-                <Text style={[styles.metricUnit, { color: theme.textMuted }]}>tugas</Text>
+                <Text
+                  style={[
+                    styles.metricUnit,
+                    { color: theme.textMuted, fontSize: fs(11.5), paddingBottom: s(2) },
+                  ]}
+                >
+                  tugas
+                </Text>
               </View>
-              <Text style={[styles.metricLabel, { color: theme.textSub }]}>Tuntas</Text>
+              <Text
+                style={[
+                  styles.metricLabel,
+                  { color: theme.textSub, fontSize: fs(11.5), marginTop: s(2) },
+                ]}
+              >
+                Tuntas
+              </Text>
             </View>
           </View>
 
           {/* 3. MENU PROFIL (Bare Line Icons, Generous Spacing, Zero Repetitive Boxes) */}
-          <View style={styles.menuSection}>
-            <Text style={[styles.menuSectionLabel, { color: theme.textSub }]}>Menu profil</Text>
+          <View style={[styles.menuSection, { gap: s(8) }]}>
+            <Text
+              style={[styles.menuSectionLabel, { color: theme.textSub, fontSize: fs(12.5) }]}
+            >
+              Menu profil
+            </Text>
 
             <View
               style={[
                 styles.menuListCard,
-                { backgroundColor: theme.surface, borderColor: theme.border },
+                {
+                  borderRadius: s(18),
+                  backgroundColor: theme.surface,
+                  borderColor: theme.border,
+                },
               ]}
             >
               <TouchableOpacity
-                style={[styles.menuRow, { borderBottomWidth: 1, borderBottomColor: theme.border }]}
+                style={[
+                  styles.menuRow,
+                  {
+                    paddingHorizontal: s(16),
+                    paddingVertical: s(15),
+                    gap: s(12),
+                    borderBottomWidth: 1,
+                    borderBottomColor: theme.border,
+                  },
+                ]}
                 onPress={() => {
                   triggerHaptic('light');
                   setView('account');
                 }}
                 activeOpacity={0.78}
               >
-                <View style={styles.menuRowLeft}>
-                  <UserIcon size={19} color={theme.accent} strokeWidth={1.75} />
+                <View style={[styles.menuRowLeft, { gap: s(15) }]}>
+                  <UserIcon size={s(19)} color={theme.accent} strokeWidth={1.75} />
                   <View style={{ flex: 1 }}>
-                    <Text style={[styles.menuRowTitle, { color: theme.text }]}>Akun</Text>
-                    <Text style={[styles.menuRowSub, { color: theme.textMuted }]}>
+                    <Text
+                      style={[styles.menuRowTitle, { color: theme.text, fontSize: fs(14) }]}
+                    >
+                      Akun
+                    </Text>
+                    <Text
+                      style={[
+                        styles.menuRowSub,
+                        { color: theme.textMuted, fontSize: fs(12), marginTop: s(2) },
+                      ]}
+                    >
                       Username, nama &amp; info profil
                     </Text>
                   </View>
                 </View>
-                <ChevronRight size={17} color={theme.chevColor} />
+                <ChevronRight size={s(17)} color={theme.chevColor} />
               </TouchableOpacity>
 
               <TouchableOpacity
-                style={[styles.menuRow, { borderBottomWidth: 1, borderBottomColor: theme.border }]}
+                style={[
+                  styles.menuRow,
+                  {
+                    paddingHorizontal: s(16),
+                    paddingVertical: s(15),
+                    gap: s(12),
+                    borderBottomWidth: 1,
+                    borderBottomColor: theme.border,
+                  },
+                ]}
                 onPress={() => {
                   triggerHaptic('light');
                   setView('notifications');
                 }}
                 activeOpacity={0.78}
               >
-                <View style={styles.menuRowLeft}>
-                  <Bell size={19} color={theme.textSub} strokeWidth={1.75} />
+                <View style={[styles.menuRowLeft, { gap: s(15) }]}>
+                  <Bell size={s(19)} color={theme.textSub} strokeWidth={1.75} />
                   <View style={{ flex: 1 }}>
-                    <Text style={[styles.menuRowTitle, { color: theme.text }]}>Notifikasi</Text>
-                    <Text style={[styles.menuRowSub, { color: theme.textMuted }]}>
+                    <Text
+                      style={[styles.menuRowTitle, { color: theme.text, fontSize: fs(14) }]}
+                    >
+                      Notifikasi
+                    </Text>
+                    <Text
+                      style={[
+                        styles.menuRowSub,
+                        { color: theme.textMuted, fontSize: fs(12), marginTop: s(2) },
+                      ]}
+                    >
                       {activeNotifsCount} pengingat aktif
                     </Text>
                   </View>
                 </View>
-                <ChevronRight size={17} color={theme.chevColor} />
+                <ChevronRight size={s(17)} color={theme.chevColor} />
               </TouchableOpacity>
 
               <TouchableOpacity
-                style={styles.menuRow}
+                style={[
+                  styles.menuRow,
+                  { paddingHorizontal: s(16), paddingVertical: s(15), gap: s(12) },
+                ]}
                 onPress={() => {
                   triggerHaptic('light');
                   setView('settings');
                 }}
                 activeOpacity={0.78}
               >
-                <View style={styles.menuRowLeft}>
-                  <Settings size={19} color={theme.textSub} strokeWidth={1.75} />
+                <View style={[styles.menuRowLeft, { gap: s(15) }]}>
+                  <Settings size={s(19)} color={theme.textSub} strokeWidth={1.75} />
                   <View style={{ flex: 1 }}>
-                    <Text style={[styles.menuRowTitle, { color: theme.text }]}>Pengaturan</Text>
-                    <Text style={[styles.menuRowSub, { color: theme.textMuted }]}>
+                    <Text
+                      style={[styles.menuRowTitle, { color: theme.text, fontSize: fs(14) }]}
+                    >
+                      Pengaturan
+                    </Text>
+                    <Text
+                      style={[
+                        styles.menuRowSub,
+                        { color: theme.textMuted, fontSize: fs(12), marginTop: s(2) },
+                      ]}
+                    >
                       Mode gelap, offline, Drive &amp; suara Aiko
                     </Text>
                   </View>
                 </View>
-                <ChevronRight size={17} color={theme.chevColor} />
+                <ChevronRight size={s(17)} color={theme.chevColor} />
               </TouchableOpacity>
             </View>
           </View>
 
           {/* 4. COMPACT STREAK MILESTONES */}
-          <View style={styles.menuSection}>
+          <View style={[styles.menuSection, { gap: s(8) }]}>
             <View style={styles.badgesHeader}>
-              <Text style={[styles.menuSectionLabel, { color: theme.textSub }]}>Lencana streak</Text>
-              <Text style={[styles.badgesCount, { color: theme.textMuted }]}>
+              <Text
+                style={[styles.menuSectionLabel, { color: theme.textSub, fontSize: fs(12.5) }]}
+              >
+                Lencana streak
+              </Text>
+              <Text
+                style={[styles.badgesCount, { color: theme.textMuted, fontSize: fs(11.5) }]}
+              >
                 {milestones.filter((m) => (user.streakDays || 0) >= m).length}/{milestones.length}
               </Text>
             </View>
@@ -1105,7 +1223,13 @@ export const ProfileScreen: React.FC = () => {
             <View
               style={[
                 styles.badgesRowCard,
-                { backgroundColor: theme.surface, borderColor: theme.border },
+                {
+                  borderRadius: s(16),
+                  padding: s(12),
+                  gap: s(8),
+                  backgroundColor: theme.surface,
+                  borderColor: theme.border,
+                },
               ]}
             >
               {milestones.map((days) => {
@@ -1116,6 +1240,8 @@ export const ProfileScreen: React.FC = () => {
                     style={[
                       styles.badgeChip,
                       {
+                        borderRadius: s(12),
+                        paddingVertical: s(10),
                         backgroundColor: unlocked ? theme.accentSoft : theme.surfaceAlt,
                         borderColor: unlocked ? theme.borderActive : theme.border,
                       },
@@ -1133,12 +1259,22 @@ export const ProfileScreen: React.FC = () => {
                     <Text
                       style={[
                         styles.badgeNum,
-                        { color: unlocked ? theme.accent : theme.textMuted },
+                        {
+                          color: unlocked ? theme.accent : theme.textMuted,
+                          fontSize: fs(16),
+                        },
                       ]}
                     >
                       {days}
                     </Text>
-                    <Text style={[styles.badgeUnit, { color: theme.textMuted }]}>hari</Text>
+                    <Text
+                      style={[
+                        styles.badgeUnit,
+                        { color: theme.textMuted, fontSize: fs(10.5), marginTop: s(1) },
+                      ]}
+                    >
+                      hari
+                    </Text>
                   </TouchableOpacity>
                 );
               })}

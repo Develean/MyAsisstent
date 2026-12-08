@@ -306,13 +306,19 @@ export const LearnHubScreen: React.FC<LearnHubScreenProps> = ({ route }) => {
     outputRange: [0.96, 1],
   });
 
+  const { s, fs } = layout;
   const topPadding = layout.getHeaderTopPadding(10);
 
   const renderSectionSwitcher = () => (
     <View
       style={[
         styles.modeTrack,
-        { backgroundColor: theme.surfaceSoft },
+        {
+          backgroundColor: theme.surfaceSoft,
+          borderRadius: s(13),
+          padding: fs(3.5),
+          gap: s(3),
+        },
       ]}
     >
       <TouchableOpacity
@@ -322,6 +328,12 @@ export const LearnHubScreen: React.FC<LearnHubScreenProps> = ({ route }) => {
         }}
         style={[
           styles.modeBtn,
+          {
+            gap: s(5),
+            paddingHorizontal: s(11),
+            paddingVertical: s(7),
+            borderRadius: s(10),
+          },
           section === 'pustaka' && { backgroundColor: theme.surface },
         ]}
         activeOpacity={0.85}
@@ -329,14 +341,17 @@ export const LearnHubScreen: React.FC<LearnHubScreenProps> = ({ route }) => {
         accessibilityState={{ selected: section === 'pustaka' }}
       >
         <BookOpen
-          size={13.5}
+          size={fs(13.5)}
           color={section === 'pustaka' ? theme.accent : theme.textSub}
           strokeWidth={2.2}
         />
         <Text
           style={[
             styles.modeBtnText,
-            { color: section === 'pustaka' ? theme.text : theme.textSub },
+            {
+              color: section === 'pustaka' ? theme.text : theme.textSub,
+              fontSize: fs(12),
+            },
           ]}
         >
           Pustaka
@@ -350,6 +365,12 @@ export const LearnHubScreen: React.FC<LearnHubScreenProps> = ({ route }) => {
         }}
         style={[
           styles.modeBtn,
+          {
+            gap: s(5),
+            paddingHorizontal: s(11),
+            paddingVertical: s(7),
+            borderRadius: s(10),
+          },
           section === 'fokus' && { backgroundColor: theme.surface },
         ]}
         activeOpacity={0.85}
@@ -357,10 +378,15 @@ export const LearnHubScreen: React.FC<LearnHubScreenProps> = ({ route }) => {
         accessibilityState={{ selected: section === 'fokus' }}
       >
         {focus.isRunning ? (
-          <View style={styles.liveDot} />
+          <View
+            style={[
+              styles.liveDot,
+              { width: fs(7.5), height: fs(7.5), borderRadius: fs(4) },
+            ]}
+          />
         ) : (
           <Clock
-            size={13.5}
+            size={fs(13.5)}
             color={section === 'fokus' ? theme.accent : theme.textSub}
             strokeWidth={2.2}
           />
@@ -368,7 +394,10 @@ export const LearnHubScreen: React.FC<LearnHubScreenProps> = ({ route }) => {
         <Text
           style={[
             styles.modeBtnText,
-            { color: section === 'fokus' ? theme.text : theme.textSub },
+            {
+              color: section === 'fokus' ? theme.text : theme.textSub,
+              fontSize: fs(12),
+            },
           ]}
         >
           {focus.isRunning ? focusClockBadge : 'Fokus'}
@@ -378,10 +407,22 @@ export const LearnHubScreen: React.FC<LearnHubScreenProps> = ({ route }) => {
   );
 
   const renderMasthead = () => (
-    <View style={styles.mastheadRow}>
+    <View style={[styles.mastheadRow, { gap: s(12) }]}>
       <View style={{ flex: 1 }}>
-        <Text style={[styles.mastheadTitle, { color: theme.text }]}>Belajar</Text>
-        <Text style={[styles.mastheadSub, { color: theme.textSub }]}>
+        <Text
+          style={[
+            styles.mastheadTitle,
+            { color: theme.text, fontSize: fs(28), lineHeight: s(33) },
+          ]}
+        >
+          Belajar
+        </Text>
+        <Text
+          style={[
+            styles.mastheadSub,
+            { color: theme.textSub, fontSize: fs(13), marginTop: s(2) },
+          ]}
+        >
           {section === 'fokus'
             ? 'Timer fokus, tugas & bacaan aktif'
             : 'Buku singkat, kuis & flashcard'}
@@ -392,7 +433,7 @@ export const LearnHubScreen: React.FC<LearnHubScreenProps> = ({ route }) => {
   );
 
   const pustakaHeader = (
-    <View style={styles.listHeader}>
+    <View style={[styles.listHeader, { gap: s(16), marginBottom: s(18) }]}>
       {/* 1. Editorial Masthead + Pustaka/Fokus Integrated Switcher */}
       {renderMasthead()}
 
@@ -401,18 +442,22 @@ export const LearnHubScreen: React.FC<LearnHubScreenProps> = ({ route }) => {
         style={[
           styles.searchBar,
           {
+            gap: s(10),
+            paddingHorizontal: s(14),
+            height: s(46),
+            borderRadius: s(14),
             backgroundColor: theme.dark ? theme.surface : '#EEF2F7',
             borderColor: theme.dark ? theme.border : 'rgba(14,27,51,0.04)',
           },
         ]}
       >
-        <Search size={18} color={theme.textMuted} strokeWidth={2} />
+        <Search size={s(18)} color={theme.textMuted} strokeWidth={2} />
         <TextInput
           value={searchQuery}
           onChangeText={setSearchQuery}
           placeholder="Cari buku, topik, atau materi..."
           placeholderTextColor={theme.textMuted}
-          style={[styles.searchInput, { color: theme.text }]}
+          style={[styles.searchInput, { color: theme.text, fontSize: fs(14) }]}
           returnKeyType="search"
         />
         {searchQuery.length > 0 ? (
@@ -421,14 +466,14 @@ export const LearnHubScreen: React.FC<LearnHubScreenProps> = ({ route }) => {
             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
             accessibilityLabel="Hapus pencarian"
           >
-            <X size={16} color={theme.textMuted} />
+            <X size={s(16)} color={theme.textMuted} />
           </TouchableOpacity>
         ) : null}
       </View>
 
       {/* 3. Minimalist 2-Button Filter Row ("Filter" dropdown + "Semua") */}
-      <View style={styles.unifiedFilterBlock}>
-        <View style={styles.minimalFilterRow}>
+      <View style={[styles.unifiedFilterBlock, { gap: s(10) }]}>
+        <View style={[styles.minimalFilterRow, { gap: s(8) }]}>
           <TouchableOpacity
             onPress={() => {
               triggerHaptic('selection');
@@ -437,6 +482,9 @@ export const LearnHubScreen: React.FC<LearnHubScreenProps> = ({ route }) => {
             style={[
               styles.filterChip,
               {
+                gap: s(6),
+                paddingHorizontal: s(13),
+                paddingVertical: s(8),
                 backgroundColor:
                   showFilterPanel || activeFilterCount > 0 ? theme.accent : theme.surface,
                 borderColor:
@@ -449,7 +497,7 @@ export const LearnHubScreen: React.FC<LearnHubScreenProps> = ({ route }) => {
             accessibilityState={{ expanded: showFilterPanel }}
           >
             <SlidersHorizontal
-              size={13}
+              size={s(13)}
               color={showFilterPanel || activeFilterCount > 0 ? '#FFFFFF' : theme.textSub}
               strokeWidth={2.2}
             />
@@ -457,6 +505,7 @@ export const LearnHubScreen: React.FC<LearnHubScreenProps> = ({ route }) => {
               style={[
                 styles.filterChipText,
                 {
+                  fontSize: fs(12.5),
                   color: showFilterPanel || activeFilterCount > 0 ? '#FFFFFF' : theme.textSub,
                 },
               ]}
@@ -465,7 +514,7 @@ export const LearnHubScreen: React.FC<LearnHubScreenProps> = ({ route }) => {
             </Text>
             <Animated.View style={{ transform: [{ rotate: filterChevronRotate }] }}>
               <ChevronDown
-                size={13.5}
+                size={fs(13.5)}
                 color={showFilterPanel || activeFilterCount > 0 ? '#FFFFFF' : theme.textSub}
                 strokeWidth={2.3}
               />
@@ -482,6 +531,9 @@ export const LearnHubScreen: React.FC<LearnHubScreenProps> = ({ route }) => {
             style={[
               styles.filterChip,
               {
+                gap: s(6),
+                paddingHorizontal: s(13),
+                paddingVertical: s(8),
                 backgroundColor:
                   activeFilterCount === 0 ? theme.text : theme.surface,
                 borderColor:
@@ -494,6 +546,7 @@ export const LearnHubScreen: React.FC<LearnHubScreenProps> = ({ route }) => {
               style={[
                 styles.filterChipText,
                 {
+                  fontSize: fs(12.5),
                   color:
                     activeFilterCount === 0
                       ? theme.dark
@@ -714,11 +767,15 @@ export const LearnHubScreen: React.FC<LearnHubScreenProps> = ({ route }) => {
             extraData={progressMap}
             ListHeaderComponent={pustakaHeader}
             ListEmptyComponent={pustakaEmpty}
-            columnWrapperStyle={styles.gridRow}
+            columnWrapperStyle={[
+              styles.gridRow,
+              { paddingHorizontal: s(3), marginBottom: s(14) },
+            ]}
             contentContainerStyle={[
               styles.scrollContent,
               layout.contentFrameStyle,
               {
+                paddingTop: s(6),
                 paddingHorizontal: layout.horizontalPadding,
                 paddingBottom: layout.bottomScrollPadding,
               },

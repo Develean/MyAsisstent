@@ -3,6 +3,7 @@ import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 import { CheckCircle2, Star } from 'lucide-react-native';
 import { useAppTheme } from '../../../shared/theme/appTheme';
 import { triggerHaptic } from '../../../shared/utils/haptics';
+import { useScreenLayoutMetrics } from '../../../shared/utils/layoutMetrics';
 import { CATEGORY_MAP, MicroBook } from '../data/mockBooks';
 import { BookReadingStatus } from '../services/bookProgress';
 import { TopicBookIllustration } from './TopicBookIllustration';
@@ -28,6 +29,7 @@ const BookDiscoveryCardInner: React.FC<BookDiscoveryCardProps> = ({
   onPress,
 }) => {
   const theme = useAppTheme();
+  const { s, fs } = useScreenLayoutMetrics();
   const cat = CATEGORY_MAP[book.category];
   const pressScale = useRef(new Animated.Value(1)).current;
 
@@ -43,27 +45,27 @@ const BookDiscoveryCardInner: React.FC<BookDiscoveryCardProps> = ({
   const statusMeta =
     readingStatus === 'completed'
       ? {
-          label: 'Selesai',
-          bg: theme.dark ? 'rgba(34, 197, 94, 0.24)' : 'rgba(220, 252, 231, 0.92)',
-          text: theme.dark ? '#86EFAC' : '#15803D',
-          dot: '#22C55E',
-          cta: 'ULANG',
-        }
+        label: 'Selesai',
+        bg: theme.dark ? 'rgba(34, 197, 94, 0.24)' : 'rgba(220, 252, 231, 0.92)',
+        text: theme.dark ? '#86EFAC' : '#15803D',
+        dot: '#22C55E',
+        cta: 'ULANG',
+      }
       : readingStatus === 'reading'
         ? {
-            label: 'Dibaca',
-            bg: theme.dark ? 'rgba(56, 189, 248, 0.22)' : 'rgba(219, 234, 254, 0.92)',
-            text: theme.dark ? '#7DD3FC' : '#1D4ED8',
-            dot: '#2563EB',
-            cta: 'LANJUT',
-          }
+          label: 'Dibaca',
+          bg: theme.dark ? 'rgba(56, 189, 248, 0.22)' : 'rgba(219, 234, 254, 0.92)',
+          text: theme.dark ? '#7DD3FC' : '#1D4ED8',
+          dot: '#2563EB',
+          cta: 'LANJUT',
+        }
         : {
-            label: 'Belum',
-            bg: theme.dark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(255, 255, 255, 0.54)',
-            text: theme.dark ? '#94A3B8' : '#475569',
-            dot: theme.dark ? '#64748B' : '#94A3B8',
-            cta: 'BACA',
-          };
+          label: 'Belum',
+          bg: theme.dark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(255, 255, 255, 0.54)',
+          text: theme.dark ? '#94A3B8' : '#475569',
+          dot: theme.dark ? '#64748B' : '#94A3B8',
+          cta: 'BACA',
+        };
 
   const progressRatio =
     readingStatus === 'completed'
@@ -95,6 +97,8 @@ const BookDiscoveryCardInner: React.FC<BookDiscoveryCardProps> = ({
       style={[
         styles.slotWrap,
         {
+          marginTop: s(6),
+          marginBottom: s(8),
           transform: [{ scale: pressScale }, { rotate: cardTilt }],
         },
       ]}
@@ -105,6 +109,11 @@ const BookDiscoveryCardInner: React.FC<BookDiscoveryCardProps> = ({
         style={[
           styles.wireframeBack,
           {
+            top: -s(4),
+            left: -s(5),
+            right: s(6),
+            bottom: s(6),
+            borderRadius: s(20),
             borderColor: inkOutline,
             transform: [{ rotate: frameTilt }],
           },
@@ -124,26 +133,47 @@ const BookDiscoveryCardInner: React.FC<BookDiscoveryCardProps> = ({
           styles.cardSurface,
           {
             backgroundColor: cardBg,
+            borderRadius: s(20),
+            paddingHorizontal: s(12),
+            paddingTop: s(11),
+            paddingBottom: s(13),
+            minHeight: s(214),
           },
         ]}
       >
         {/* Top Row: Category tag left + Reading Status pill right */}
-        <View style={styles.topTagRow}>
+        <View style={[styles.topTagRow, { gap: s(5) }]}>
           <View
             style={[
               styles.categoryTag,
               {
+                gap: fs(4.5),
+                paddingHorizontal: fs(7.5),
+                paddingVertical: fs(3.5),
                 backgroundColor: theme.dark
                   ? 'rgba(255,255,255,0.1)'
                   : 'rgba(255,255,255,0.68)',
               },
             ]}
           >
-            <View style={[styles.categoryDot, { backgroundColor: cat.accent }]} />
+            <View
+              style={[
+                styles.categoryDot,
+                {
+                  width: fs(5.5),
+                  height: fs(5.5),
+                  borderRadius: fs(3),
+                  backgroundColor: cat.accent,
+                },
+              ]}
+            />
             <Text
               style={[
                 styles.categoryTagText,
-                { color: theme.dark ? '#E2E8F0' : '#1E293B' },
+                {
+                  fontSize: fs(9.5),
+                  color: theme.dark ? '#E2E8F0' : '#1E293B',
+                },
               ]}
               numberOfLines={1}
             >
@@ -151,44 +181,81 @@ const BookDiscoveryCardInner: React.FC<BookDiscoveryCardProps> = ({
             </Text>
           </View>
 
-          <View style={[styles.statusBadge, { backgroundColor: statusMeta.bg }]}>
+          <View
+            style={[
+              styles.statusBadge,
+              {
+                gap: fs(3.5),
+                paddingHorizontal: s(7),
+                paddingVertical: fs(3.5),
+                backgroundColor: statusMeta.bg,
+              },
+            ]}
+          >
             {readingStatus === 'completed' ? (
-              <CheckCircle2 size={10} color={statusMeta.text} strokeWidth={2.6} />
+              <CheckCircle2 size={s(10)} color={statusMeta.text} strokeWidth={2.6} />
             ) : (
-              <View style={[styles.statusDot, { backgroundColor: statusMeta.dot }]} />
+              <View
+                style={[
+                  styles.statusDot,
+                  {
+                    width: fs(5),
+                    height: fs(5),
+                    borderRadius: fs(2.5),
+                    backgroundColor: statusMeta.dot,
+                  },
+                ]}
+              />
             )}
-            <Text style={[styles.statusBadgeText, { color: statusMeta.text }]} numberOfLines={1}>
+            <Text
+              style={[
+                styles.statusBadgeText,
+                { color: statusMeta.text, fontSize: fs(9.5) },
+              ]}
+              numberOfLines={1}
+            >
               {statusMeta.label}
             </Text>
           </View>
         </View>
 
         {/* Centered editorial topic illustration */}
-        <View style={styles.illustrationStage}>
+        <View style={[styles.illustrationStage, { marginVertical: s(7) }]}>
           <TopicBookIllustration
             category={book.category}
             variant={book.illustrationVariant}
-            size={82}
+            size={s(82)}
           />
         </View>
 
         {/* Book title + rating stars + slim progress bar when reading/completed */}
-        <View style={styles.infoBlock}>
-          <Text style={[styles.title, { color: titleColor }]} numberOfLines={2}>
+        <View style={[styles.infoBlock, { gap: s(5), marginBottom: s(10) }]}>
+          <Text
+            style={[
+              styles.title,
+              { color: titleColor, fontSize: fs(13.5), lineHeight: fs(17.5) },
+            ]}
+            numberOfLines={2}
+          >
             {book.title}
           </Text>
 
-          <View style={styles.ratingRow}>
+          <View style={[styles.ratingRow, { gap: fs(2.5) }]}>
             {[1, 2, 3, 4, 5].map((starIdx) => (
               <Star
                 key={starIdx}
-                size={10.5}
+                size={fs(10.5)}
                 color="#F59E0B"
                 fill={starIdx <= filledStars ? '#F59E0B' : 'transparent'}
                 strokeWidth={2}
               />
             ))}
-            <Text style={[styles.chapterMeta, { color: metaColor }]}>
+            <Text
+              style={[
+                styles.chapterMeta,
+                { color: metaColor, fontSize: fs(10.5), marginLeft: s(4) },
+              ]}
+            >
               {readingStatus === 'reading'
                 ? `Bab ${Math.max(1, readChaptersCount)}/${book.chapters.length}`
                 : `${book.chapters.length} bab`}
@@ -200,6 +267,8 @@ const BookDiscoveryCardInner: React.FC<BookDiscoveryCardProps> = ({
               style={[
                 styles.progressTrack,
                 {
+                  height: fs(3.5),
+                  marginTop: s(2),
                   backgroundColor: theme.dark
                     ? 'rgba(255,255,255,0.12)'
                     : 'rgba(14,27,51,0.1)',
@@ -221,8 +290,10 @@ const BookDiscoveryCardInner: React.FC<BookDiscoveryCardProps> = ({
         </View>
 
         {/* Bottom row: read time left + crisp white pill button right */}
-        <View style={styles.footerRow}>
-          <Text style={[styles.readTimeText, { color: titleColor }]}>
+        <View style={[styles.footerRow, { gap: s(6) }]}>
+          <Text
+            style={[styles.readTimeText, { color: titleColor, fontSize: fs(13) }]}
+          >
             {book.readMinutes} mnt
           </Text>
 
@@ -230,6 +301,9 @@ const BookDiscoveryCardInner: React.FC<BookDiscoveryCardProps> = ({
             style={[
               styles.ctaPill,
               {
+                paddingHorizontal: s(10),
+                paddingVertical: s(5),
+                borderRadius: s(9),
                 backgroundColor: theme.dark ? '#0F1A2E' : '#FFFFFF',
                 borderColor: theme.dark
                   ? 'rgba(255,255,255,0.14)'
@@ -240,7 +314,10 @@ const BookDiscoveryCardInner: React.FC<BookDiscoveryCardProps> = ({
             <Text
               style={[
                 styles.ctaPillText,
-                { color: theme.dark ? '#F1F5FF' : '#0E1B33' },
+                {
+                  fontSize: fs(10),
+                  color: theme.dark ? '#F1F5FF' : '#0E1B33',
+                },
               ]}
             >
               {statusMeta.cta}

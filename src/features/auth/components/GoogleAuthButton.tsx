@@ -5,10 +5,12 @@ import {
   TouchableOpacity,
   StyleSheet,
   ActivityIndicator,
+  Platform,
 } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { Cloud } from 'lucide-react-native';
 import { useAppTheme } from '../../../shared/theme/appTheme';
+import { useScreenLayoutMetrics } from '../../../shared/utils/layoutMetrics';
 
 interface GoogleAuthButtonProps {
   mode?: 'continue' | 'login' | 'register';
@@ -45,6 +47,7 @@ export const GoogleAuthButton: React.FC<GoogleAuthButtonProps> = ({
   onPress,
 }) => {
   const theme = useAppTheme();
+  const { s, fs } = useScreenLayoutMetrics();
   const isRegister = mode === 'register';
   const label =
     mode === 'continue'
@@ -64,7 +67,15 @@ export const GoogleAuthButton: React.FC<GoogleAuthButtonProps> = ({
       <TouchableOpacity
         style={[
           styles.button,
-          { backgroundColor: theme.surfaceAlt, borderColor: theme.borderStrong, shadowColor: theme.shadowColor },
+          {
+            height: s(50),
+            borderRadius: s(16),
+            paddingHorizontal: s(16),
+            backgroundColor: theme.surfaceAlt,
+            borderColor: theme.borderStrong,
+            shadowColor: theme.shadowColor,
+            elevation: Platform.OS === 'android' ? 1 : 2,
+          },
           (disabled || loading) && styles.buttonDisabled,
         ]}
         onPress={onPress}
@@ -74,21 +85,34 @@ export const GoogleAuthButton: React.FC<GoogleAuthButtonProps> = ({
         accessibilityLabel={label}
       >
         {loading ? (
-          <View style={styles.loadingRow}>
+          <View style={[styles.loadingRow, { gap: s(10) }]}>
             <ActivityIndicator size="small" color={theme.accent} />
-            <Text style={[styles.loadingText, { color: theme.accent }]}>Menghubungkan akun Google...</Text>
+            <Text style={[styles.loadingText, { color: theme.accent, fontSize: fs(13.5) }]}>
+              Menghubungkan akun Google...
+            </Text>
           </View>
         ) : (
-          <View style={styles.contentRow}>
-            <GoogleLogoIcon size={20} />
-            <Text style={[styles.buttonText, { color: theme.text }]}>{label}</Text>
+          <View style={[styles.contentRow, { gap: s(10) }]}>
+            <GoogleLogoIcon size={s(20)} />
+            <Text style={[styles.buttonText, { color: theme.text, fontSize: fs(15) }]}>
+              {label}
+            </Text>
           </View>
         )}
       </TouchableOpacity>
 
-      <View style={styles.storageHintRow}>
-        <Cloud size={13} color={theme.accent} style={{ marginRight: 5 }} />
-        <Text style={[styles.storageHintText, { color: theme.textMuted }]}>
+      <View style={[styles.storageHintRow, { marginTop: s(8), paddingHorizontal: s(8) }]}>
+        <Cloud
+          size={s(13)}
+          color={theme.accent}
+          style={{ marginRight: s(5), flexShrink: 0 }}
+        />
+        <Text
+          style={[
+            styles.storageHintText,
+            { color: theme.textMuted, fontSize: fs(11.5), lineHeight: s(16) },
+          ]}
+        >
           {hintText}
         </Text>
       </View>

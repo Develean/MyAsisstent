@@ -48,6 +48,9 @@ export interface ParsedVoiceIntent {
   needsConfirmation?: boolean;
   usedCloudAi?: boolean;
   model?: string;
+  /** Optional inline neural TTS WAV/audio returned in the same Edge Function round-trip for 0ms voice-reply sync. */
+  ttsAudioBase64?: string;
+  ttsMimeType?: string;
 }
 
 const INDONESIAN_DAYS = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];

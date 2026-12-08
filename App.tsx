@@ -157,6 +157,7 @@ const MainAppContent: React.FC = () => {
             isTabPttListening={ptt.isTabPttListening}
             isTabPttHolding={ptt.isTabPttHolding}
             isTabPttProcessing={ptt.isTabPttProcessing}
+            isTabPttSpeaking={ptt.isTabPttSpeaking}
             tabPttMode={ptt.tabPttMode}
             tabPttInterim={ptt.tabPttInterim}
             tabPttSeconds={ptt.tabPttSeconds}

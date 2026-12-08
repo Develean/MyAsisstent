@@ -7,6 +7,7 @@ import {
   StyleSheet,
   useWindowDimensions,
 } from 'react-native';
+import { useScreenLayoutMetrics } from '../../../shared/utils/layoutMetrics';
 
 export interface CalendarDayItem {
   dateNum: number;
@@ -36,41 +37,71 @@ export const CalendarWeekStrip: React.FC<CalendarWeekStripProps> = ({
 }) => {
   const stripScrollViewRef = useRef<React.ElementRef<typeof ScrollView>>(null);
   const { width: windowWidth } = useWindowDimensions();
+  const layout = useScreenLayoutMetrics();
+  const { s, fs } = layout;
+  const cardWidth = s(48);
+  const cardGap = s(8);
+  const cardStride = cardWidth + cardGap;
 
   useEffect(() => {
     if (stripScrollViewRef.current) {
-      const effectiveWidth = Math.min(windowWidth, 480);
-      const cardCenter = 20 + (selectedDateNum - 1) * 56 + 24;
+      const effectiveWidth = Math.min(windowWidth, layout.contentFrameStyle.maxWidth);
+      const cardCenter = layout.horizontalPadding + (selectedDateNum - 1) * cardStride + cardWidth / 2;
       const targetX = Math.max(0, cardCenter - effectiveWidth / 2);
       const timer = setTimeout(() => {
         stripScrollViewRef.current?.scrollTo({ x: targetX, animated: true });
       }, 120);
       return () => clearTimeout(timer);
     }
-  }, [selectedDateNum, selectedMonthIndex, selectedYear, windowWidth]);
+  }, [
+    selectedDateNum,
+    selectedMonthIndex,
+    selectedYear,
+    windowWidth,
+    layout.contentFrameStyle.maxWidth,
+    layout.horizontalPadding,
+    cardStride,
+    cardWidth,
+  ]);
 
   return (
-    <View style={styles.weekStripWrapper}>
+    <View
+      style={[
+        styles.weekStripWrapper,
+        { marginTop: s(14), marginHorizontal: -layout.horizontalPadding },
+      ]}
+    >
       <ScrollView
         ref={stripScrollViewRef}
         horizontal
         showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.weekStripScrollContent}
+        contentContainerStyle={[
+          styles.weekStripScrollContent,
+          { paddingHorizontal: layout.horizontalPadding, gap: cardGap },
+        ]}
       >
         {days.map((dayItem) => {
           const isActive = selectedDateNum === dayItem.dateNum;
           const isToday = !!dayItem.isToday;
 
+          const cardSizeStyle = {
+            width: cardWidth,
+            paddingVertical: s(8),
+            borderRadius: s(12),
+          };
+
           const cardStyle = onWave
             ? [
-                styles.waveCard,
-                isToday && !isActive && styles.waveCardToday,
-                isActive && styles.waveCardActive,
-              ]
+              styles.waveCard,
+              cardSizeStyle,
+              isToday && !isActive && styles.waveCardToday,
+              isActive && styles.waveCardActive,
+            ]
             : [
-                styles.lightCard,
-                isActive && styles.lightCardActive,
-              ];
+              styles.lightCard,
+              cardSizeStyle,
+              isActive && styles.lightCardActive,
+            ];
 
           const dayColor = onWave
             ? isActive
@@ -88,6 +119,8 @@ export const CalendarWeekStrip: React.FC<CalendarWeekStripProps> = ({
               ? '#FFFFFF'
               : '#0E1B33';
 
+          const dotSize = fs(4.5);
+
           return (
             <TouchableOpacity
               key={dayItem.dateNum}
@@ -95,16 +128,25 @@ export const CalendarWeekStrip: React.FC<CalendarWeekStripProps> = ({
               onPress={() => onSelectDay(dayItem)}
               activeOpacity={0.78}
             >
-              <Text style={[styles.stripDayName, { color: dayColor }]}>
+              <Text style={[styles.stripDayName, { color: dayColor, fontSize: fs(10.5) }]}>
                 {dayItem.dayShort}
               </Text>
-              <Text style={[styles.stripDateNum, { color: numColor }]}>
+              <Text
+                style={[
+                  styles.stripDateNum,
+                  { color: numColor, fontSize: fs(14), marginTop: s(2) },
+                ]}
+              >
                 {dayItem.dateNum}
               </Text>
               <View
                 style={[
                   styles.dot,
                   {
+                    width: dotSize,
+                    height: dotSize,
+                    borderRadius: dotSize / 2,
+                    marginTop: s(3),
                     backgroundColor: dayItem.hasDot
                       ? isActive
                         ? '#2474EB'

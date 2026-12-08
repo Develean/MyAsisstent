@@ -1,6 +1,7 @@
 import React, { useId, useState } from 'react';
 import { LayoutChangeEvent, View, StyleSheet } from 'react-native';
 import Svg, { Defs, LinearGradient, Stop, Rect, Path, Circle } from 'react-native-svg';
+import { useScreenLayoutMetrics } from '../utils/layoutMetrics';
 
 interface WaterWaveHeaderProps {
   waveStart: string;
@@ -33,6 +34,10 @@ export const WaterWaveHeader: React.FC<WaterWaveHeaderProps> = ({
 }) => {
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const gradId = `dewWaveGrad_${uid}`;
+  const layout = useScreenLayoutMetrics();
+  const { s } = layout;
+  const waveHeight = s(26);
+  const rippleSize = s(196);
   const [boxSize, setBoxSize] = useState({ width: 0, height: 0 });
 
   const handleLayout = (e: LayoutChangeEvent) => {
@@ -81,11 +86,11 @@ export const WaterWaveHeader: React.FC<WaterWaveHeaderProps> = ({
           pointerEvents="none"
           style={[
             styles.ripplesWrap,
-            { top: Math.max(0, paddingTop - 16) },
-            rippleAlign === 'right' ? styles.ripplesRight : styles.ripplesCenter,
+            { top: Math.max(0, paddingTop - s(16)) },
+            rippleAlign === 'right' ? { right: -s(24) } : styles.ripplesCenter,
           ]}
         >
-          <Svg width={196} height={196} viewBox="0 0 180 180">
+          <Svg width={rippleSize} height={rippleSize} viewBox="0 0 180 180">
             <Circle cx={90} cy={78} r={42} fill="none" stroke="rgba(186,230,253,0.22)" strokeWidth={1.1} />
             <Circle cx={90} cy={78} r={66} fill="none" stroke="rgba(186,230,253,0.16)" strokeWidth={0.9} />
             <Circle cx={90} cy={78} r={86} fill="none" stroke="rgba(186,230,253,0.10)" strokeWidth={0.8} />
@@ -93,16 +98,23 @@ export const WaterWaveHeader: React.FC<WaterWaveHeaderProps> = ({
         </View>
       ) : null}
 
-      {/* Padded foreground content container (preserves -20 horizontal bleed for CalendarWeekStrip) */}
-      <View style={[styles.contentPad, { paddingTop, paddingBottom }]}>
-        <View style={styles.content}>{children}</View>
+      {/* Padded foreground content container (preserves horizontal bleed for CalendarWeekStrip) */}
+      <View
+        style={[
+          styles.contentPad,
+          { paddingTop, paddingBottom, paddingHorizontal: layout.horizontalPadding },
+        ]}
+      >
+        <View style={[styles.content, { maxWidth: layout.contentFrameStyle.maxWidth }]}>
+          {children}
+        </View>
       </View>
 
       {/* Organic curved bottom water wave transitioning into screen canvas (extra 2px bleed removes Android fractional-DPI seam) */}
-      <View style={styles.waveBottom} pointerEvents="none">
+      <View style={[styles.waveBottom, { height: waveHeight }]} pointerEvents="none">
         <Svg
           width={hasMeasured ? svgW : '100%'}
-          height={26}
+          height={waveHeight}
           viewBox="0 0 300 26"
           preserveAspectRatio="none"
         >

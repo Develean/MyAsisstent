@@ -22,6 +22,7 @@ interface TabPttOverlayProps {
   isTabPttListening: boolean;
   isTabPttHolding?: boolean;
   isTabPttProcessing?: boolean;
+  isTabPttSpeaking?: boolean;
   tabPttMode: MicMode | null;
   tabPttInterim: string;
   tabPttSeconds: number;
@@ -39,6 +40,7 @@ export const TabPttOverlay: React.FC<TabPttOverlayProps> = ({
   isTabPttListening,
   isTabPttHolding = false,
   isTabPttProcessing = false,
+  isTabPttSpeaking = false,
   tabPttMode,
   tabPttInterim,
   tabPttSeconds,
@@ -413,6 +415,7 @@ export const TabPttOverlay: React.FC<TabPttOverlayProps> = ({
             stateId={isListeningPhase ? 'listening' : isThinkingPhase ? 'catatan' : 'senang'}
             isListening={isListeningPhase}
             isThinking={isThinkingPhase}
+            isSpeaking={pttPhase === 'reply' && isTabPttSpeaking}
             actionClip="climbPeek"
             impulseNonce={climbNonce}
             staticFallback={true}

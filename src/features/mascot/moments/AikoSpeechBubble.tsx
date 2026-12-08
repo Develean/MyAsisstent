@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { Animated, Easing, StyleSheet, Text, View, ViewStyle } from 'react-native';
+import { useScreenLayoutMetrics } from '../../../shared/utils/layoutMetrics';
 
 export type AikoBubbleTailPosition = 'bottom' | 'left';
 
@@ -43,6 +44,7 @@ export const AikoSpeechBubble: React.FC<AikoSpeechBubbleProps> = ({
   reducedMotion = false,
   style,
 }) => {
+  const { s, fs } = useScreenLayoutMetrics();
   const scale = useRef(new Animated.Value(reducedMotion ? 1 : initialScale)).current;
   const opacity = useRef(new Animated.Value(reducedMotion ? 1 : 0)).current;
   const translateY = useRef(new Animated.Value(reducedMotion ? 0 : 6)).current;
@@ -133,6 +135,9 @@ export const AikoSpeechBubble: React.FC<AikoSpeechBubbleProps> = ({
           style={[
             styles.tailLeft,
             {
+              borderTopWidth: s(7),
+              borderBottomWidth: s(7),
+              borderRightWidth: s(9),
               borderRightColor: bg,
               transform: [{ scale: tailScale }],
             },
@@ -146,13 +151,22 @@ export const AikoSpeechBubble: React.FC<AikoSpeechBubbleProps> = ({
           {
             backgroundColor: bg,
             borderColor: border,
+            borderRadius: s(18),
+            paddingHorizontal: s(15),
+            paddingVertical: s(10),
+            maxWidth: s(296),
           },
         ]}
       >
         <Text
           style={[
             styles.bubbleText,
-            { color: txt, textAlign: tailPosition === 'left' ? 'left' : 'center' },
+            {
+              color: txt,
+              fontSize: fs(15),
+              lineHeight: s(21),
+              textAlign: tailPosition === 'left' ? 'left' : 'center',
+            },
           ]}
         >
           {text}
@@ -164,6 +178,9 @@ export const AikoSpeechBubble: React.FC<AikoSpeechBubbleProps> = ({
           style={[
             styles.tailBottom,
             {
+              borderLeftWidth: s(8),
+              borderRightWidth: s(8),
+              borderTopWidth: s(9),
               borderTopColor: bg,
               transform: [{ scale: tailScale }],
             },

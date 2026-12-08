@@ -211,15 +211,21 @@ async function transcribeAudioBlind(
   return { ok: false, transcript: '', status: lastStatus, detail: lastDetail };
 }
 
-async function handleTtsRequest(
-  req: Request,
+async function synthesizeTtsAudio(
   text: unknown,
   voiceName: unknown,
-  geminiApiKey: string
-): Promise<Response> {
+  geminiApiKey: string,
+  perAttemptTimeoutMs = 9000
+): Promise<{
+  ok: true;
+  audioBase64: string;
+  mimeType: string;
+  model: string;
+  voiceName: string;
+} | { ok: false; status: number; error: string; model?: string }> {
   const cleanText = typeof text === 'string' ? text.trim().slice(0, 420) : '';
   if (!cleanText) {
-    return makeJsonResponse(req, { error: 'Missing text for TTS' }, 400);
+    return { ok: false, status: 400, error: 'Missing text for TTS' };
   }
 
   const ttsModels = ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'];
@@ -275,13 +281,13 @@ async function handleTtsRequest(
             'x-goog-api-key': geminiApiKey,
           },
           body: JSON.stringify(payload),
-          signal: AbortSignal.timeout(12000),
+          signal: AbortSignal.timeout(perAttemptTimeoutMs),
         });
 
         if (!res.ok) {
           if (res.status === 400) continue;
           if ([404, 429, 500, 502, 503, 504].includes(res.status)) break;
-          return makeJsonResponse(req, { error: `TTS HTTP ${res.status}`, model: ttsModel }, 502);
+          return { ok: false, status: 502, error: `TTS HTTP ${res.status}`, model: ttsModel };
         }
 
         const data = await res.json();
@@ -298,27 +304,53 @@ async function handleTtsRequest(
           const baseRate = rateMatch ? parseInt(rateMatch[1], 10) : 24000;
           const mascotSampleRate = Math.round(baseRate * 1.08);
           const wavBase64 = wrapPcm16Base64AsWav(inlineData.data, mascotSampleRate, 1);
-          return makeJsonResponse(req, {
+          return {
+            ok: true,
             audioBase64: wavBase64,
             mimeType: 'audio/wav',
             model: ttsModel,
             voiceName: selectedVoice,
-          });
+          };
         }
 
-        return makeJsonResponse(req, {
+        return {
+          ok: true,
           audioBase64: inlineData.data,
           mimeType: rawMime.split(';')[0],
           model: ttsModel,
           voiceName: selectedVoice,
-        });
+        };
       } catch {
         break;
       }
     }
   }
 
-  return makeJsonResponse(req, { code: 'TTS_UNAVAILABLE', error: 'Layanan suara Aiko sedang sibuk.' }, 503);
+  return { ok: false, status: 503, error: 'Layanan suara Aiko sedang sibuk.' };
+}
+
+async function handleTtsRequest(
+  req: Request,
+  text: unknown,
+  voiceName: unknown,
+  geminiApiKey: string
+): Promise<Response> {
+  const result = await synthesizeTtsAudio(text, voiceName, geminiApiKey, 10000);
+  if (!result.ok) {
+    return makeJsonResponse(
+      req,
+      result.status === 503
+        ? { code: 'TTS_UNAVAILABLE', error: result.error }
+        : { error: result.error, model: result.model },
+      result.status
+    );
+  }
+  return makeJsonResponse(req, {
+    audioBase64: result.audioBase64,
+    mimeType: result.mimeType,
+    model: result.model,
+    voiceName: result.voiceName,
+  });
 }
 
 serve(async (req: Request) => {
@@ -344,10 +376,14 @@ serve(async (req: Request) => {
       global: { headers: { Authorization: authHeader } },
     });
 
+    const [userRes, body] = await Promise.all([
+      supabase.auth.getUser(),
+      parseRequestJson(req),
+    ]);
     const {
       data: { user },
       error: userError,
-    } = await supabase.auth.getUser();
+    } = userRes;
 
     if (userError || !user) {
       return makeJsonResponse(req, { error: 'Unauthorized' }, 401);
@@ -364,7 +400,6 @@ serve(async (req: Request) => {
       );
     }
 
-    const body = await parseRequestJson(req);
     if (!body) {
       return makeJsonResponse(req, { error: 'Invalid JSON request body' }, 400);
     }
@@ -603,11 +638,34 @@ Panduan args:
         continue;
       }
 
-      // Always preserve the verified Stage 1 verbatim transcript so Stage 2 cannot distort it
+      // Always preserve the verified Stage 1 verbatim transcript so Stage 2 cannot distort it.
+      // When includeTts is requested and the reply won't be overridden by a local data query summary,
+      // synthesize Aiko's voice inline in the same round-trip so text & audio arrive together (0ms gap).
+      const includeTts = body.includeTts === true;
+      const hasLocalOverrideTool = validated.toolCalls.some(
+        (c) => c.tool === 'query_summary' || c.tool === 'search_books'
+      );
+      let ttsAudioBase64: string | undefined;
+      let ttsMimeType: string | undefined;
+
+      if (includeTts && validated.replyText && !hasLocalOverrideTool) {
+        const inlineTts = await synthesizeTtsAudio(
+          validated.replyText,
+          body.voiceName || 'Leda',
+          geminiApiKey,
+          7000
+        );
+        if (inlineTts.ok) {
+          ttsAudioBase64 = inlineTts.audioBase64;
+          ttsMimeType = inlineTts.mimeType;
+        }
+      }
+
       return makeJsonResponse(req, {
         ...validated,
         transcript: effectiveTranscript,
         model: modelId,
+        ...(ttsAudioBase64 ? { ttsAudioBase64, ttsMimeType } : {}),
       });
     }
 
